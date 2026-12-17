@@ -12,5 +12,47 @@
     },
     "title": "Season 3-37『イギリスでの仕事の経験について』",
     "url": "https://www.youtube.com/watch?v=K8EmFTqXdvg"
+  },
+  {
+    "channel": "EASY JAPANESE PODCAST",
+    "date": "2026-12-18",
+    "episode": 2,
+    "file": "episodes/2026-12-18-easy-japanese-237.md",
+    "note": "提前备好。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "3:44",
+      "start": "1:44"
+    },
+    "title": "#237 仕事始め",
+    "url": "https://www.youtube.com/watch?v=ge2mJzufXSU"
+  },
+  {
+    "channel": "YUYUの日本語Podcast",
+    "date": "2026-12-19",
+    "episode": 3,
+    "file": "episodes/2026-12-19-yuyu-career-advice.md",
+    "note": "提前备好。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "7:15",
+      "start": "4:45"
+    },
+    "title": "転職のアドバイス / Career advice",
+    "url": "https://www.youtube.com/watch?v=JGjE9GhuLDk"
+  },
+  {
+    "channel": "Bite Size Japanese",
+    "date": "2026-12-20",
+    "episode": 4,
+    "file": "episodes/2026-12-20-bite-size-681.md",
+    "note": "提前备好。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "2:18",
+      "start": "0:18"
+    },
+    "title": "仕事と人生 Japanese Listening Practice N3・N2レベル【中級】Ep.681",
+    "url": "https://www.youtube.com/watch?v=bGSIxgnNITk"
   }
 ]

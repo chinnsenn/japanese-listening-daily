@@ -3,3 +3,6 @@
 | 日期 | 期 | 素材 | 片段 | 记录 |
 |---|---|---|---|---|
 | 2026-12-17 | 1 | Learn Japanese with Noriko Season 3-37『イギリスでの仕事の経験について』 | 约 5:00–6:50 | 逐句听写用了一个多小时，有些词没听懂；听写全文待核对 |
+| 2026-12-18 | 2 | EASY JAPANESE PODCAST #237 仕事始め | 1:44–3:44 | 提前备好，未开始 |
+| 2026-12-19 | 3 | YUYUの日本語Podcast 転職のアドバイス / Career advice | 4:45–7:15 | 提前备好，未开始 |
+| 2026-12-20 | 4 | Bite Size Japanese 仕事と人生 Japanese Listening Practice N3・N2レベル【中級】Ep.681 | 0:18–2:18 | 提前备好，未开始 |
