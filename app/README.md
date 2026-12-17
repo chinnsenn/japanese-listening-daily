@@ -1,6 +1,6 @@
 # 日语精听练习 · Cloudflare 应用
 
-一个简单的非静态网页应用：Cloudflare Workers + D1，已部署上线。域名 `listening.chinnsenn.com` 公开能看练习，本人经 Cloudflare Access 邮箱登录后才能写记录，每日自动任务用管理员密钥写新一期。第 1 期已上线。
+一个简单的非静态网页应用：Cloudflare Workers + D1，已部署上线。域名 `listening.chinnsenn.com` 公开能看练习，任何人经 Cloudflare Access 邮箱登录后都能写自己的记录（按邮箱区分，互不可见），每日自动任务用管理员密钥写新一期。第 1 期已上线。
 
 它把原来的三个页面合成一个：今日练习、日历、往期、没听懂的词，四个视图在一个页面里。
 
@@ -8,7 +8,8 @@
 
 - `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
 - `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
-- `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`。
+- `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`；后两表带 `user_email`，progress 主键为 `(episode_id, user_email)`。
+- `migrations/001-multi-user.sql` — 单人版升多用户的一次性迁移（已执行，旧记录归站长邮箱）。
 - `seed.sql` — 第 1 期种子数据和初始进度。
 - `test/worker.test.mjs` — Node 测试，mock D1 验证路由和鉴权。
 - `wrangler.toml` — Worker、静态资源、D1 binding 和 custom domain 配置。
@@ -16,7 +17,7 @@
 权限分三层：
 
 - 公开只读：练习列表、单期详情、日历。带 `Cache-Control`，另有内存计数限流（每 IP 每分钟 120 次）。注意内存限流只在单个 isolate 内有效、冷启动清零，只是挡突发；要真防护在 Cloudflare 面板加 rate limiting 规则。
-- 本人登录：Cloudflare Access 邮箱登录，只允许 `iamchinnsenn@gmail.com`，保护 `/api/login`、`/api/me`、`/api/progress`、`/api/uncertain-words`。Worker 认 Access 注入的邮箱头（另保留密码 cookie 路径作后备）。登录后才能保存进度、记没听懂的词、看自己的记录。
+- 邮箱登录（多用户）：Cloudflare Access 邮箱验证码登录，任意邮箱可登录，保护 `/api/login`、`/api/progress`、`/api/uncertain-words`（公开读路径不保护）。Worker 认 Access 注入的邮箱头，并把邮箱写进签名 session cookie；进度、没听懂的词、日历/列表状态都按当前邮箱过滤，互不可见。写接口另有内存限流（每 IP+邮箱每分钟 300 次）。
 - 管理员：`Authorization: Bearer <ADMIN_TOKEN>`，每日任务写新一期、把讲解写回待讲解条目。写新一期是按日期 upsert，不覆盖已有进度。
 
 ## 部署状态
@@ -26,7 +27,7 @@
 - 域名：`listening.chinnsenn.com`（custom domain，公开访问）
 - Worker：`japanese-listening-daily`
 - D1 数据库：`japanese-listening-daily`（database_id 已填入 `wrangler.toml`），表结构与第 1 期种子已灌入
-- 登录：Cloudflare Access 邮箱登录，只允许 `iamchinnsenn@gmail.com`，保护 `/api/login`、`/api/me`、`/api/progress`、`/api/uncertain-words`
+- 登录：Cloudflare Access 邮箱登录，任意邮箱可登录、记录按邮箱区分，保护 `/api/login`、`/api/progress`、`/api/uncertain-words`
 - 管理员接口：`Authorization: Bearer <ADMIN_TOKEN>`；token 值不在仓库里，由每日任务从本地私有文件读取
 - 前端静态文件同时内嵌在 `src/assets.generated.js`（由 `public/` 生成，改前端后需重新生成）
 
@@ -52,9 +53,9 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 
 - `GET /api/login` — Cloudflare Access 保护，邮箱登录后跳回首页（前端「登录」按钮指向这里）。
 - `POST /api/logout`
-- `GET /api/me` — `{ "loggedIn": true/false }`
+- `GET /api/me` — `{ "loggedIn": true/false, "email": "..." }`
 
-登录后写：
+登录后写（只读写自己邮箱的记录）：
 
 - `PUT /api/progress/:date` — 保存作答、得分、盲听、跟读、没听懂的词、状态、备注。
 - `GET /api/uncertain-words` — 没听懂的词汇总（两类）。

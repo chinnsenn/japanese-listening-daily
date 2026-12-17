@@ -3,6 +3,7 @@
 const app = document.getElementById("app");
 const authArea = document.getElementById("auth-area");
 let loggedIn = false;
+let userEmail = "";
 let current = null; // { episode, progress, uncertainWords }
 let saveTimer = null;
 
@@ -32,7 +33,7 @@ function todayStr() {
 
 function renderAuth() {
   authArea.innerHTML = loggedIn
-    ? `<span>已登录</span> <button type="button" id="logout-btn">退出</button>`
+    ? `<span>已登录${userEmail ? `（${esc(userEmail)}）` : ""}</span> <button type="button" id="logout-btn">退出</button>`
     : `<button type="button" id="login-btn">登录</button>`;
   const loginBtn = document.getElementById("login-btn");
   if (loginBtn) loginBtn.onclick = () => { location.href = "/api/login"; };
@@ -111,7 +112,7 @@ async function renderEpisode(date) {
     <p class="episode-meta">第 ${ep.issueNo} 期 · ${esc(ep.date)} · ${esc(ep.channel)} · 片段 ${esc(ep.segmentLabel)}</p>
     <p class="episode-title jp">${esc(ep.title)}</p>
     ${ep.whyText ? `<p class="why">${esc(ep.whyText)}</p>` : ""}
-    ${loggedIn ? "" : `<p class="hint">现在是只读。登录后，作答和记录会保存。</p>`}
+    ${loggedIn ? "" : `<p class="hint">现在是只读。登录后，作答和记录会按你的邮箱保存，只给你自己看。</p>`}
   </div>
 
   <section class="step">
@@ -191,7 +192,7 @@ async function renderEpisode(date) {
       <input type="text" id="uncertain-heard" placeholder="听到的词或句子" required>
       <input type="text" id="uncertain-context" placeholder="时间点或前后句（可不填）">
       <div><button type="submit">记下来</button></div>
-    </form>` : `<p class="hint">登录后可以记。</p>`}
+    </form>` : `<p class="hint">登录后可以记自己的。</p>`}
   </section>
 
   <section class="step">
@@ -491,8 +492,10 @@ async function renderWords() {
   try {
     const me = await api("/api/me");
     loggedIn = me.loggedIn;
+    userEmail = me.email || "";
   } catch {
     loggedIn = false;
+    userEmail = "";
   }
   renderAuth();
   showView("today");

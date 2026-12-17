@@ -27,7 +27,7 @@ ON CONFLICT(date) DO UPDATE SET
   expressions_json=excluded.expressions_json, retell_text=excluded.retell_text,
   apply_text=excluded.apply_text, why_text=excluded.why_text, updated_at=datetime('now');
 
-INSERT INTO progress (episode_id, status, notes, updated_at)
-SELECT id, 'in_progress', '逐句听写 4:52–6:50 用了一个多小时，有些词没听懂，听写待核对。', datetime('now')
+INSERT INTO progress (episode_id, user_email, status, notes, updated_at)
+SELECT id, 'iamchinnsenn@gmail.com', 'in_progress', '逐句听写 4:52–6:50 用了一个多小时，有些词没听懂，听写待核对。', datetime('now')
 FROM episodes WHERE date='2026-12-17'
-ON CONFLICT(episode_id) DO NOTHING;
+ON CONFLICT(episode_id, user_email) DO NOTHING;

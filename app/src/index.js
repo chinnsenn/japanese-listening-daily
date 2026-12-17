@@ -1,5 +1,5 @@
 // Japanese Listening Daily — Cloudflare Worker + D1.
-// Public read, owner login writes, admin token writes new episodes.
+// Public read; any email login writes own records; admin token writes episodes.
 
 import { ASSETS_MAP } from "./assets.generated.js";
 
@@ -16,16 +16,17 @@ const rateBuckets = new Map();
 const RATE_LIMIT = 120; // requests per minute per IP
 const RATE_WINDOW_MS = 60_000;
 
-function rateLimited(request) {
+function rateLimited(request, limit = RATE_LIMIT, suffix = "") {
   const ip = request.headers.get("cf-connecting-ip") || "local";
+  const key = suffix ? `${ip}:${suffix}` : ip;
   const now = Date.now();
-  const bucket = rateBuckets.get(ip);
+  const bucket = rateBuckets.get(key);
   if (!bucket || now - bucket.start > RATE_WINDOW_MS) {
-    rateBuckets.set(ip, { start: now, count: 1 });
+    rateBuckets.set(key, { start: now, count: 1 });
     return false;
   }
   bucket.count += 1;
-  return bucket.count > RATE_LIMIT;
+  return bucket.count > limit;
 }
 
 function json(data, status = 200, cache = NO_STORE, extraHeaders = {}) {
@@ -80,29 +81,39 @@ async function sign(payload, secret) {
   return base64url(new Uint8Array(sig));
 }
 
-async function makeSessionCookie(env) {
+async function makeSessionCookie(env, email) {
   const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-  const payload = base64url(new TextEncoder().encode(JSON.stringify({ exp })));
+  const payload = base64url(new TextEncoder().encode(JSON.stringify({ email, exp })));
   const token = `${payload}.${await sign(payload, env.SESSION_SECRET)}`;
   return `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`;
 }
 
-async function isLoggedIn(request, env) {
-  const accessEmail = request.headers.get("cf-access-authenticated-user-email");
-  if (accessEmail && timingSafeEqual(accessEmail.toLowerCase(), String(env.OWNER_EMAIL || "iamchinnsenn@gmail.com").toLowerCase())) return true;
-  if (!env.SESSION_SECRET) return false;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function currentUser(request, env) {
+  const accessEmail = (request.headers.get("cf-access-authenticated-user-email") || "")
+    .trim().toLowerCase();
+  if (EMAIL_RE.test(accessEmail)) return accessEmail;
+  if (!env.SESSION_SECRET) return null;
   const cookie = request.headers.get("cookie") || "";
   const match = cookie.match(new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=([^;]+)`));
-  if (!match) return false;
+  if (!match) return null;
   const [payload, sig] = match[1].split(".");
-  if (!payload || !sig) return false;
-  if (!timingSafeEqual(sig, await sign(payload, env.SESSION_SECRET))) return false;
+  if (!payload || !sig) return null;
+  if (!timingSafeEqual(sig, await sign(payload, env.SESSION_SECRET))) return null;
   try {
-    const data = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/")));
-    return typeof data.exp === "number" && data.exp > Date.now() / 1000;
+    const b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const data = JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
+    if (typeof data.exp !== "number" || data.exp <= Date.now() / 1000) return null;
+    const email = String(data.email || env.OWNER_EMAIL || "").trim().toLowerCase();
+    return EMAIL_RE.test(email) ? email : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function isLoggedIn(request, env) {
+  return Boolean(await currentUser(request, env));
 }
 
 function isAdmin(request, env) {
@@ -177,30 +188,43 @@ function uncertainView(row) {
     difference: row.difference || "",
     example: row.example || "",
     createdAt: row.created_at,
+    ...(row.user_email ? { userEmail: row.user_email } : {}),
   };
 }
 
-async function getEpisodeRow(env, date) {
+async function getEpisodeRow(env, date, email = "") {
   return env.DB.prepare(
     `SELECT e.*, p.status AS status FROM episodes e
-     LEFT JOIN progress p ON p.episode_id = e.id WHERE e.date = ?`,
-  ).bind(date).first();
+     LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
+     WHERE e.date = ?`,
+  ).bind(email || "", date).first();
 }
 
 async function handleApi(request, env, url) {
   const path = url.pathname;
   const method = request.method;
 
+  const email = await currentUser(request, env);
+
   if (method === "GET" && !path.startsWith("/api/admin")) {
     if (rateLimited(request)) return error("请求太频繁，稍后再试。", 429);
   }
+  if (method !== "GET" && !path.startsWith("/api/admin")) {
+    if (rateLimited(request, 300, `write:${email || "anon"}`)) {
+      return error("请求太频繁，稍后再试。", 429);
+    }
+  }
 
   if (path === "/api/me" && method === "GET") {
-    return json({ loggedIn: await isLoggedIn(request, env) });
+    return json({ loggedIn: Boolean(email), email });
   }
 
   if (path === "/api/login" && method === "GET") {
-    return Response.redirect(new URL("/", request.url), 302);
+    const headers = { location: new URL("/", request.url).toString() };
+    if (email && env.SESSION_SECRET) {
+      headers["set-cookie"] = await makeSessionCookie(env, email);
+    }
+    return new Response(null, { status: 302, headers });
   }
 
   if (path === "/api/login" && method === "POST") {
@@ -210,7 +234,8 @@ async function handleApi(request, env, url) {
       return error("密码不对。", 401);
     }
     return json({ ok: true }, 200, NO_STORE, {
-      "set-cookie": await makeSessionCookie(env),
+      "set-cookie": await makeSessionCookie(
+        env, String(env.OWNER_EMAIL || "iamchinnsenn@gmail.com").toLowerCase()),
     });
   }
 
@@ -223,34 +248,39 @@ async function handleApi(request, env, url) {
   if (path === "/api/episodes" && method === "GET") {
     const { results } = await env.DB.prepare(
       `SELECT e.*, p.status AS status FROM episodes e
-       LEFT JOIN progress p ON p.episode_id = e.id ORDER BY e.date DESC`,
-    ).all();
-    return json({ episodes: results.map(episodeSummary) }, 200, PUBLIC_CACHE);
+       LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
+       ORDER BY e.date DESC`,
+    ).bind(email || "").all();
+    return json({ episodes: results.map(episodeSummary) }, 200,
+      email ? NO_STORE : PUBLIC_CACHE, { vary: "cookie" });
   }
 
   const episodeMatch = path.match(/^\/api\/episodes\/(\d{4}-\d{2}-\d{2})$/);
   if (episodeMatch && method === "GET") {
     const date = episodeMatch[1];
-    const row = await getEpisodeRow(env, date);
+    const row = await getEpisodeRow(env, date, email);
     if (!row) return error("这一天还没有练习。", 404);
-    const loggedIn = await isLoggedIn(request, env);
+    const loggedIn = Boolean(email);
     let progress = null;
     let uncertainWords = [];
     if (loggedIn) {
-      const p = await env.DB.prepare("SELECT * FROM progress WHERE episode_id = ?")
-        .bind(row.id).first();
+      const p = await env.DB.prepare(
+        "SELECT * FROM progress WHERE episode_id = ? AND user_email = ?")
+        .bind(row.id, email).first();
       progress = progressView(p);
       const { results } = await env.DB.prepare(
         `SELECT u.*, e.date AS date FROM uncertain_words u
          JOIN episodes e ON e.id = u.episode_id
-         WHERE u.episode_id = ? ORDER BY u.created_at ASC, u.id ASC`,
-      ).bind(row.id).all();
+         WHERE u.episode_id = ? AND u.user_email = ?
+         ORDER BY u.created_at ASC, u.id ASC`,
+      ).bind(row.id, email).all();
       uncertainWords = results.map(uncertainView);
     }
     return json(
-      { episode: episodeDetail(row), loggedIn, progress, uncertainWords },
+      { episode: episodeDetail(row), loggedIn, email, progress, uncertainWords },
       200,
       loggedIn ? NO_STORE : PUBLIC_CACHE,
+      { vary: "cookie" },
     );
   }
 
@@ -259,24 +289,26 @@ async function handleApi(request, env, url) {
     if (!MONTH_RE.test(month)) return error("month 需要 YYYY-MM 格式。");
     const { results } = await env.DB.prepare(
       `SELECT e.*, p.status AS status FROM episodes e
-       LEFT JOIN progress p ON p.episode_id = e.id
+       LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
        WHERE substr(e.date, 1, 7) = ? ORDER BY e.date ASC`,
-    ).bind(month).all();
-    return json({ month, tasks: results.map(episodeSummary) }, 200, PUBLIC_CACHE);
+    ).bind(email || "", month).all();
+    return json({ month, tasks: results.map(episodeSummary) }, 200,
+      email ? NO_STORE : PUBLIC_CACHE, { vary: "cookie" });
   }
 
   if (path === "/api/uncertain-words" && method === "GET") {
-    if (!(await isLoggedIn(request, env))) return error("登录后才能看记录。", 401);
+    if (!email) return error("登录后才能看记录。", 401);
     const { results } = await env.DB.prepare(
       `SELECT u.*, e.date AS date FROM uncertain_words u
        JOIN episodes e ON e.id = u.episode_id
+       WHERE u.user_email = ?
        ORDER BY u.created_at DESC, u.id DESC`,
-    ).all();
+    ).bind(email).all();
     const { results: missed } = await env.DB.prepare(
       `SELECT e.date AS date, p.missed_words_text AS missed_words_text
        FROM progress p JOIN episodes e ON e.id = p.episode_id
-       WHERE p.missed_words_text <> '' ORDER BY e.date DESC`,
-    ).all();
+       WHERE p.user_email = ? AND p.missed_words_text <> '' ORDER BY e.date DESC`,
+    ).bind(email).all();
     return json({
       uncertainWords: results.map(uncertainView),
       missed: missed.map((r) => ({ date: r.date, text: r.missed_words_text })),
@@ -285,10 +317,10 @@ async function handleApi(request, env, url) {
 
   const progressMatch = path.match(/^\/api\/progress\/(\d{4}-\d{2}-\d{2})$/);
   if (progressMatch && method === "PUT") {
-    if (!(await isLoggedIn(request, env))) return error("登录后才能保存。", 401);
+    if (!email) return error("登录后才能保存。", 401);
     const body = await readJson(request);
     if (!body) return error("请求内容不是 JSON。");
-    const row = await getEpisodeRow(env, progressMatch[1]);
+    const row = await getEpisodeRow(env, progressMatch[1], email);
     if (!row) return error("这一天还没有练习。", 404);
     const status = ["not_started", "in_progress", "done"].includes(body.status)
       ? body.status
@@ -302,16 +334,17 @@ async function handleApi(request, env, url) {
       ? null
       : Math.max(0, Math.min(100, Number(body.score) || 0));
     await env.DB.prepare(
-      `INSERT INTO progress (episode_id, answers_json, score, blind_done, shadowing_json,
-         missed_words_text, status, notes, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-       ON CONFLICT(episode_id) DO UPDATE SET
+      `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
+         shadowing_json, missed_words_text, status, notes, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(episode_id, user_email) DO UPDATE SET
          answers_json=excluded.answers_json, score=excluded.score,
          blind_done=excluded.blind_done, shadowing_json=excluded.shadowing_json,
          missed_words_text=excluded.missed_words_text, status=excluded.status,
          notes=excluded.notes, updated_at=datetime('now')`,
     ).bind(
       row.id,
+      email,
       JSON.stringify(answers),
       score,
       blindDone,
@@ -324,18 +357,19 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/uncertain-words" && method === "POST") {
-    if (!(await isLoggedIn(request, env))) return error("登录后才能保存。", 401);
+    if (!email) return error("登录后才能保存。", 401);
     const body = await readJson(request);
     if (!body || !DATE_RE.test(body.date || "") || !String(body.heardText || "").trim()) {
       return error("需要 date 和 heardText。");
     }
-    const row = await getEpisodeRow(env, body.date);
+    const row = await getEpisodeRow(env, body.date, email);
     if (!row) return error("这一天还没有练习。", 404);
     const result = await env.DB.prepare(
-      `INSERT INTO uncertain_words (episode_id, heard_text, context)
-       VALUES (?, ?, ?)`,
+      `INSERT INTO uncertain_words (episode_id, user_email, heard_text, context)
+       VALUES (?, ?, ?, ?)`,
     ).bind(
       row.id,
+      email,
       String(body.heardText).trim().slice(0, 500),
       String(body.context || "").slice(0, 500),
     ).run();
@@ -344,9 +378,9 @@ async function handleApi(request, env, url) {
 
   const uncertainMatch = path.match(/^\/api\/uncertain-words\/(\d+)$/);
   if (uncertainMatch && method === "DELETE") {
-    if (!(await isLoggedIn(request, env))) return error("登录后才能删除。", 401);
-    await env.DB.prepare("DELETE FROM uncertain_words WHERE id = ?")
-      .bind(Number(uncertainMatch[1])).run();
+    if (!email) return error("登录后才能删除。", 401);
+    await env.DB.prepare("DELETE FROM uncertain_words WHERE id = ? AND user_email = ?")
+      .bind(Number(uncertainMatch[1]), email).run();
     return json({ ok: true });
   }
 
@@ -394,7 +428,7 @@ async function handleApi(request, env, url) {
       String(body.applyText || ""),
       String(body.whyText || ""),
     ).run();
-    const row = await getEpisodeRow(env, body.date);
+    const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);
   }
 
@@ -441,7 +475,7 @@ export default {
     }
     if (env.ASSETS) return env.ASSETS.fetch(request);
     const asset = ASSETS_MAP[url.pathname];
-    if (asset) return new Response(asset.body, { headers: { "content-type": asset.contentType, "cache-control": "public, max-age=300" } });
+    if (asset) return new Response(asset.body, { headers: { "content-type": asset.contentType, "cache-control": asset.contentType.startsWith("text/html") ? "no-cache" : "public, max-age=300" } });
     return new Response("Not found", { status: 404 });
   },
 };

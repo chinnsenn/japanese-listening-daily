@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS episodes (
 );
 
 CREATE TABLE IF NOT EXISTS progress (
-  episode_id INTEGER PRIMARY KEY REFERENCES episodes(id) ON DELETE CASCADE,
+  episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+  user_email TEXT NOT NULL DEFAULT '', 
   answers_json TEXT NOT NULL DEFAULT '[]',
   score INTEGER,
   blind_done INTEGER NOT NULL DEFAULT 0,
@@ -32,12 +33,14 @@ CREATE TABLE IF NOT EXISTS progress (
   status TEXT NOT NULL DEFAULT 'not_started'
     CHECK (status IN ('not_started', 'in_progress', 'done')),
   notes TEXT NOT NULL DEFAULT '',
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (episode_id, user_email)
 );
 
 CREATE TABLE IF NOT EXISTS uncertain_words (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+  user_email TEXT NOT NULL DEFAULT '', 
   heard_text TEXT NOT NULL,
   context TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT '待讲解'
@@ -53,3 +56,5 @@ CREATE TABLE IF NOT EXISTS uncertain_words (
 CREATE INDEX IF NOT EXISTS idx_episodes_date ON episodes(date DESC);
 CREATE INDEX IF NOT EXISTS idx_uncertain_episode ON uncertain_words(episode_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_uncertain_status ON uncertain_words(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_progress_user ON progress(user_email, episode_id);
+CREATE INDEX IF NOT EXISTS idx_uncertain_user ON uncertain_words(user_email, created_at);

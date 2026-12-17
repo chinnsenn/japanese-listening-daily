@@ -10,8 +10,8 @@ function makeDb() {
   let nextEpisodeId = 1;
   let nextUncertainId = 1;
 
-  function withStatus(row) {
-    return { ...row, status: progress.get(row.id)?.status || null };
+  function withStatus(row, email = "") {
+    return { ...row, status: progress.get(`${row.id}:${email}`)?.status || null };
   }
 
   function prepare(sql) {
@@ -21,23 +21,24 @@ function makeDb() {
       bind(...a) { args = a; return stmt; },
       async first() {
         if (s.includes("FROM episodes e") && s.includes("WHERE e.date = ?")) {
-          const row = episodes.find((e) => e.date === args[0]);
-          return row ? withStatus(row) : null;
+          const row = episodes.find((e) => e.date === args[1]);
+          return row ? withStatus(row, args[0]) : null;
         }
         if (s.includes("FROM progress WHERE episode_id = ?")) {
-          return progress.get(args[0]) || null;
+          return progress.get(`${args[0]}:${args[1]}`) || null;
         }
         throw new Error(`mock first() unhandled: ${s}`);
       },
       async all() {
         if (s.includes("FROM episodes e") && s.includes("ORDER BY e.date DESC")) {
-          return { results: [...episodes].sort((a, b) => b.date.localeCompare(a.date)).map(withStatus) };
+          return { results: [...episodes].sort((a, b) => b.date.localeCompare(a.date)).map((r) => withStatus(r, args[0])) };
         }
         if (s.includes("substr(e.date, 1, 7) = ?")) {
-          return { results: episodes.filter((e) => e.date.startsWith(args[0])).map(withStatus) };
+          return { results: episodes.filter((e) => e.date.startsWith(args[1]))
+            .map((r) => withStatus(r, args[0])) };
         }
         if (s.includes("FROM uncertain_words u") && s.includes("WHERE u.episode_id = ?")) {
-          return { results: uncertain.filter((u) => u.episode_id === args[0])
+          return { results: uncertain.filter((u) => u.episode_id === args[0] && u.user_email === args[1])
             .map((u) => ({ ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
         }
         if (s.includes("FROM uncertain_words u") && s.includes("待讲解")) {
@@ -45,11 +46,11 @@ function makeDb() {
             .map((u) => ({ ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
         }
         if (s.includes("FROM uncertain_words u")) {
-          return { results: uncertain.map((u) => ({
+          return { results: uncertain.filter((u) => u.user_email === args[0]).map((u) => ({
             ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
         }
         if (s.includes("missed_words_text <> ''")) {
-          return { results: [...progress.values()].filter((p) => p.missed_words_text)
+          return { results: [...progress.values()].filter((p) => p.user_email === args[0] && p.missed_words_text)
             .map((p) => ({
               date: episodes.find((e) => e.id === p.episode_id).date,
               missed_words_text: p.missed_words_text,
@@ -73,22 +74,23 @@ function makeDb() {
           return { meta: {} };
         }
         if (s.startsWith("INSERT INTO progress")) {
-          const [episode_id, answers_json, score, blind_done, shadowing_json,
+          const [episode_id, user_email, answers_json, score, blind_done, shadowing_json,
             missed_words_text, status, notes] = args;
-          progress.set(episode_id, { episode_id, answers_json, score, blind_done,
-            shadowing_json, missed_words_text, status, notes, updated_at: "now" });
+          progress.set(`${episode_id}:${user_email}`, { episode_id, user_email,
+            answers_json, score, blind_done, shadowing_json, missed_words_text,
+            status, notes, updated_at: "now" });
           return { meta: {} };
         }
         if (s.startsWith("INSERT INTO uncertain_words")) {
-          const [episode_id, heard_text, context] = args;
-          const row = { id: nextUncertainId++, episode_id, heard_text, context,
+          const [episode_id, user_email, heard_text, context] = args;
+          const row = { id: nextUncertainId++, episode_id, user_email, heard_text, context,
             status: "待讲解", reading: "", meaning: "", difference: "", example: "",
             created_at: "now" };
           uncertain.push(row);
           return { meta: { last_row_id: row.id } };
         }
         if (s.startsWith("DELETE FROM uncertain_words")) {
-          const i = uncertain.findIndex((u) => u.id === args[0]);
+          const i = uncertain.findIndex((u) => u.id === args[0] && u.user_email === args[1]);
           if (i >= 0) uncertain.splice(i, 1);
           return { meta: {} };
         }
@@ -219,4 +221,76 @@ test("static fallback and unknown api", async () => {
   assert.equal(await res.text(), "<html>app</html>");
   res = await worker.fetch(req("/api/nope"), e);
   assert.equal(res.status, 404);
+});
+
+test("two users are isolated by email; anonymous stays read-only", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+
+  async function loginCookie(email) {
+    const res = await worker.fetch(req("/api/login",
+      { headers: { "cf-access-authenticated-user-email": email } }), e);
+    assert.equal(res.status, 302);
+    return res.headers.get("set-cookie").split(";")[0];
+  }
+  const cookieA = await loginCookie("a@example.com");
+  const cookieB = await loginCookie("b@example.com");
+
+  let res = await worker.fetch(req("/api/me", { headers: { cookie: cookieA } }), e);
+  assert.deepEqual(await res.json(), { loggedIn: true, email: "a@example.com" });
+
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { score: 4, status: "done", missedWordsText: "A的词", notes: "A" },
+    { cookie: cookieA }), e);
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { score: 1, status: "in_progress", missedWordsText: "B的词", notes: "B" },
+    { cookie: cookieB }), e);
+
+  res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "Aのことば" }, { cookie: cookieA }), e);
+  const { id: idA } = await res.json();
+  await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "Bのことば" }, { cookie: cookieB }), e);
+
+  // Each sees only own progress / words / status.
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: { cookie: cookieA } }), e);
+  let detail = await res.json();
+  assert.equal(detail.progress.notes, "A");
+  assert.equal(detail.episode.status, "done");
+  assert.deepEqual(detail.uncertainWords.map((w) => w.heardText), ["Aのことば"]);
+
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: { cookie: cookieB } }), e);
+  detail = await res.json();
+  assert.equal(detail.progress.notes, "B");
+  assert.equal(detail.episode.status, "in_progress");
+  assert.deepEqual(detail.uncertainWords.map((w) => w.heardText), ["Bのことば"]);
+
+  res = await worker.fetch(req("/api/episodes", { headers: { cookie: cookieB } }), e);
+  assert.equal((await res.json()).episodes[0].status, "in_progress");
+  res = await worker.fetch(req("/api/calendar?month=2026-12", { headers: { cookie: cookieA } }), e);
+  assert.equal((await res.json()).tasks[0].status, "done");
+
+  res = await worker.fetch(req("/api/uncertain-words", { headers: { cookie: cookieA } }), e);
+  const wordsA = await res.json();
+  assert.deepEqual(wordsA.uncertainWords.map((w) => w.heardText), ["Aのことば"]);
+  assert.deepEqual(wordsA.missed.map((m) => m.text), ["A的词"]);
+
+  // B cannot delete A's entry.
+  await worker.fetch(req(`/api/uncertain-words/${idA}`,
+    { method: "DELETE", headers: { cookie: cookieB } }), e);
+  res = await worker.fetch(req("/api/uncertain-words", { headers: { cookie: cookieA } }), e);
+  assert.equal((await res.json()).uncertainWords.length, 1);
+
+  // Anonymous: public read, no records, writes rejected.
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  detail = await res.json();
+  assert.equal(detail.loggedIn, false);
+  assert.equal(detail.progress, null);
+  assert.equal(detail.episode.status, "not_started");
+  res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { status: "done" }), e);
+  assert.equal(res.status, 401);
+  res = await worker.fetch(req("/api/uncertain-words"), e);
+  assert.equal(res.status, 401);
 });
