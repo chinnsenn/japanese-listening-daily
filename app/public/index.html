@@ -17,7 +17,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=13">
+<link rel="stylesheet" href="/styles.css?v=14">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -40,13 +40,32 @@
 <p class="note">素材はYouTubeの日本語ポッドキャストです。毎朝6時に新しい回が届きます。スクリプトの公式リンクはステップ1にあります。</p>
 
 <div class="playerbar" id="playerbar" hidden><div class="playerbar-in">
-  <button type="button" class="pb-btn" id="pb-restart" aria-label="区間のはじめへ">↺</button>
-  <button type="button" class="pb-btn pb-play" id="pb-play" aria-label="再生">▶</button>
-  <span class="pb-time" id="pb-time">0:00 / 0:00</span>
-  <input type="range" class="pb-range" id="pb-range" min="0" max="100" step="0.1" value="0" aria-label="区間の位置">
-  <select class="pb-rate" id="pb-rate" aria-label="再生の速さ">
-    <option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option>
-  </select>
+  <div class="pb-row pb-row-range">
+    <span class="pb-time" id="pb-time">0:00 / 0:00</span>
+    <div class="pb-range-wrap">
+      <div class="pb-track"></div>
+      <div class="pb-ab-zone" id="pb-ab-zone" hidden></div>
+      <span class="pb-marker" id="pb-marker-a" hidden>A</span>
+      <span class="pb-marker" id="pb-marker-b" hidden>B</span>
+      <input type="range" class="pb-range" id="pb-range" min="0" max="100" step="0.1" value="0" aria-label="区間の位置">
+    </div>
+    <span class="pb-ab-status" id="pb-ab-status" aria-live="polite"></span>
+  </div>
+  <div class="pb-row pb-row-btns">
+    <button type="button" class="pb-btn" id="pb-restart" aria-label="区間のはじめへ" title="区間のはじめへ">↺</button>
+    <button type="button" class="pb-btn pb-skip" id="pb-back" aria-label="5秒戻る" title="5秒戻る">−5</button>
+    <button type="button" class="pb-btn pb-play" id="pb-play" aria-label="再生" title="再生／止める（スペース）">▶</button>
+    <button type="button" class="pb-btn pb-skip" id="pb-fwd" aria-label="5秒進む" title="5秒進む">+5</button>
+    <button type="button" class="pb-btn" id="pb-loop" aria-label="区間を繰り返す" aria-pressed="false" title="区間を繰り返す">↻</button>
+    <span class="pb-sep" aria-hidden="true"></span>
+    <button type="button" class="pb-btn pb-ab-btn" id="pb-set-a" aria-label="Aの位置を決める" title="今の位置をAにする">A</button>
+    <button type="button" class="pb-btn pb-ab-btn" id="pb-set-b" aria-label="Bの位置を決める" title="今の位置をBにする。AからBまで繰り返します">B</button>
+    <button type="button" class="pb-btn pb-clear" id="pb-clear-ab" aria-label="AとBを解除する" title="AとBを解除する" hidden>解除</button>
+    <span class="pb-spacer"></span>
+    <select class="pb-rate" id="pb-rate" aria-label="再生の速さ">
+      <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option>
+    </select>
+  </div>
 </div></div>
 
 <footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
@@ -65,6 +84,6 @@
   <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>言葉</button>
 </nav>
 <div class="toast" id="toast" role="status"></div>
-<script src="/app.js?v=13"></script>
+<script src="/app.js?v=14"></script>
 </body>
 </html>

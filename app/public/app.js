@@ -5,27 +5,68 @@ const authArea = document.getElementById("auth-area");
 const bottombar = document.getElementById("bottombar");
 const playerbar = document.getElementById("playerbar");
 let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
+let abA = null, abB = null, loopAll = false; // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
+function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
+function pbSeek(t, play) {
+  if (!ytPlayer || !ytReady) return;
+  try { ytPlayer.seekTo(Math.min(segEnd, Math.max(segStart, t)), true); if (play) ytPlayer.playVideo(); } catch {}
+}
+function abActive() { return abA !== null && abB !== null; }
+function renderAB() {
+  const dur = Math.max(1, segEnd - segStart);
+  const pct = (t) => `${Math.min(100, Math.max(0, ((t - segStart) / dur) * 100))}%`;
+  const zone = document.getElementById("pb-ab-zone");
+  const mA = document.getElementById("pb-marker-a");
+  const mB = document.getElementById("pb-marker-b");
+  const status = document.getElementById("pb-ab-status");
+  const clear = document.getElementById("pb-clear-ab");
+  if (mA) { mA.hidden = abA === null; if (abA !== null) mA.style.left = pct(abA); }
+  if (mB) { mB.hidden = abB === null; if (abB !== null) mB.style.left = pct(abB); }
+  if (zone) {
+    zone.hidden = !abActive();
+    if (abActive()) { zone.style.left = pct(abA); zone.style.width = `${((abB - abA) / dur) * 100}%`; }
+  }
+  if (clear) clear.hidden = abA === null && abB === null;
+  document.getElementById("pb-set-a")?.classList.toggle("on", abA !== null);
+  document.getElementById("pb-set-b")?.classList.toggle("on", abB !== null);
+  if (status) status.textContent = abActive()
+    ? `A–B ${fmtClock(abA - segStart)}–${fmtClock(abB - segStart)}`
+    : abA !== null ? `A ${fmtClock(abA - segStart)}` : "";
+}
+function clearAB(notify) {
+  if (abA === null && abB === null) return;
+  abA = null; abB = null; renderAB();
+  if (notify) showToast("A–Bを解除しました");
+}
 function pbUpdate() {
   if (!ytPlayer || !ytReady) return;
-  let t = 0; try { t = ytPlayer.getCurrentTime() || segStart; } catch { return; }
-  if (t >= segEnd) { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd; }
+  let t = pbNow();
+  let state = -1; try { state = ytPlayer.getPlayerState(); } catch {}
+  // AB ループ：B に着いたら A へ戻る（再生中のみ。止めている間は勝手に動かさない）
+  if (abActive() && state === 1 && t >= abB - 0.08) { pbSeek(abA, true); t = abA; }
+  else if (t >= segEnd - 0.08 && (state === 1 || state === 0)) {
+    if (abActive()) { pbSeek(abA, true); t = abA; } // B が区間の終わりと同じとき
+    else if (loopAll) { pbSeek(segStart, true); t = segStart; }
+    else if (t >= segEnd) { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd; }
+  }
   const dur = Math.max(1, segEnd - segStart);
   const range = document.getElementById("pb-range");
   if (range && !pbSeeking) { range.max = dur; range.value = Math.min(dur, Math.max(0, t - segStart)); }
   const time = document.getElementById("pb-time");
-  if (time) time.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
-  let state = -1; try { state = ytPlayer.getPlayerState(); } catch {}
+  if (time && !pbSeeking) time.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
   const btn = document.getElementById("pb-play");
   if (btn) { btn.textContent = state === 1 ? "❚❚" : "▶"; btn.setAttribute("aria-label", state === 1 ? "止める" : "再生"); }
 }
 function setupPlayer(ep) {
   segStart = ep.segmentStartSec; segEnd = ep.segmentEndSec;
+  abA = null; abB = null; // AB は今の回だけ。回が変わったら解除（ステップ移動では消えない）
   playerbar.hidden = false;
   const range = document.getElementById("pb-range");
   if (range) { range.max = Math.max(1, segEnd - segStart); range.value = 0; }
   const time = document.getElementById("pb-time");
   if (time) time.textContent = `0:00 / ${fmtClock(segEnd - segStart)}`;
+  renderAB();
   const init = () => {
     const holder = document.getElementById("player");
     if (ytPlayer && ytReady && holder && holder.tagName === "IFRAME") {
@@ -45,19 +86,77 @@ function setupPlayer(ep) {
   if (window.YT && YT.Player) init();
   else { window.onYouTubeIframeAPIReady = init;
     if (!document.getElementById("yt-api")) { const sc = document.createElement("script"); sc.id = "yt-api"; sc.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(sc); } }
-  clearInterval(pbTimer); pbTimer = setInterval(pbUpdate, 250);
+  clearInterval(pbTimer); pbTimer = setInterval(pbUpdate, 200);
 }
-document.getElementById("pb-play").onclick = () => { if (!ytPlayer || !ytReady) return;
+function togglePlay() {
+  if (!ytPlayer || !ytReady) return;
   const state = ytPlayer.getPlayerState();
-  if (state === 1) ytPlayer.pauseVideo();
-  else { if ((ytPlayer.getCurrentTime() || 0) >= segEnd - 0.3) ytPlayer.seekTo(segStart, true); ytPlayer.playVideo(); } };
-document.getElementById("pb-restart").onclick = () => { if (ytPlayer && ytReady) { ytPlayer.seekTo(segStart, true); ytPlayer.playVideo(); } };
+  if (state === 1) { ytPlayer.pauseVideo(); return; }
+  const t = pbNow();
+  if (abActive() && (t < abA || t >= abB - 0.08)) pbSeek(abA, true);
+  else if (t >= segEnd - 0.3) pbSeek(segStart, true);
+  else ytPlayer.playVideo();
+  pbUpdate();
+}
+function skipBy(delta) {
+  if (!ytPlayer || !ytReady) return;
+  let t = pbNow() + delta;
+  // AB 中は AB の中だけ動く。出たいときは「解除」を押す。
+  if (abActive()) t = Math.min(abB - 0.1, Math.max(abA, t));
+  pbSeek(t, false);
+  pbUpdate();
+}
+document.getElementById("pb-play").onclick = togglePlay;
+document.getElementById("pb-restart").onclick = () => { clearAB(false); pbSeek(segStart, true); };
+document.getElementById("pb-back").onclick = () => skipBy(-5);
+document.getElementById("pb-fwd").onclick = () => skipBy(5);
+document.getElementById("pb-loop").onclick = (e) => {
+  loopAll = !loopAll;
+  e.currentTarget.classList.toggle("on", loopAll);
+  e.currentTarget.setAttribute("aria-pressed", String(loopAll));
+  showToast(loopAll ? "区間を繰り返します" : "繰り返しを止めました");
+};
+document.getElementById("pb-set-a").onclick = () => {
+  if (!ytPlayer || !ytReady) return;
+  abA = Math.min(segEnd, Math.max(segStart, pbNow()));
+  if (abB !== null && abB <= abA) { abB = null; showToast("Aを決めました。Bをもう一度決めてください"); }
+  else if (abActive()) { pbSeek(abA, true); showToast("AからBまで繰り返します"); }
+  else showToast("Aを決めました。次にBを決めてください");
+  renderAB();
+};
+document.getElementById("pb-set-b").onclick = () => {
+  if (!ytPlayer || !ytReady) return;
+  if (abA === null) { showToast("先にAを決めてください"); return; }
+  const t = Math.min(segEnd, Math.max(segStart, pbNow()));
+  if (t <= abA + 0.3) { showToast("BはAより後ろにしてください"); return; }
+  abB = t; renderAB();
+  pbSeek(abA, true); // 決めたらすぐ A から繰り返し再生
+  showToast("AからBまで繰り返します");
+};
+document.getElementById("pb-clear-ab").onclick = () => clearAB(true);
 const pbRange = document.getElementById("pb-range");
 pbRange.addEventListener("pointerdown", () => { pbSeeking = true; });
-pbRange.addEventListener("input", () => { const time = document.getElementById("pb-time");
+pbRange.addEventListener("input", () => { pbSeeking = true; const time = document.getElementById("pb-time");
   if (time) time.textContent = `${fmtClock(Number(pbRange.value))} / ${fmtClock(segEnd - segStart)}`; });
-pbRange.addEventListener("change", () => { pbSeeking = false; if (ytPlayer && ytReady) ytPlayer.seekTo(segStart + Number(pbRange.value), true); });
+pbRange.addEventListener("change", () => {
+  pbSeeking = false;
+  const target = segStart + Number(pbRange.value);
+  // AB の外へドラッグしたら AB を解除する（止めずにそのまま聞ける）
+  if (abActive() && (target < abA || target > abB)) clearAB(true);
+  pbSeek(target, false);
+  pbUpdate();
+});
 document.getElementById("pb-rate").onchange = (e) => { if (ytPlayer && ytReady) ytPlayer.setPlaybackRate(Number(e.target.value)); };
+// キーボード：スペース＝再生／止める、←→＝5秒。入力中は効かない。
+document.addEventListener("keydown", (e) => {
+  if (playerbar.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  const el = e.target;
+  if (el && (el.tagName === "INPUT" && el.type !== "range" || el.tagName === "TEXTAREA" ||
+             el.tagName === "SELECT" || el.isContentEditable)) return;
+  if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); skipBy(-5); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); skipBy(5); }
+});
 let loggedIn = false;
 let userEmail = "";
 let current = null; // { episode, progress, uncertainWords, checked }
@@ -640,7 +739,8 @@ function scheduleSave() {
 }
 
 function replaySegment() {
-  if (ytPlayer && ytReady) { ytPlayer.seekTo(segStart, true); ytPlayer.playVideo(); }
+  clearAB(false); // 区間全体を聞き直すときは AB を解除する
+  pbSeek(segStart, true);
 }
 
 function bindEpisodeEvents() {
