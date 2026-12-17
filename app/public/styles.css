@@ -326,3 +326,23 @@ table.calendar td button.cell{padding:0;text-align:left;width:100%;height:100%;w
 @media (prefers-reduced-transparency:reduce){
   .topbar,.bottombar-in,.tabbar,.toast{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg)}
 }
+
+/* 精读提取 */
+details.study{margin-top:20px;border-radius:var(--r-lg);padding:20px 24px;background:var(--bg2)}
+details.study summary{cursor:pointer;font-weight:700;font-size:18px}
+.study-count{color:var(--muted);font-size:13.5px;font-weight:550;margin-left:10px}
+.study-item{border-radius:var(--r-md);padding:17px 20px;margin:0 0 11px;background:var(--card,var(--bg))}
+.study-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:0 0 5px}
+.study-pattern{font-size:19px;font-weight:700}
+.study-reading{color:var(--muted);font-size:14.5px}
+.study-sub{color:var(--muted);font-size:14.5px;margin:0 0 4px}
+.study-mean{margin:0 0 7px}
+.study-orig{color:var(--muted);margin:0 0 5px;font-size:15.5px;line-height:1.7}
+.study-ex{margin:0 0 4px;font-size:16px;line-height:1.7}
+.lv{flex:none;font-size:11.5px;font-weight:800;letter-spacing:.06em;padding:2px 8px;border-radius:99px;color:#fff;background:#86868b}
+.lv-n5{background:#34c759}.lv-n4{background:#30b0c7}.lv-n3{background:#0071e3}.lv-n2{background:#bf5af2}.lv-n1{background:#ff453a}
+.vocab-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.vocab-item{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:0;padding:12px 15px;border-radius:var(--r-sm,12px);background:var(--card,var(--bg))}
+.vocab-word{font-weight:700;font-size:17px}
+.vocab-mean{color:var(--muted);font-size:14.5px}
+@media (max-width:880px){.vocab-grid{grid-template-columns:1fr}details.study{padding:17px 16px}.study-item{padding:15px 16px}}

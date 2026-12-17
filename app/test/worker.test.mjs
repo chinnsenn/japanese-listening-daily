@@ -63,16 +63,18 @@ function makeDb() {
           const [date, issue_no, channel, title, youtube_url, video_id,
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
-            retell_text, apply_text, why_text, has_transcript] = args;
+            retell_text, apply_text, why_text, study_notes_json, has_transcript, has_study] = args;
           const existing = episodes.find((e) => e.date === date);
           const row = { date, issue_no, channel, title, youtube_url, video_id,
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
-            retell_text, apply_text, why_text };
+            retell_text, apply_text, why_text, study_notes_json };
           if (existing) {
             const keep = existing.transcript_text;
+            const keepStudy = existing.study_notes_json;
             Object.assign(existing, row);
             if (!has_transcript) existing.transcript_text = keep;
+            if (!has_study) existing.study_notes_json = keepStudy;
           }
           else episodes.push({ id: nextEpisodeId++, ...row });
           return { meta: {} };
@@ -341,4 +343,24 @@ test("transcript text is owner-only", async () => {
   res = await worker.fetch(req("/api/episodes/2026-12-17",
     { headers: { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" } }), e);
   assert.equal((await res.json()).episode.transcriptText, secret);
+});
+
+test("studyNotes round-trip publicly and survive rewrite without them", async () => {
+  const e = env();
+  const studyNotes = { patterns: [{ level: "N3", pattern: "〜ので" }],
+    expressions: [{ text: "仕事始め" }], vocab: [{ word: "経験", level: "N4" }] };
+  let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, studyNotes }, { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  let data = await res.json();
+  assert.deepEqual(data.episode.studyNotes, studyNotes);
+  assert.equal("transcriptText" in data.episode, false);
+  // Rewrite omitting studyNotes keeps existing notes (backward compatible).
+  res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody }, { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  data = await res.json();
+  assert.deepEqual(data.episode.studyNotes, studyNotes);
 });

@@ -31,12 +31,53 @@ function frameHtml(text) {
   return esc(text).replace(/○○/g, '<span class="slot">○○</span>');
 }
 
+// 精读提取（第 5 步后折叠）：文型分级 / 常用表达 / 关键词。旧数据无此字段时不渲染。
+function studyHtml(ep) {
+  const sn = ep.studyNotes || {};
+  const patterns = Array.isArray(sn.patterns) ? sn.patterns : [];
+  const exprs = Array.isArray(sn.expressions) ? sn.expressions : [];
+  const vocab = Array.isArray(sn.vocab) ? sn.vocab : [];
+  if (!patterns.length && !exprs.length && !vocab.length) return "";
+  const badge = (lv) => lv ? `<span class="lv lv-${esc(String(lv).slice(0, 2).toLowerCase())}">${esc(lv)}</span>` : "";
+  return `
+        <details class="study">
+          <summary>精读提取（五步做完再看）<span class="study-count">文型 ${patterns.length} · 表达 ${exprs.length} · 关键词 ${vocab.length}</span></summary>
+          <p class="hint">按 JLPT 等级标的固定句式和常用表达，认个脸熟就行，不用背。原句只引一句，替换例句换上你自己的生活说一遍。</p>
+          ${patterns.length ? `<h3 class="section-title">固定句式（文型）</h3>
+          ${patterns.map((x) => `
+          <div class="study-item">
+            <p class="study-head">${badge(x.level)}<span class="jp study-pattern">${esc(x.pattern)}</span></p>
+            ${x.connection ? `<p class="study-sub">接续：<span class="jp">${esc(x.connection)}</span></p>` : ""}
+            <p class="study-mean">${esc(x.meaning)}</p>
+            ${x.original ? `<p class="study-orig jp">原句：${esc(x.original)}</p>` : ""}
+            ${(x.examples || []).map((ex) => `<p class="study-ex jp">例：${esc(ex)}</p>`).join("")}
+          </div>`).join("")}` : ""}
+          ${exprs.length ? `<h3 class="section-title">常用表达 / 搭配</h3>
+          ${exprs.map((x) => `
+          <div class="study-item">
+            <p class="study-head"><span class="jp study-pattern">${esc(x.text)}</span>${x.reading ? `<span class="study-reading jp">${esc(x.reading)}</span>` : ""}</p>
+            <p class="study-mean">${esc(x.meaning)}</p>
+            ${x.example ? `<p class="study-ex jp">例：${esc(x.example)}</p>` : ""}
+          </div>`).join("")}` : ""}
+          ${vocab.length ? `<h3 class="section-title">关键词（认读即可）</h3>
+          <div class="vocab-grid">
+          ${vocab.map((x) => `<p class="vocab-item">${badge(x.level)}<span class="jp vocab-word">${esc(x.word)}</span><span class="jp study-reading">${esc(x.reading || "")}</span><span class="vocab-mean">${esc(x.meaning)}</span></p>`).join("")}
+          </div>` : ""}
+        </details>`;
+}
+
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { "content-type": "application/json" },
-    ...options,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: { "content-type": "application/json" },
+      ...options,
+    });
+  } catch {
+    throw new Error("网络没通，请求没发出去。检查网络后再重试。");
+  }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new Error("登录已过期，请重新登录后再保存。");
   if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
   return data;
 }
@@ -376,6 +417,7 @@ async function renderEpisode(date) {
           <h3>今天到这里。</h3>
           <p>带走框架，比听写两分钟有用。明天早上 6 点，下一期。</p>
         </div>
+        ${studyHtml(ep)}
       </section>
     </main>
   </div>`;
