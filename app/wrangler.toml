@@ -1,0 +1,23 @@
+name = "japanese-listening-daily"
+main = "src/index.js"
+compatibility_date = "2026-12-17"
+workers_dev = true
+
+# Custom domain. Cloudflare creates/manages the DNS record on deploy
+# when the zone is in the same account.
+routes = [
+  { pattern = "listening.chinnsenn.com", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "japanese-listening-daily"
+database_id = "30a51ad5-86d2-48ad-95b5-c7ecefa35bac"
+
+[observability]
+enabled = true

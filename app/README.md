@@ -1,0 +1,110 @@
+# 日语精听练习 · Cloudflare 应用
+
+一个简单的非静态网页应用：Cloudflare Workers + D1，已部署上线。域名 `listening.chinnsenn.com` 公开能看练习，本人经 Cloudflare Access 邮箱登录后才能写记录，每日自动任务用管理员密钥写新一期。第 1 期已上线。
+
+它把原来的三个页面合成一个：今日练习、日历、往期、没听懂的词，四个视图在一个页面里。
+
+## 架构
+
+- `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
+- `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
+- `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`。
+- `seed.sql` — 第 1 期种子数据和初始进度。
+- `test/worker.test.mjs` — Node 测试，mock D1 验证路由和鉴权。
+- `wrangler.toml` — Worker、静态资源、D1 binding 和 custom domain 配置。
+
+权限分三层：
+
+- 公开只读：练习列表、单期详情、日历。带 `Cache-Control`，另有内存计数限流（每 IP 每分钟 120 次）。注意内存限流只在单个 isolate 内有效、冷启动清零，只是挡突发；要真防护在 Cloudflare 面板加 rate limiting 规则。
+- 本人登录：Cloudflare Access 邮箱登录，只允许 `iamchinnsenn@gmail.com`，保护 `/api/login`、`/api/me`、`/api/progress`、`/api/uncertain-words`。Worker 认 Access 注入的邮箱头（另保留密码 cookie 路径作后备）。登录后才能保存进度、记没听懂的词、看自己的记录。
+- 管理员：`Authorization: Bearer <ADMIN_TOKEN>`，每日任务写新一期、把讲解写回待讲解条目。写新一期是按日期 upsert，不覆盖已有进度。
+
+## 部署状态
+
+已部署（2026-12-17）：
+
+- 域名：`listening.chinnsenn.com`（custom domain，公开访问）
+- Worker：`japanese-listening-daily`
+- D1 数据库：`japanese-listening-daily`（database_id 已填入 `wrangler.toml`），表结构与第 1 期种子已灌入
+- 登录：Cloudflare Access 邮箱登录，只允许 `iamchinnsenn@gmail.com`，保护 `/api/login`、`/api/me`、`/api/progress`、`/api/uncertain-words`
+- 管理员接口：`Authorization: Bearer <ADMIN_TOKEN>`；token 值不在仓库里，由每日任务从本地私有文件读取
+- 前端静态文件同时内嵌在 `src/assets.generated.js`（由 `public/` 生成，改前端后需重新生成）
+
+重新部署（改代码后）：
+
+```bash
+cd app
+npm install
+npx wrangler deploy
+```
+
+secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要写进代码或仓库；轮换用 `npx wrangler secret put <名字>`。本地开发：`npm run dev`，本地 `.dev.vars` 放测试值，不要提交。
+
+## API 一览
+
+公开只读：
+
+- `GET /api/episodes` — 全部期数摘要（含状态），按日期倒序。
+- `GET /api/episodes/:date` — 单期详情；登录时附带进度和「听出来了但意思不准」条目。
+- `GET /api/calendar?month=YYYY-MM` — 某月任务。
+
+登录：
+
+- `GET /api/login` — Cloudflare Access 保护，邮箱登录后跳回首页（前端「登录」按钮指向这里）。
+- `POST /api/logout`
+- `GET /api/me` — `{ "loggedIn": true/false }`
+
+登录后写：
+
+- `PUT /api/progress/:date` — 保存作答、得分、盲听、跟读、没听懂的词、状态、备注。
+- `GET /api/uncertain-words` — 没听懂的词汇总（两类）。
+- `POST /api/uncertain-words` — body `{ "date", "heardText", "context" }`。
+- `DELETE /api/uncertain-words/:id`
+
+管理员（Bearer `ADMIN_TOKEN`）：
+
+- `POST /api/admin/episodes` — 按日期 upsert 新一期，不覆盖进度。
+- `GET /api/admin/uncertain-words` — 待讲解条目列表。
+- `PATCH /api/admin/uncertain-words/:id` — 写回讲解（reading/meaning/difference/example），状态变已讲解。
+
+## 每日任务如何写新一期
+
+每天早上 6 点的自动任务选好素材、出好题之后，往管理员接口发一个 POST，同时继续往 GitHub 仓库存档：
+
+```bash
+curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "content-type: application/json" \
+  -d '{
+    "date": "2026-12-18",
+    "issueNo": 2,
+    "channel": "频道名",
+    "title": "标题",
+    "youtubeUrl": "https://www.youtube.com/watch?v=VIDEO_ID",
+    "videoId": "VIDEO_ID",
+    "segmentStartSec": 120,
+    "segmentEndSec": 260,
+    "segmentLabel": "2:00–4:20",
+    "transcriptUrl": "官方文本页链接",
+    "transcriptLocator": "片段在文本中的定位说明",
+    "questions": [
+      { "question": "日语题干", "options": ["选项1", "选项2", "选项3"],
+        "answer": 0, "explanation": "中文讲解" }
+    ],
+    "expressions": [
+      { "text": "表現", "reading": "ひょうげん", "meaning": "中文说明" }
+    ],
+    "retellText": "日语复述参考",
+    "applyText": "套用到自己身上的日语句子",
+    "whyText": "为什么选这一期"
+  }'
+```
+
+约定不变：素材只用 YouTube、90 秒到 3 分钟片段、出题日语讲解中文、文本核对只放官方链接和定位、不复制整段文本。
+
+## 本地验证
+
+```bash
+npm run check   # node --check 所有 JS
+npm test        # mock D1 的路由/鉴权测试
+```

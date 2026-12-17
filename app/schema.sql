@@ -1,0 +1,55 @@
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS episodes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL UNIQUE,
+  issue_no INTEGER NOT NULL,
+  channel TEXT NOT NULL,
+  title TEXT NOT NULL,
+  youtube_url TEXT NOT NULL,
+  video_id TEXT NOT NULL,
+  segment_start_sec INTEGER NOT NULL,
+  segment_end_sec INTEGER NOT NULL,
+  segment_label TEXT NOT NULL,
+  transcript_url TEXT,
+  transcript_locator TEXT,
+  questions_json TEXT NOT NULL DEFAULT '[]',
+  expressions_json TEXT NOT NULL DEFAULT '[]',
+  retell_text TEXT NOT NULL DEFAULT '',
+  apply_text TEXT NOT NULL DEFAULT '',
+  why_text TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS progress (
+  episode_id INTEGER PRIMARY KEY REFERENCES episodes(id) ON DELETE CASCADE,
+  answers_json TEXT NOT NULL DEFAULT '[]',
+  score INTEGER,
+  blind_done INTEGER NOT NULL DEFAULT 0,
+  shadowing_json TEXT NOT NULL DEFAULT '[false,false,false]',
+  missed_words_text TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'not_started'
+    CHECK (status IN ('not_started', 'in_progress', 'done')),
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS uncertain_words (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+  heard_text TEXT NOT NULL,
+  context TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '待讲解'
+    CHECK (status IN ('待讲解', '已讲解')),
+  reading TEXT NOT NULL DEFAULT '',
+  meaning TEXT NOT NULL DEFAULT '',
+  difference TEXT NOT NULL DEFAULT '',
+  example TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_episodes_date ON episodes(date DESC);
+CREATE INDEX IF NOT EXISTS idx_uncertain_episode ON uncertain_words(episode_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_uncertain_status ON uncertain_words(status, created_at);

@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker from "../src/index.js";
+
+// Minimal in-memory D1 mock: pattern-matches the SQL shapes src/index.js uses.
+function makeDb() {
+  const episodes = [];
+  const progress = new Map();
+  const uncertain = [];
+  let nextEpisodeId = 1;
+  let nextUncertainId = 1;
+
+  function withStatus(row) {
+    return { ...row, status: progress.get(row.id)?.status || null };
+  }
+
+  function prepare(sql) {
+    const s = sql.replace(/\s+/g, " ").trim();
+    let args = [];
+    const stmt = {
+      bind(...a) { args = a; return stmt; },
+      async first() {
+        if (s.includes("FROM episodes e") && s.includes("WHERE e.date = ?")) {
+          const row = episodes.find((e) => e.date === args[0]);
+          return row ? withStatus(row) : null;
+        }
+        if (s.includes("FROM progress WHERE episode_id = ?")) {
+          return progress.get(args[0]) || null;
+        }
+        throw new Error(`mock first() unhandled: ${s}`);
+      },
+      async all() {
+        if (s.includes("FROM episodes e") && s.includes("ORDER BY e.date DESC")) {
+          return { results: [...episodes].sort((a, b) => b.date.localeCompare(a.date)).map(withStatus) };
+        }
+        if (s.includes("substr(e.date, 1, 7) = ?")) {
+          return { results: episodes.filter((e) => e.date.startsWith(args[0])).map(withStatus) };
+        }
+        if (s.includes("FROM uncertain_words u") && s.includes("WHERE u.episode_id = ?")) {
+          return { results: uncertain.filter((u) => u.episode_id === args[0])
+            .map((u) => ({ ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
+        }
+        if (s.includes("FROM uncertain_words u") && s.includes("待讲解")) {
+          return { results: uncertain.filter((u) => u.status === "待讲解")
+            .map((u) => ({ ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
+        }
+        if (s.includes("FROM uncertain_words u")) {
+          return { results: uncertain.map((u) => ({
+            ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
+        }
+        if (s.includes("missed_words_text <> ''")) {
+          return { results: [...progress.values()].filter((p) => p.missed_words_text)
+            .map((p) => ({
+              date: episodes.find((e) => e.id === p.episode_id).date,
+              missed_words_text: p.missed_words_text,
+            })) };
+        }
+        throw new Error(`mock all() unhandled: ${s}`);
+      },
+      async run() {
+        if (s.startsWith("INSERT INTO episodes")) {
+          const [date, issue_no, channel, title, youtube_url, video_id,
+            segment_start_sec, segment_end_sec, segment_label, transcript_url,
+            transcript_locator, questions_json, expressions_json, retell_text,
+            apply_text, why_text] = args;
+          const existing = episodes.find((e) => e.date === date);
+          const row = { date, issue_no, channel, title, youtube_url, video_id,
+            segment_start_sec, segment_end_sec, segment_label, transcript_url,
+            transcript_locator, questions_json, expressions_json, retell_text,
+            apply_text, why_text };
+          if (existing) Object.assign(existing, row);
+          else episodes.push({ id: nextEpisodeId++, ...row });
+          return { meta: {} };
+        }
+        if (s.startsWith("INSERT INTO progress")) {
+          const [episode_id, answers_json, score, blind_done, shadowing_json,
+            missed_words_text, status, notes] = args;
+          progress.set(episode_id, { episode_id, answers_json, score, blind_done,
+            shadowing_json, missed_words_text, status, notes, updated_at: "now" });
+          return { meta: {} };
+        }
+        if (s.startsWith("INSERT INTO uncertain_words")) {
+          const [episode_id, heard_text, context] = args;
+          const row = { id: nextUncertainId++, episode_id, heard_text, context,
+            status: "待讲解", reading: "", meaning: "", difference: "", example: "",
+            created_at: "now" };
+          uncertain.push(row);
+          return { meta: { last_row_id: row.id } };
+        }
+        if (s.startsWith("DELETE FROM uncertain_words")) {
+          const i = uncertain.findIndex((u) => u.id === args[0]);
+          if (i >= 0) uncertain.splice(i, 1);
+          return { meta: {} };
+        }
+        if (s.startsWith("UPDATE uncertain_words")) {
+          const [reading, meaning, difference, example, id] = args;
+          const row = uncertain.find((u) => u.id === id);
+          if (row) Object.assign(row, { reading, meaning, difference, example, status: "已讲解" });
+          return { meta: {} };
+        }
+        throw new Error(`mock run() unhandled: ${s}`);
+      },
+    };
+    return stmt;
+  }
+
+  return { prepare, _state: { episodes, progress, uncertain } };
+}
+
+const env = () => ({
+  DB: makeDb(),
+  APP_PASSWORD: "test-password",
+  SESSION_SECRET: "test-secret",
+  ADMIN_TOKEN: "test-admin",
+  ASSETS: { fetch: async () => new Response("<html>app</html>") },
+});
+
+const req = (path, options = {}) =>
+  new Request(`https://listening.example${path}`, options);
+const jsonReq = (path, method, body, headers = {}) => req(path, {
+  method,
+  headers: { "content-type": "application/json", ...headers },
+  body: JSON.stringify(body),
+});
+
+const episodeBody = {
+  date: "2026-12-17", issueNo: 1, channel: "Learn Japanese with Noriko",
+  title: "Season 3-37", youtubeUrl: "https://www.youtube.com/watch?v=K8EmFTqXdvg",
+  videoId: "K8EmFTqXdvg", segmentStartSec: 295, segmentEndSec: 410,
+  segmentLabel: "約5:00–6:50", transcriptUrl: "https://example.com/t",
+  transcriptLocator: "定位", questions: [], expressions: [],
+  retellText: "", applyText: "", whyText: "",
+};
+
+test("admin upsert, public read, calendar", async () => {
+  const e = env();
+  let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody), e);
+  assert.equal(res.status, 401);
+
+  res = await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+
+  res = await worker.fetch(req("/api/episodes"), e);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("cache-control"), /public/);
+  const list = await res.json();
+  assert.equal(list.episodes.length, 1);
+  assert.equal(list.episodes[0].videoId, "K8EmFTqXdvg");
+
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  const detail = await res.json();
+  assert.equal(detail.loggedIn, false);
+  assert.equal(detail.progress, null);
+
+  res = await worker.fetch(req("/api/calendar?month=2026-12"), e);
+  assert.equal((await res.json()).tasks.length, 1);
+  res = await worker.fetch(req("/api/calendar?month=bad"), e);
+  assert.equal(res.status, 400);
+});
+
+test("login cookie gates writes; progress and uncertain words round-trip", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+
+  let res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT", { status: "done" }), e);
+  assert.equal(res.status, 401);
+
+  res = await worker.fetch(jsonReq("/api/login", "POST", { password: "wrong" }), e);
+  assert.equal(res.status, 401);
+
+  res = await worker.fetch(jsonReq("/api/login", "POST", { password: "test-password" }), e);
+  assert.equal(res.status, 200);
+  const cookie = res.headers.get("set-cookie").split(";")[0];
+  assert.match(res.headers.get("set-cookie"), /HttpOnly/);
+
+  res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT", {
+    answers: [1, 1, 0, 1], score: 4, blindDone: 2,
+    shadowing: [true, true, false], missedWordsText: "割り切って",
+    status: "in_progress", notes: "听写待核对",
+  }, { cookie }), e);
+  assert.equal(res.status, 200);
+
+  res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "リファレンス", context: "6:10 附近" }, { cookie }), e);
+  assert.equal(res.status, 201);
+  const { id } = await res.json();
+
+  // Admin writes explanation back.
+  res = await worker.fetch(req("/api/admin/uncertain-words",
+    { headers: { authorization: "Bearer test-admin" } }), e);
+  assert.equal((await res.json()).pending.length, 1);
+  res = await worker.fetch(jsonReq(`/api/admin/uncertain-words/${id}`, "PATCH", {
+    reading: "りふぁれんす", meaning: "推荐、证明人", difference: "推薦状是文件",
+    example: "リファレンスをお願いしました。",
+  }, { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 200);
+
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: { cookie } }), e);
+  const detail = await res.json();
+  assert.equal(detail.progress.score, 4);
+  assert.equal(detail.uncertainWords[0].status, "已讲解");
+
+  // Admin re-upsert must not wipe progress.
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, title: "Season 3-37 改" }, { authorization: "Bearer test-admin" }), e);
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: { cookie } }), e);
+  assert.equal((await res.json()).progress.notes, "听写待核对");
+
+  res = await worker.fetch(req(`/api/uncertain-words/${id}`,
+    { method: "DELETE", headers: { cookie } }), e);
+  assert.equal(res.status, 200);
+});
+
+test("static fallback and unknown api", async () => {
+  const e = env();
+  let res = await worker.fetch(req("/"), e);
+  assert.equal(await res.text(), "<html>app</html>");
+  res = await worker.fetch(req("/api/nope"), e);
+  assert.equal(res.status, 404);
+});
