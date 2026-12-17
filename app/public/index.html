@@ -2,7 +2,9 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <title>日语精听练习</title>
 <meta name="description" content="每天一期 N3～N2 日语精听练习，结构优先，20 分钟封顶。">
 <script>
@@ -15,7 +17,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=5">
+<link rel="stylesheet" href="/styles.css?v=6">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -26,12 +28,12 @@
     <button type="button" data-view="history" class="tab">往期</button>
     <button type="button" data-view="words" class="tab">没听懂的词</button>
   </nav>
-  <button type="button" class="icon-btn" id="theme-btn">深色</button>
+  <span class="segmented" role="group" aria-label="外观"><button type="button" data-theme-choice="light">浅色</button><button type="button" data-theme-choice="dark">深色</button></span>
   <span class="auth" id="auth-area"></span>
 </div></header>
 
 <main id="app" aria-live="polite">
-  <div class="sheet"><p class="loading">正在打开今天的练习……</p></div>
+  <div class="wrap" aria-hidden="true"><aside><div class="skel skel-line" style="width:45%"></div><div class="skel skel-title"></div><div class="skel skel-line" style="width:70%"></div></aside><main><div class="skel skel-title" style="width:65%"></div><div class="skel skel-player"></div><div class="skel skel-line"></div><div class="skel skel-line" style="width:80%"></div></main></div>
 </main>
 
 <p class="note">素材来自 YouTube 上的日语 Podcast，每天早上 6 点一期。文本核对的官方链接在盲听步里。</p>
@@ -44,6 +46,13 @@
   <button type="button" class="btn" id="next-btn">下一步</button>
 </div></footer>
 
-<script src="/app.js?v=5"></script>
+<nav class="tabbar" aria-label="视图">
+  <button type="button" data-view="today" class="tab on"><span class="glyph">◎</span>今日</button>
+  <button type="button" data-view="calendar" class="tab"><span class="glyph">▦</span>日历</button>
+  <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>往期</button>
+  <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>词</button>
+</nav>
+<div class="toast" id="toast" role="status"></div>
+<script src="/app.js?v=6"></script>
 </body>
 </html>

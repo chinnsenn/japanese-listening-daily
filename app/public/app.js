@@ -48,17 +48,58 @@ function todayStr() {
 }
 
 // ---- theme ----
-const themeBtn = document.getElementById("theme-btn");
 function renderThemeBtn() {
-  themeBtn.textContent = document.documentElement.dataset.theme === "dark" ? "浅色" : "深色";
+  document.querySelectorAll("[data-theme-choice]").forEach((b) =>
+    b.classList.toggle("on", b.dataset.themeChoice === document.documentElement.dataset.theme));
 }
-themeBtn.onclick = () => {
-  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = next;
-  try { localStorage.setItem("jld-theme", next); } catch (e) { /* private mode */ }
-  renderThemeBtn();
-};
+document.querySelectorAll("[data-theme-choice]").forEach((b) => {
+  b.onclick = () => {
+    document.documentElement.dataset.theme = b.dataset.themeChoice;
+    try { localStorage.setItem("jld-theme", b.dataset.themeChoice); } catch (e) { /* private mode */ }
+    renderThemeBtn();
+  };
+});
 renderThemeBtn();
+
+// ---- shared UI helpers: skeleton / empty / error / toast ----
+function skeletonToday() {
+  return `<div class="wrap" aria-hidden="true"><aside>
+    <div class="skel skel-line" style="width:45%"></div><div class="skel skel-title"></div>
+    <div class="skel skel-line" style="width:70%"></div><div class="skel skel-line"></div>
+    <div class="skel skel-line" style="width:85%"></div></aside><main>
+    <div class="skel skel-line" style="width:30%"></div><div class="skel skel-title" style="width:65%"></div>
+    <div class="skel skel-player"></div><div class="skel skel-line"></div>
+    <div class="skel skel-line" style="width:80%"></div></main></div>`;
+}
+function skeletonSheet(cards = 4) {
+  return `<div class="sheet" aria-hidden="true"><div class="skel skel-title" style="width:40%"></div>${
+    Array.from({ length: cards }, () => `<div class="skel skel-card"></div>`).join("")}</div>`;
+}
+function emptyState(glyph, title, text, actionsHtml = "") {
+  return `<div class="empty-state view-in"><p class="glyph">${glyph}</p>
+    <h2>${title}</h2><p>${text}</p>
+    ${actionsHtml ? `<div class="actions">${actionsHtml}</div>` : ""}</div>`;
+}
+function errorState(err, retryId) {
+  return emptyState("!", "没打开这一页", `${esc(err.message)}。你的记录还在，没有丢。`,
+    `<button type="button" class="btn" id="${retryId}">重试</button>
+     <button type="button" class="btn ghost" data-go-today>回今日练习</button>`);
+}
+function bindEmptyActions(retryFn) {
+  const retry = app.querySelector("[id$='-retry']");
+  if (retry && retryFn) retry.onclick = retryFn;
+  app.querySelectorAll("[data-go-today]").forEach((b) => { b.onclick = () => showView("today"); });
+  app.querySelectorAll("[data-go-login]").forEach((b) => { b.onclick = () => { location.href = "/api/login"; }; });
+}
+let toastTimer = null;
+function showToast(text) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("on"), 3200);
+}
 
 function renderAuth() {
   authArea.innerHTML = loggedIn
@@ -106,11 +147,15 @@ async function loadEpisode(date) {
   return api(`/api/episodes/${date}`);
 }
 
-function goStep(i) {
+function goStep(i, dir) {
   curStep = Math.max(0, Math.min(STEPS.length - 1, i));
   visited.add(curStep);
-  document.querySelectorAll(".panel").forEach((p) =>
-    p.classList.toggle("on", Number(p.dataset.step) === curStep));
+  document.querySelectorAll(".panel").forEach((p) => {
+    const on = Number(p.dataset.step) === curStep;
+    p.classList.toggle("on", on);
+    p.classList.toggle("from-next", on && dir === "next");
+    p.classList.toggle("from-prev", on && dir === "prev");
+  });
   document.querySelectorAll(".step-link").forEach((el, j) => {
     el.classList.toggle("on", j === curStep);
     el.classList.toggle("done", j !== curStep && visited.has(j));
@@ -126,34 +171,41 @@ function goStep(i) {
     curStep === STEPS.length - 1 ? "完成今天" : "下一步";
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
-document.getElementById("prev-btn").onclick = () => goStep(curStep - 1);
+document.getElementById("prev-btn").onclick = () => goStep(curStep - 1, "prev");
 document.getElementById("next-btn").onclick = () => {
   if (curStep === STEPS.length - 1) {
     // Finish: mark done (only if still untouched status) and save.
-    const statusEl = document.getElementById("status");
-    if (loggedIn && statusEl && statusEl.value === "not_started") {
-      statusEl.value = "done";
+    if (loggedIn && current && current.progress.status === "not_started") {
+      setStatus("done");
     }
     scheduleSave();
-    const state = document.getElementById("save-state");
-    if (state && loggedIn) state.textContent = "今天完成，已保存。";
+    if (loggedIn) showToast("✓ 今天完成");
     return;
   }
-  goStep(curStep + 1);
+  goStep(curStep + 1, "next");
 };
 
+function setStatus(value) {
+  if (current) current.progress.status = value;
+  document.querySelectorAll("[data-status]").forEach((b) =>
+    b.classList.toggle("on", b.dataset.status === value));
+}
+
 async function renderEpisode(date) {
-  app.innerHTML = `<div class="sheet"><p class="loading">正在打开练习……</p></div>`;
+  app.innerHTML = skeletonToday();
   bottombar.hidden = true;
   let data;
   try {
     data = await loadEpisode(date);
   } catch (err) {
-    app.innerHTML = `<div class="sheet"><p class="empty-note">${esc(err.message)}</p></div>`;
+    app.innerHTML = errorState(err, "ep-retry");
+    bindEmptyActions(() => renderEpisode(date));
     return;
   }
   if (!data) {
-    app.innerHTML = `<div class="sheet"><p class="empty-note">还没有练习。每天早上 6 点准备新一期。</p></div>`;
+    app.innerHTML = emptyState("◎", "还没有练习", "每天早上 6 点准备新一期，明早再来。",
+      `<button type="button" class="btn ghost" data-go-today>刷新看看</button>`);
+    bindEmptyActions(null);
     return;
   }
   loggedIn = data.loggedIn;
@@ -186,7 +238,7 @@ async function renderEpisode(date) {
     </details>` : "";
 
   app.innerHTML = `
-  <div class="wrap">
+  <div class="wrap view-in">
     <aside class="rail">
       <p class="issue-no">第 ${ep.issueNo} 期 · ${esc(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
@@ -213,13 +265,20 @@ async function renderEpisode(date) {
         <p class="panel-kicker">STEP 01 · 约 4 分钟</p>
         <h2>盲听两遍，只抓结构</h2>
         <p class="lede">不暂停，不开字幕。不认识的词直接放过——你只需要听清下面三件事。整期 20 分钟封顶，不要逐句听写。</p>
-        <div class="player"><iframe id="player" src="${embed}" title="YouTube" loading="lazy"
-          allow="accelerometer; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
+        <div class="player-wrap">
+          <div class="player"><iframe id="player" src="${embed}" title="YouTube" loading="lazy"
+            allow="accelerometer; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
+          <div class="audio-veil" id="audio-veil" role="button" tabindex="0" aria-label="音频模式，点按显示画面">
+            <div><p class="big">音频模式</p><p>只听声音。点这里显示画面。</p></div>
+          </div>
+        </div>
         <div class="player-bar">
           <span class="seg">片段 ${esc(ep.segmentLabel)}</span>
           <button type="button" class="replay" id="replay-btn">↺ 从片段开头重播</button>
+          <button type="button" class="replay" id="audio-mode-btn" aria-pressed="false">音频模式：关</button>
           <a href="${watch}" target="_blank" rel="noopener">在 YouTube 打开</a>
         </div>
+        <p class="caption-note"><b>先关字幕。</b>播放器默认不开字幕，但你的 YouTube 账号偏好可能把它打开——看到字幕就点播放器的 CC 关掉，或者打开上面的音频模式遮住画面。</p>
         <div class="listen-for">
           <div><p class="q">听谁</p><p>谁在做什么？主体和对象是谁？</p></div>
           <div><p class="q">听否定</p><p>哪里说了「ない」「ません」？态度翻转在哪？</p></div>
@@ -303,15 +362,16 @@ async function renderEpisode(date) {
           <div><button type="submit" class="btn ghost">记下来</button></div>
         </form>` : `<p class="hint">登录后可以记自己的。</p>`}
         <div class="status-grid">
-          <div><label>状态</label>
-            <select id="status" ${dis}>
+          <div><span class="field-label">状态</span>
+            <span class="segmented status-seg" role="group" aria-label="完成状态">
               ${Object.entries(STATUS_LABEL).map(([v, label]) =>
-                `<option value="${v}" ${p.status === v ? "selected" : ""}>${label}</option>`).join("")}
-            </select></div>
-          <div><label>备注</label>
+                `<button type="button" data-status="${v}" class="${p.status === v ? "on" : ""}" ${dis}>${label.replace(/^[○●✓] /, "")}</button>`).join("")}
+            </span></div>
+          <div><span class="field-label">备注</span>
             <input type="text" id="notes" value="${esc(p.notes)}"
               placeholder="例如用时、卡住的地方" ${dis}></div>
         </div>
+        <div class="save-feedback" id="save-feedback" aria-live="polite"></div>
         <div class="finish">
           <h3>今天到这里。</h3>
           <p>带走框架，比听写两分钟有用。明天早上 6 点，下一期。</p>
@@ -374,7 +434,8 @@ function renderUncertain() {
   const list = document.getElementById("uncertain-list");
   if (!list) return;
   if (!current.uncertainWords.length) {
-    list.innerHTML = `<p class="hint">还没有记录。</p>`;
+    list.innerHTML = `<div class="empty-inline"><span>还没有记录。做练习时卡住的词会记到这里。</span><button type="button" data-go-today>去今日练习</button></div>`;
+    bindEmptyActions(null);
     return;
   }
   list.innerHTML = current.uncertainWords.map((w) => `
@@ -414,17 +475,24 @@ function collectProgress() {
     p.missedWordsText = slots.map((el) => el.value.trim()).filter(Boolean)
       .slice(0, 3).join("\n");
   }
-  const statusEl = document.getElementById("status");
-  if (statusEl) p.status = statusEl.value;
+  const statusOn = document.querySelector("[data-status].on");
+  if (statusOn) p.status = statusOn.dataset.status;
   const notesEl = document.getElementById("notes");
   if (notesEl) p.notes = notesEl.value;
   return p;
 }
 
+function setSaveFeedback(html) {
+  const dock = document.getElementById("save-state");
+  const inline = document.getElementById("save-feedback");
+  if (inline) inline.innerHTML = html;
+  if (dock) dock.textContent = inline ? "" : dock.textContent;
+}
 function scheduleSave() {
   if (!loggedIn || !current) return;
-  const state = document.getElementById("save-state");
-  if (state) state.textContent = "保存中……";
+  const dock = document.getElementById("save-state");
+  if (dock) dock.textContent = "保存中……";
+  setSaveFeedback("<span>保存中……</span>");
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try {
@@ -432,11 +500,14 @@ function scheduleSave() {
         method: "PUT",
         body: JSON.stringify(collectProgress()),
       });
-      const el = document.getElementById("save-state");
-      if (el) el.textContent = "记录已保存。";
+      if (dock) dock.textContent = "已保存";
+      setSaveFeedback("<span>✓ 记录已保存</span>");
     } catch (err) {
-      const el = document.getElementById("save-state");
-      if (el) el.textContent = `保存失败：${err.message}`;
+      if (dock) dock.textContent = "保存失败";
+      setSaveFeedback(`<span class="err">保存失败：${esc(err.message)}</span>
+        <button type="button" id="save-retry">重试</button>`);
+      const retry = document.getElementById("save-retry");
+      if (retry) retry.onclick = scheduleSave;
     }
   }, 600);
 }
@@ -453,7 +524,7 @@ function replaySegment() {
 
 function bindEpisodeEvents() {
   document.querySelectorAll(".step-link").forEach((el) => {
-    el.onclick = () => goStep(Number(el.dataset.i));
+    el.onclick = () => goStep(Number(el.dataset.i), Number(el.dataset.i) >= curStep ? "next" : "prev");
   });
   document.querySelectorAll("#questions input[type=radio]").forEach((radio) => {
     radio.onchange = () => {
@@ -470,8 +541,23 @@ function bindEpisodeEvents() {
   });
   document.querySelectorAll(".shadow").forEach((el) => { el.onchange = scheduleSave; });
   document.querySelectorAll(".missed-slot").forEach((el) => { el.oninput = scheduleSave; });
-  const statusEl = document.getElementById("status");
-  if (statusEl) statusEl.onchange = scheduleSave;
+  document.querySelectorAll("[data-status]").forEach((b) => {
+    b.onclick = () => { setStatus(b.dataset.status); scheduleSave(); };
+  });
+  const veil = document.getElementById("audio-veil");
+  const audioBtn = document.getElementById("audio-mode-btn");
+  const setAudioMode = (on) => {
+    if (veil) veil.classList.toggle("on", on);
+    if (audioBtn) {
+      audioBtn.textContent = on ? "音频模式：开" : "音频模式：关";
+      audioBtn.setAttribute("aria-pressed", String(on));
+    }
+  };
+  if (audioBtn) audioBtn.onclick = () => setAudioMode(!veil.classList.contains("on"));
+  if (veil) {
+    veil.onclick = () => setAudioMode(false);
+    veil.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") setAudioMode(false); };
+  }
   const notesEl = document.getElementById("notes");
   if (notesEl) notesEl.oninput = scheduleSave;
   const replayBtn = document.getElementById("replay-btn");
@@ -519,12 +605,13 @@ async function renderCalendar(monthArg) {
   const now = new Date();
   const month = monthArg ||
     `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  app.innerHTML = `<div class="sheet"><p class="loading">正在打开日历……</p></div>`;
+  app.innerHTML = skeletonSheet(5);
   let data;
   try {
     data = await api(`/api/calendar?month=${month}`);
   } catch (err) {
-    app.innerHTML = `<div class="sheet"><p class="empty-note">${esc(err.message)}</p></div>`;
+    app.innerHTML = errorState(err, "cal-retry");
+    bindEmptyActions(() => renderCalendar(month));
     return;
   }
   const [y, m] = month.split("-").map(Number);
@@ -553,7 +640,7 @@ async function renderCalendar(monthArg) {
   }
 
   app.innerHTML = `
-  <div class="sheet">
+  <div class="sheet view-in">
     <div class="calendar-head">
       <button type="button" class="btn ghost" id="cal-prev">上个月</button>
       <h2>${y} 年 ${m} 月</h2>
@@ -573,7 +660,7 @@ async function renderCalendar(monthArg) {
       const task = byDate.get(btn.dataset.date);
       const detail = document.getElementById("cal-detail");
       if (!task) {
-        detail.innerHTML = `<p class="hint">${btn.dataset.date} 还没有练习。</p>`;
+        detail.innerHTML = `<div class="empty-inline"><span>${btn.dataset.date} 还没有练习。</span><button type="button" data-go-today>去今日练习</button></div>`; bindEmptyActions(null);
         return;
       }
       detail.innerHTML = `
@@ -589,16 +676,19 @@ async function renderCalendar(monthArg) {
 }
 
 async function renderHistory() {
-  app.innerHTML = `<div class="sheet"><p class="loading">正在打开往期……</p></div>`;
+  app.innerHTML = skeletonSheet(5);
   let episodes;
   try {
     ({ episodes } = await api("/api/episodes"));
   } catch (err) {
-    app.innerHTML = `<div class="sheet"><p class="empty-note">${esc(err.message)}</p></div>`;
+    app.innerHTML = errorState(err, "hist-retry");
+    bindEmptyActions(renderHistory);
     return;
   }
   if (!episodes.length) {
-    app.innerHTML = `<div class="sheet"><p class="empty-note">还没有往期。</p></div>`;
+    app.innerHTML = emptyState("≡", "还没有往期", "做完今天这一期，这里就会有记录。",
+      `<button type="button" class="btn" data-go-today>去今日练习</button>`);
+    bindEmptyActions(null);
     return;
   }
   const done = episodes.filter((e) => e.status === "done").length;
@@ -613,7 +703,7 @@ async function renderHistory() {
     cursor.setDate(cursor.getDate() - 1);
   }
   app.innerHTML = `
-  <div class="sheet">
+  <div class="sheet view-in">
     <h2>往期</h2>
     <div class="stats">
       <div><b>${episodes.length}</b><span>累计期数</span></div>
@@ -634,28 +724,32 @@ async function renderHistory() {
 
 async function renderWords() {
   if (!loggedIn) {
-    app.innerHTML = `<div class="sheet"><p class="empty-note">登录后才能看自己的记录。</p></div>`;
+    app.innerHTML = emptyState("あ", "登录后看自己的记录", "没听懂的词按邮箱保存，只给你自己看。",
+      `<button type="button" class="btn" data-go-login>登录</button>
+       <button type="button" class="btn ghost" data-go-today>先看今日练习</button>`);
+    bindEmptyActions(null);
     return;
   }
-  app.innerHTML = `<div class="sheet"><p class="loading">正在打开记录……</p></div>`;
+  app.innerHTML = skeletonSheet(4);
   let data;
   try {
     data = await api("/api/uncertain-words");
   } catch (err) {
-    app.innerHTML = `<div class="sheet"><p class="empty-note">${esc(err.message)}</p></div>`;
+    app.innerHTML = errorState(err, "words-retry");
+    bindEmptyActions(renderWords);
     return;
   }
   const missedLines = data.missed.flatMap((m) =>
     m.text.split("\n").map((t) => t.trim()).filter(Boolean)
       .map((text) => ({ date: m.date, text })));
   app.innerHTML = `
-  <div class="sheet">
+  <div class="sheet view-in">
     <h2>没听懂的词</h2>
     <h3 class="section-title">卡住理解的词</h3>
     ${missedLines.length ? missedLines.map((w) => `
       <div class="word-entry"><div class="heard jp">${esc(w.text)}</div>
       <div class="ctx">${w.date}</div></div>`).join("")
-      : `<p class="hint">还没有记录。</p>`}
+      : `<div class="empty-inline"><span>还没有记录。做练习时卡住的词会记到这里。</span><button type="button" data-go-today>去今日练习</button></div>`}
     <h3 class="section-title">听出来了，但意思不准</h3>
     ${data.uncertainWords.length ? data.uncertainWords.map((w) => `
       <div class="word-entry">
@@ -669,8 +763,9 @@ async function renderWords() {
           <dt>区别</dt><dd>${esc(w.difference)}</dd>
           <dt>套用</dt><dd class="jp">${esc(w.example)}</dd>
         </dl>` : ""}
-      </div>`).join("") : `<p class="hint">还没有记录。</p>`}
+      </div>`).join("") : `<div class="empty-inline"><span>还没有记录。做练习时卡住的词会记到这里。</span><button type="button" data-go-today>去今日练习</button></div>`}
   </div>`;
+  bindEmptyActions(null);
 }
 
 (async () => {
