@@ -219,11 +219,11 @@ async function handleApi(request, env, url) {
   const email = await currentUser(request, env);
 
   if (method === "GET" && !path.startsWith("/api/admin")) {
-    if (rateLimited(request)) return error("请求太频繁，稍后再试。", 429);
+    if (rateLimited(request)) return error("リクエストが多すぎます。少し待ってから試してください。", 429);
   }
   if (method !== "GET" && !path.startsWith("/api/admin")) {
     if (rateLimited(request, 300, `write:${email || "anon"}`)) {
-      return error("请求太频繁，稍后再试。", 429);
+      return error("リクエストが多すぎます。少し待ってから試してください。", 429);
     }
   }
 
@@ -240,10 +240,10 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/login" && method === "POST") {
-    if (!env.APP_PASSWORD || !env.SESSION_SECRET) return error("登录尚未配置。", 503);
+    if (!env.APP_PASSWORD || !env.SESSION_SECRET) return error("ログインの設定がまだ終わっていません。", 503);
     const body = await readJson(request);
     if (!body || !timingSafeEqual(body.password, env.APP_PASSWORD)) {
-      return error("密码不对。", 401);
+      return error("パスワードが違います。", 401);
     }
     return json({ ok: true }, 200, NO_STORE, {
       "set-cookie": await makeSessionCookie(
@@ -271,7 +271,7 @@ async function handleApi(request, env, url) {
   if (episodeMatch && method === "GET") {
     const date = episodeMatch[1];
     const row = await getEpisodeRow(env, date, email);
-    if (!row) return error("这一天还没有练习。", 404);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
     const loggedIn = Boolean(email);
     let progress = null;
     let uncertainWords = [];
@@ -298,7 +298,7 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/calendar" && method === "GET") {
     const month = url.searchParams.get("month") || "";
-    if (!MONTH_RE.test(month)) return error("month 需要 YYYY-MM 格式。");
+    if (!MONTH_RE.test(month)) return error("monthはYYYY-MMの形で書いてください。");
     const { results } = await env.DB.prepare(
       `SELECT e.*, p.status AS status FROM episodes e
        LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
@@ -309,7 +309,7 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/uncertain-words" && method === "GET") {
-    if (!email) return error("登录后才能看记录。", 401);
+    if (!email) return error("ログインすると記録が見られます。", 401);
     const { results } = await env.DB.prepare(
       `SELECT u.*, e.date AS date FROM uncertain_words u
        JOIN episodes e ON e.id = u.episode_id
@@ -329,11 +329,11 @@ async function handleApi(request, env, url) {
 
   const progressMatch = path.match(/^\/api\/progress\/(\d{4}-\d{2}-\d{2})$/);
   if (progressMatch && method === "PUT") {
-    if (!email) return error("登录后才能保存。", 401);
+    if (!email) return error("ログインすると保存できます。", 401);
     const body = await readJson(request);
-    if (!body) return error("请求内容不是 JSON。");
+    if (!body) return error("リクエストの内容がJSONではありません。");
     const row = await getEpisodeRow(env, progressMatch[1], email);
-    if (!row) return error("这一天还没有练习。", 404);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
     const status = ["not_started", "in_progress", "done"].includes(body.status)
       ? body.status
       : "in_progress";
@@ -369,13 +369,13 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/uncertain-words" && method === "POST") {
-    if (!email) return error("登录后才能保存。", 401);
+    if (!email) return error("ログインすると保存できます。", 401);
     const body = await readJson(request);
     if (!body || !DATE_RE.test(body.date || "") || !String(body.heardText || "").trim()) {
-      return error("需要 date 和 heardText。");
+      return error("dateとheardTextが必要です。");
     }
     const row = await getEpisodeRow(env, body.date, email);
-    if (!row) return error("这一天还没有练习。", 404);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
     const result = await env.DB.prepare(
       `INSERT INTO uncertain_words (episode_id, user_email, heard_text, context)
        VALUES (?, ?, ?, ?)`,
@@ -390,19 +390,19 @@ async function handleApi(request, env, url) {
 
   const uncertainMatch = path.match(/^\/api\/uncertain-words\/(\d+)$/);
   if (uncertainMatch && method === "DELETE") {
-    if (!email) return error("登录后才能删除。", 401);
+    if (!email) return error("ログインすると消せます。", 401);
     await env.DB.prepare("DELETE FROM uncertain_words WHERE id = ? AND user_email = ?")
       .bind(Number(uncertainMatch[1]), email).run();
     return json({ ok: true });
   }
 
   if (path === "/api/admin/episodes" && method === "POST") {
-    if (!isAdmin(request, env)) return error("管理员密钥不对。", 401);
+    if (!isAdmin(request, env)) return error("管理者キーが違います。", 401);
     const body = await readJson(request);
-    if (!body || !DATE_RE.test(body.date || "")) return error("需要 date（YYYY-MM-DD）。");
+    if (!body || !DATE_RE.test(body.date || "")) return error("date（YYYY-MM-DD）が必要です。");
     const required = ["issueNo", "channel", "title", "youtubeUrl", "videoId", "segmentLabel"];
     for (const field of required) {
-      if (body[field] === undefined || body[field] === "") return error(`缺少 ${field}。`);
+      if (body[field] === undefined || body[field] === "") return error(`${field}がありません。`);
     }
     // Upsert the episode only; progress rows are never touched here.
     await env.DB.prepare(
@@ -457,9 +457,9 @@ async function handleApi(request, env, url) {
 
   const adminUncertainMatch = path.match(/^\/api\/admin\/uncertain-words\/(\d+)$/);
   if (adminUncertainMatch && method === "PATCH") {
-    if (!isAdmin(request, env)) return error("管理员密钥不对。", 401);
+    if (!isAdmin(request, env)) return error("管理者キーが違います。", 401);
     const body = await readJson(request);
-    if (!body) return error("请求内容不是 JSON。");
+    if (!body) return error("リクエストの内容がJSONではありません。");
     await env.DB.prepare(
       `UPDATE uncertain_words SET reading = ?, meaning = ?, difference = ?,
          example = ?, status = '已讲解', updated_at = datetime('now') WHERE id = ?`,
@@ -474,7 +474,7 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/admin/uncertain-words" && method === "GET") {
-    if (!isAdmin(request, env)) return error("管理员密钥不对。", 401);
+    if (!isAdmin(request, env)) return error("管理者キーが違います。", 401);
     const { results } = await env.DB.prepare(
       `SELECT u.*, e.date AS date FROM uncertain_words u
        JOIN episodes e ON e.id = u.episode_id
@@ -483,7 +483,7 @@ async function handleApi(request, env, url) {
     return json({ pending: results.map(uncertainView) });
   }
 
-  return error("没有这个接口。", 404);
+  return error("このAPIはありません。", 404);
 }
 
 export default {
@@ -493,7 +493,7 @@ export default {
       try {
         return await handleApi(request, env, url);
       } catch (err) {
-        return error(`服务器出错：${err.message}`, 500);
+        return error(`サーバーで問題が起きました：${err.message}`, 500);
       }
     }
     if (env.ASSETS) return env.ASSETS.fetch(request);

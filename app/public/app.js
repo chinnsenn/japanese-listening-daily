@@ -9,13 +9,19 @@ let current = null; // { episode, progress, uncertainWords, checked }
 let saveTimer = null;
 let timerId = null;
 
-const STATUS_LABEL = { not_started: "○ 未开始", in_progress: "● 进行中", done: "✓ 已完成" };
+const STATUS_LABEL = { not_started: "○ まだ", in_progress: "● 途中", done: "✓ 完了" };
+// Uncertain-word status is stored in Chinese in the DB; display it in Japanese.
+const WORD_STATUS_LABEL = { "待讲解": "解説待ち", "已讲解": "解説済み" };
+function fmtDate(date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ""));
+  return m ? `${m[1]}年${Number(m[2])}月${Number(m[3])}日` : String(date || "");
+}
 const STEPS = [
-  { no: "01", name: "盲听抓结构", min: "4 分" },
-  { no: "02", name: "结构题", min: "4 分" },
-  { no: "03", name: "句型框架", min: "3 分" },
-  { no: "04", name: "复述与套用", min: "6 分" },
-  { no: "05", name: "短跟读 · 沉淀", min: "3 分" },
+  { no: "01", name: "字幕なしで聞く", min: "4分" },
+  { no: "02", name: "構造の問題", min: "4分" },
+  { no: "03", name: "文のフレーム", min: "3分" },
+  { no: "04", name: "自分の言葉で言う", min: "6分" },
+  { no: "05", name: "シャドーイングとメモ", min: "3分" },
 ];
 let curStep = 0;
 const visited = new Set([0]);
@@ -41,25 +47,25 @@ function studyHtml(ep) {
   const badge = (lv) => lv ? `<span class="lv lv-${esc(String(lv).slice(0, 2).toLowerCase())}">${esc(lv)}</span>` : "";
   return `
         <details class="study">
-          <summary>精读提取（五步做完再看）<span class="study-count">文型 ${patterns.length} · 表达 ${exprs.length} · 关键词 ${vocab.length}</span></summary>
-          <p class="hint">按 JLPT 等级标的固定句式和常用表达，认个脸熟就行，不用背。原句只引一句，替换例句换上你自己的生活说一遍。</p>
-          ${patterns.length ? `<h3 class="section-title">固定句式（文型）</h3>
+          <summary>詳しい解説（5つのステップが終わってから見てください）<span class="study-count">文型 ${patterns.length}・表現 ${exprs.length}・言葉 ${vocab.length}</span></summary>
+          <p class="hint">JLPTのレベルに合わせた文型と、よく使う表現です。覚えなくて大丈夫です。見たことがある、で十分です。元の文は1つだけ載せています。例文を自分の生活に変えて、声に出して言ってみてください。</p>
+          ${patterns.length ? `<h3 class="section-title">文型</h3>
           ${patterns.map((x) => `
           <div class="study-item">
             <p class="study-head">${badge(x.level)}<span class="jp study-pattern">${esc(x.pattern)}</span></p>
-            ${x.connection ? `<p class="study-sub">接续：<span class="jp">${esc(x.connection)}</span></p>` : ""}
+            ${x.connection ? `<p class="study-sub">使い方：<span class="jp">${esc(x.connection)}</span></p>` : ""}
             <p class="study-mean">${esc(x.meaning)}</p>
-            ${x.original ? `<p class="study-orig jp">原句：${esc(x.original)}</p>` : ""}
+            ${x.original ? `<p class="study-orig jp">元の文：${esc(x.original)}</p>` : ""}
             ${(x.examples || []).map((ex) => `<p class="study-ex jp">例：${esc(ex)}</p>`).join("")}
           </div>`).join("")}` : ""}
-          ${exprs.length ? `<h3 class="section-title">常用表达 / 搭配</h3>
+          ${exprs.length ? `<h3 class="section-title">よく使う表現</h3>
           ${exprs.map((x) => `
           <div class="study-item">
             <p class="study-head"><span class="jp study-pattern">${esc(x.text)}</span>${x.reading ? `<span class="study-reading jp">${esc(x.reading)}</span>` : ""}</p>
             <p class="study-mean">${esc(x.meaning)}</p>
             ${x.example ? `<p class="study-ex jp">例：${esc(x.example)}</p>` : ""}
           </div>`).join("")}` : ""}
-          ${vocab.length ? `<h3 class="section-title">关键词（认读即可）</h3>
+          ${vocab.length ? `<h3 class="section-title">大切な言葉（読めれば大丈夫です）</h3>
           <div class="vocab-grid">
           ${vocab.map((x) => `<p class="vocab-item">${badge(x.level)}<span class="jp vocab-word">${esc(x.word)}</span><span class="jp study-reading">${esc(x.reading || "")}</span><span class="vocab-mean">${esc(x.meaning)}</span></p>`).join("")}
           </div>` : ""}
@@ -74,11 +80,11 @@ async function api(path, options = {}) {
       ...options,
     });
   } catch {
-    throw new Error("网络没通，请求没发出去。检查网络后再重试。");
+    throw new Error("ネットにつながっていません。通信を確認して、もう一度試してください。");
   }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) throw new Error("登录已过期，请重新登录后再保存。");
-  if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
+  if (res.status === 401) throw new Error("ログインの期限が切れました。もう一度ログインしてから保存してください。");
+  if (!res.ok) throw new Error(data.error || `うまくいきませんでした（${res.status}）`);
   return data;
 }
 
@@ -129,9 +135,9 @@ function emptyState(glyph, title, text, actionsHtml = "") {
     ${actionsHtml ? `<div class="actions">${actionsHtml}</div>` : ""}</div>`;
 }
 function errorState(err, retryId) {
-  return emptyState("!", "没打开这一页", `${esc(err.message)}。你的记录还在，没有丢。`,
-    `<button type="button" class="btn" id="${retryId}">重试</button>
-     <button type="button" class="btn ghost" data-go-today>回今日练习</button>`);
+  return emptyState("!", "このページを開けませんでした", `${esc(err.message)} 記録は消えていません。`,
+    `<button type="button" class="btn" id="${retryId}">もう一度試す</button>
+     <button type="button" class="btn ghost" data-go-today>今日の練習に戻る</button>`);
 }
 function bindEmptyActions(retryFn) {
   const retry = app.querySelector("[id$='-retry']");
@@ -151,8 +157,8 @@ function showToast(text) {
 
 function renderAuth() {
   authArea.innerHTML = loggedIn
-    ? `<span class="who">${esc(userEmail)}</span><button type="button" class="icon-btn" id="logout-btn">退出</button>`
-    : `<button type="button" class="icon-btn" id="login-btn">登录</button>`;
+    ? `<span class="who">${esc(userEmail)}</span><button type="button" class="icon-btn" id="logout-btn">ログアウト</button>`
+    : `<button type="button" class="icon-btn" id="login-btn">ログイン</button>`;
   const loginBtn = document.getElementById("login-btn");
   if (loginBtn) loginBtn.onclick = () => { location.href = "/api/login"; };
   const logoutBtn = document.getElementById("logout-btn");
@@ -211,12 +217,12 @@ function goStep(i, dir) {
   const bar = document.getElementById("prog-bar");
   if (bar) bar.style.width = `${((curStep + 1) / STEPS.length) * 100}%`;
   const note = document.getElementById("prog-note");
-  if (note) note.textContent = `第 ${curStep + 1} 步，共 5 步`;
+  if (note) note.textContent = `ステップ${curStep + 1} / 5`;
   document.getElementById("where-no").textContent = STEPS[curStep].no;
   document.getElementById("where-name").textContent = STEPS[curStep].name;
   document.getElementById("prev-btn").style.visibility = curStep === 0 ? "hidden" : "visible";
   document.getElementById("next-btn").textContent =
-    curStep === STEPS.length - 1 ? "完成今天" : "下一步";
+    curStep === STEPS.length - 1 ? "今日は終わり" : "次へ";
   window.scrollTo({ top: 0, behavior: "smooth" });
   if (window.matchMedia("(max-width: 880px)").matches) {
     const link = document.querySelectorAll(".step-link")[curStep];
@@ -241,7 +247,7 @@ document.getElementById("next-btn").onclick = () => {
     // Finish: explicitly completing always marks done, whatever the prior status.
     if (loggedIn && current) setStatus("done");
     scheduleSave();
-    if (loggedIn) showToast("✓ 今天完成");
+    if (loggedIn) showToast("✓ 今日の練習が終わりました");
     return;
   }
   goStep(curStep + 1, "next");
@@ -265,8 +271,8 @@ async function renderEpisode(date) {
     return;
   }
   if (!data) {
-    app.innerHTML = emptyState("◎", "还没有练习", "每天早上 6 点准备新一期，明早再来。",
-      `<button type="button" class="btn ghost" data-go-today>刷新看看</button>`);
+    app.innerHTML = emptyState("◎", "まだ練習がありません", "毎朝6時に新しい回が届きます。明日また来てください。",
+      `<button type="button" class="btn ghost" data-go-today>更新する</button>`);
     bindEmptyActions(null);
     return;
   }
@@ -293,24 +299,24 @@ async function renderEpisode(date) {
 
   const transcriptBlock = (ep.transcriptText || ep.transcriptUrl) ? `
     <details>
-      <summary>文本核对（盲听完再打开）</summary>
+      <summary>スクリプトで確認する（聞き終わってから開いてください）</summary>
       ${ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
       ${ep.transcriptLocator ? `<p>${esc(ep.transcriptLocator)}</p>` : ""}
-      ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">官方文本页</a>。只对卡住的地方，不要逐句抄。</p>` : ""}
+      ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ確認してください。全部書き写さなくて大丈夫です。</p>` : ""}
     </details>` : "";
 
   app.innerHTML = `
   <div class="wrap view-in">
     <aside class="rail">
-      <p class="issue-no">第 ${ep.issueNo} 期 · ${esc(ep.date)}</p>
+      <p class="issue-no">第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
-      <p class="ep-meta">${esc(ep.channel)} · 片段 ${esc(ep.segmentLabel)}</p>
+      <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}</p>
       ${ep.whyText ? `<p class="why">${esc(ep.whyText)}</p>` : ""}
-      ${loggedIn ? "" : `<p class="why">现在是只读。登录后作答和记录按你的邮箱保存，只给你自己看。</p>`}
+      ${loggedIn ? "" : `<p class="why">今は見るだけです。ログインすると、答えと記録があなたのメールアドレスに保存されます。ほかの人には見えません。</p>`}
       <div class="budget">
-        <h3>今天的时间预算</h3>
+        <h3>今日の時間の目安</h3>
         ${STEPS.map((s) => `<div class="budget-row"><span>${s.name}</span><b>${s.min}</b></div>`).join("")}
-        <div class="budget-total"><span>封顶，不听写</span><b>20 分</b></div>
+        <div class="budget-total"><span>合計・書き取りなし</span><b>20分まで</b></div>
       </div>
       <nav class="steps" id="step-nav">
         ${STEPS.map((s, i) => `
@@ -319,124 +325,124 @@ async function renderEpisode(date) {
         </button>`).join("")}
       </nav>
       <div class="progress"><i id="prog-bar"></i></div>
-      <p class="progress-note" id="prog-note">第 1 步，共 5 步</p>
+      <p class="progress-note" id="prog-note">ステップ1 / 5</p>
     </aside>
 
     <main>
       <section class="panel" data-step="0">
-        <p class="panel-kicker">STEP 01 · 约 4 分钟</p>
-        <h2>盲听两遍，只抓结构</h2>
-        <p class="lede">不暂停，不开字幕。不认识的词直接放过——你只需要听清下面三件事。整期 20 分钟封顶，不要逐句听写。</p>
+        <p class="panel-kicker">STEP 01・約4分</p>
+        <h2>字幕なしで2回聞きます</h2>
+        <p class="lede">止めないでください。字幕も見ないでください。分からない言葉は、そのまま過ぎてください。下の3つだけ聞き取れば大丈夫です。全部で20分までです。書き取りはしません。</p>
         <div class="player-wrap">
           <div class="player"><iframe id="player" src="${embed}" title="YouTube" loading="lazy"
             allow="accelerometer; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
-          <div class="audio-veil" id="audio-veil" role="button" tabindex="0" aria-label="音频模式，点按显示画面">
-            <div><p class="big">音频模式</p><p>只听声音。点这里显示画面。</p></div>
+          <div class="audio-veil" id="audio-veil" role="button" tabindex="0" aria-label="音声モード。押すと画面が見えます">
+            <div><p class="big">音声モード</p><p>音だけ聞きます。ここを押すと画面が見えます。</p></div>
           </div>
         </div>
         <div class="player-bar">
-          <span class="seg">片段 ${esc(ep.segmentLabel)}</span>
-          <button type="button" class="replay" id="replay-btn">↺ 从片段开头重播</button>
-          <button type="button" class="replay" id="audio-mode-btn" aria-pressed="false">音频模式：关</button>
-          <a href="${watch}" target="_blank" rel="noopener">在 YouTube 打开</a>
+          <span class="seg">区間 ${esc(ep.segmentLabel)}</span>
+          <button type="button" class="replay" id="replay-btn">↺ 区間のはじめから聞く</button>
+          <button type="button" class="replay" id="audio-mode-btn" aria-pressed="false">音声モード：オフ</button>
+          <a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a>
         </div>
-        <p class="caption-note"><b>先关字幕。</b>播放器默认不开字幕，但你的 YouTube 账号偏好可能把它打开——看到字幕就点播放器的 CC 关掉，或者打开上面的音频模式遮住画面。</p>
+        <p class="caption-note"><b>先に字幕を消してください。</b>プレーヤーは最初、字幕が出ません。でも、YouTubeのアカウントの設定で字幕が出ることがあります。字幕が見えたら、CCを押して消してください。上の音声モードで画面を隠しても大丈夫です。</p>
         <div class="listen-for">
-          <div><p class="q">听谁</p><p>谁在做什么？主体和对象是谁？</p></div>
-          <div><p class="q">听否定</p><p>哪里说了「ない」「ません」？态度翻转在哪？</p></div>
-          <div><p class="q">听因果</p><p>为什么做？结果怎么样？</p></div>
+          <div><p class="q">誰が</p><p>誰が何をしましたか。する人と、される人は誰ですか。</p></div>
+          <div><p class="q">否定</p><p>どこで「ない」「ません」と言いましたか。気持ちが変わったのはどこですか。</p></div>
+          <div><p class="q">理由と結果</p><p>なぜしましたか。結果はどうなりましたか。</p></div>
         </div>
         <ul class="checks">
-          <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 第一遍听完（没听懂的词已经放过了）</label></li>
-          <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 第二遍听完，能说出大意</label></li>
+          <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました（分からない言葉は過ぎました）</label></li>
+          <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。大体分かりました</label></li>
         </ul>
         ${transcriptBlock}
       </section>
 
       <section class="panel" data-step="1">
-        <p class="panel-kicker">STEP 02 · 约 4 分钟</p>
-        <h2>结构题</h2>
-        <p class="lede">考主体与对象、肯定否定、原因结果、说话人意图，不考细节生词。题干和选项是日语，讲解是中文。</p>
+        <p class="panel-kicker">STEP 02・約4分</p>
+        <h2>構造の問題</h2>
+        <p class="lede">誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。問題と選択肢は日本語です。解説は中国語です。</p>
         <div id="questions"></div>
         <div class="score-line">
-          <button type="button" class="btn" id="check-answers">检查答案</button>
+          <button type="button" class="btn" id="check-answers">答えを見る</button>
           <span class="score" id="score"></span>
         </div>
       </section>
 
       <section class="panel" data-step="2">
-        <p class="panel-kicker">STEP 03 · 约 3 分钟</p>
-        <h2>句型框架</h2>
-        <p class="lede">带走框架，不背生词。空位里换上最简单的词，就能说你自己的事。</p>
+        <p class="panel-kicker">STEP 03・約3分</p>
+        <h2>文のフレーム</h2>
+        <p class="lede">言葉を覚えるのではなく、文の形を持って帰ってください。○○に簡単な言葉を入れると、自分のことが言えます。</p>
         ${ep.expressions.map((e, i) => `
         <div class="frame">
           <span class="frame-no">FRAME ${i + 1}</span>
           <p class="frame-text jp">${frameHtml(e.text)}</p>
           ${e.reading ? `<p class="frame-mean jp">${esc(e.reading)}</p>` : ""}
           <p class="frame-mean">${esc(e.meaning)}</p>
-          <p class="hint">开口说一句：把空位换成你自己的事，简单词就行。</p>
-        </div>`).join("") || `<p class="hint">这一期没有句型框架。</p>`}
+          <p class="hint">声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。</p>
+        </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
       </section>
 
       <section class="panel" data-step="3">
-        <p class="panel-kicker">STEP 04 · 约 6 分钟</p>
-        <h2>复述与套用</h2>
-        <p class="lede">先自己开口说，再看参考。卡词就用描述绕开，不要停下来查词。</p>
+        <p class="panel-kicker">STEP 04・約6分</p>
+        <h2>自分の言葉で言います</h2>
+        <p class="lede">先に声に出して言ってください。そのあとで参考を見てください。言葉が出ないときは、形や使い方を説明して、先へ進んでください。辞書は見ないでください。</p>
         <div class="timer-row">
           <span class="timer" id="timer">1:00</span>
-          <button type="button" class="btn ghost" id="timer-btn">开始 60 秒复述</button>
-          <button type="button" class="replay" id="replay-btn-2">↺ 再听一遍片段</button>
+          <button type="button" class="btn ghost" id="timer-btn">60秒で話し始める</button>
+          <button type="button" class="replay" id="replay-btn-2">↺ もう一度この区間を聞く</button>
         </div>
         <ul class="prompt-list">
-          <li><span class="no">1</span><span>用自己的话复述这一段：谁做了什么、为什么、结果怎么样。</span></li>
-          <li><span class="no">2</span><span>套到你身上：用上一步的框架，说你自己的事。</span></li>
-          <li><span class="no">3</span><span>说不出的词，描述它的样子或用途，绕过去。</span></li>
+          <li><span class="no">1</span><span>自分の言葉で話してください。誰が何をしましたか。なぜですか。結果はどうなりましたか。</span></li>
+          <li><span class="no">2</span><span>自分のことに変えてください。ステップ3のフレームで、自分のことを言ってください。</span></li>
+          <li><span class="no">3</span><span>言えない言葉は、形や使い方を説明してください。そのまま先へ進んでください。</span></li>
         </ul>
         <details>
-          <summary>复述与套用参考（自己说完再打开）</summary>
+          <summary>参考（自分で言い終わってから開いてください）</summary>
           <p class="jp">${esc(ep.retellText)}</p>
           <p class="jp">${esc(ep.applyText)}</p>
         </details>
       </section>
 
       <section class="panel" data-step="4">
-        <p class="panel-kicker">STEP 05 · 约 3 分钟</p>
-        <h2>短跟读 · 沉淀</h2>
-        <p class="lede">只挑 1～2 句关键句跟读，不整段跟。没听懂的词只记真正卡住理解的，最多三个，其余放过。</p>
+        <p class="panel-kicker">STEP 05・約3分</p>
+        <h2>シャドーイングとメモ</h2>
+        <p class="lede">大切な文を1つか2つだけ、声に出して真似してください。全部は真似しません。分からなかった言葉は、本当に止まったものだけ書いてください。3つまでです。ほかは過ぎてください。</p>
         <ul class="checks">
-          ${["关键句 1 跟读完", "关键句 2 跟读完（可选）", "不看文本再跟一遍（可选）"].map((label, i) => `
+          ${["大切な文1を言い終わりました", "大切な文2を言い終わりました（できれば）", "スクリプトを見ないでもう一度言いました（できれば）"].map((label, i) => `
           <li><label><input type="checkbox" class="shadow" data-i="${i}"
             ${p.shadowing[i] ? "checked" : ""} ${dis}> ${label}</label></li>`).join("")}
         </ul>
-        <h3 class="section-title">卡住理解的词（最多 3 个）</h3>
+        <h3 class="section-title">止まった言葉（3つまで）</h3>
         <div class="word-slots">
           ${missed.map((w, i) => `
-          <div><label>词 ${i + 1}</label>
-            <input type="text" class="missed-slot" value="${esc(w)}" placeholder="听到的样子" ${dis}></div>`).join("")}
+          <div><label>言葉${i + 1}</label>
+            <input type="text" class="missed-slot" value="${esc(w)}" placeholder="聞こえたまま書いてください" ${dis}></div>`).join("")}
         </div>
-        <h3 class="section-title">听出来了，但意思不准</h3>
-        <p class="hint">按听到的样子写下来，不确定汉字就写假名，可以附时间点或前后句。填完在聊天里跟助手说一声，讲解会写回这里。</p>
+        <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
+        <p class="hint">聞こえたまま書いてください。漢字が分からなければ、ひらがなで大丈夫です。時間や前後の文も書けます。書いたら、チャットで知らせてください。解説をここに書きます。</p>
         <div id="uncertain-list"></div>
         ${loggedIn ? `
         <form class="inline-form" id="uncertain-form">
-          <input type="text" id="uncertain-heard" placeholder="听到的词或句子" required>
-          <input type="text" id="uncertain-context" placeholder="时间点或前后句（可不填）">
-          <div><button type="submit" class="btn ghost">记下来</button></div>
-        </form>` : `<p class="hint">登录后可以记自己的。</p>`}
+          <input type="text" id="uncertain-heard" placeholder="聞こえた言葉や文" required>
+          <input type="text" id="uncertain-context" placeholder="時間や前後の文（書かなくても大丈夫です）">
+          <div><button type="submit" class="btn ghost">メモする</button></div>
+        </form>` : `<p class="hint">ログインするとメモできます。</p>`}
         <div class="status-grid">
-          <div><span class="field-label">状态</span>
-            <span class="segmented status-seg" role="group" aria-label="完成状态">
+          <div><span class="field-label">状態</span>
+            <span class="segmented status-seg" role="group" aria-label="終わったかどうか">
               ${Object.entries(STATUS_LABEL).map(([v, label]) =>
                 `<button type="button" data-status="${v}" class="${p.status === v ? "on" : ""}" ${dis}>${label.replace(/^[○●✓] /, "")}</button>`).join("")}
             </span></div>
-          <div><span class="field-label">备注</span>
+          <div><span class="field-label">メモ</span>
             <input type="text" id="notes" value="${esc(p.notes)}"
-              placeholder="例如用时、卡住的地方" ${dis}></div>
+              placeholder="例：かかった時間、止まったところ" ${dis}></div>
         </div>
         <div class="save-feedback" id="save-feedback" aria-live="polite"></div>
         <div class="finish">
-          <h3>今天到这里。</h3>
-          <p>带走框架，比听写两分钟有用。明天早上 6 点，下一期。</p>
+          <h3>今日はここまでです。</h3>
+          <p>フレームを持って帰ってください。2分書き取るより役に立ちます。明日の朝6時に次の回が届きます。</p>
         </div>
         ${studyHtml(ep)}
       </section>
@@ -497,23 +503,23 @@ function renderUncertain() {
   const list = document.getElementById("uncertain-list");
   if (!list) return;
   if (!current.uncertainWords.length) {
-    list.innerHTML = `<div class="empty-inline"><span>还没有记录。做练习时卡住的词会记到这里。</span><button type="button" data-go-today>去今日练习</button></div>`;
+    list.innerHTML = `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`;
     bindEmptyActions(null);
     return;
   }
   list.innerHTML = current.uncertainWords.map((w) => `
     <div class="word-entry">
-      <span class="state">${esc(w.status)}</span>
+      <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}</span>
       <div class="heard jp">${esc(w.heardText)}</div>
       ${w.context ? `<div class="ctx">${esc(w.context)}</div>` : ""}
       ${w.status === "已讲解" ? `
       <dl>
-        <dt>读音</dt><dd class="jp">${esc(w.reading)}</dd>
-        <dt>意思</dt><dd>${esc(w.meaning)}</dd>
-        <dt>区别</dt><dd>${esc(w.difference)}</dd>
-        <dt>套用</dt><dd class="jp">${esc(w.example)}</dd>
+        <dt>読み方</dt><dd class="jp">${esc(w.reading)}</dd>
+        <dt>意味</dt><dd>${esc(w.meaning)}</dd>
+        <dt>違い</dt><dd>${esc(w.difference)}</dd>
+        <dt>自分の文</dt><dd class="jp">${esc(w.example)}</dd>
       </dl>` : ""}
-      ${loggedIn ? `<button type="button" class="delete-word" data-id="${w.id}">删除</button>` : ""}
+      ${loggedIn ? `<button type="button" class="delete-word" data-id="${w.id}">消す</button>` : ""}
     </div>`).join("");
   list.querySelectorAll(".delete-word").forEach((btn) => {
     btn.onclick = async () => {
@@ -554,8 +560,8 @@ function setSaveFeedback(html) {
 function scheduleSave() {
   if (!loggedIn || !current) return;
   const dock = document.getElementById("save-state");
-  if (dock) dock.textContent = "保存中……";
-  setSaveFeedback("<span>保存中……</span>");
+  if (dock) dock.textContent = "保存しています…";
+  setSaveFeedback("<span>保存しています…</span>");
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try {
@@ -563,12 +569,12 @@ function scheduleSave() {
         method: "PUT",
         body: JSON.stringify(collectProgress()),
       });
-      if (dock) dock.textContent = "已保存";
-      setSaveFeedback("<span>✓ 记录已保存</span>");
+      if (dock) dock.textContent = "保存しました";
+      setSaveFeedback("<span>✓ 記録を保存しました</span>");
     } catch (err) {
-      if (dock) dock.textContent = "保存失败";
-      setSaveFeedback(`<span class="err">保存失败：${esc(err.message)}</span>
-        <button type="button" id="save-retry">重试</button>`);
+      if (dock) dock.textContent = "保存できませんでした";
+      setSaveFeedback(`<span class="err">保存できませんでした：${esc(err.message)}</span>
+        <button type="button" id="save-retry">もう一度試す</button>`);
       const retry = document.getElementById("save-retry");
       if (retry) retry.onclick = scheduleSave;
     }
@@ -614,7 +620,7 @@ function bindEpisodeEvents() {
   const setAudioMode = (on) => {
     if (veil) veil.classList.toggle("on", on);
     if (audioBtn) {
-      audioBtn.textContent = on ? "音频模式：开" : "音频模式：关";
+      audioBtn.textContent = on ? "音声モード：オン" : "音声モード：オフ";
       audioBtn.setAttribute("aria-pressed", String(on));
     }
   };
@@ -697,9 +703,9 @@ async function renderCalendar(monthArg) {
     cells += `<td class="${date === today ? "today" : ""}">
       <button type="button" class="cell" data-date="${date}">
         <span class="day-no">${day}</span>
-        ${task ? `<span class="day-task">第${task.issueNo}期 ${esc(task.channel)}</span>
+        ${task ? `<span class="day-task">第${task.issueNo}回 ${esc(task.channel)}</span>
                   <span class="day-status">${STATUS_LABEL[task.status] || ""}</span>`
-               : future ? `<span class="day-task">待准备</span>` : ""}
+               : future ? `<span class="day-task">まだありません</span>` : ""}
       </button></td>`;
     if ((first.getDay() + day) % 7 === 0 && day < daysInMonth) cells += `</tr><tr>`;
   }
@@ -707,15 +713,15 @@ async function renderCalendar(monthArg) {
   app.innerHTML = `
   <div class="sheet view-in">
     <div class="calendar-head">
-      <button type="button" class="btn ghost" id="cal-prev">上个月</button>
+      <button type="button" class="btn ghost" id="cal-prev">前の月</button>
       <h2>${y} 年 ${m} 月</h2>
-      <button type="button" class="btn ghost" id="cal-next">下个月</button>
+      <button type="button" class="btn ghost" id="cal-next">次の月</button>
     </div>
     <table class="calendar">
-      <tr>${["日", "一", "二", "三", "四", "五", "六"].map((d) => `<th>${d}</th>`).join("")}</tr>
+      <tr>${["日", "月", "火", "水", "木", "金", "土"].map((d) => `<th>${d}</th>`).join("")}</tr>
       <tr>${cells}</tr>
     </table>
-    <div id="cal-detail"><p class="hint">点某一天看详情。未来日期早上 6 点自动准备新一期。</p></div>
+    <div id="cal-detail"><p class="hint">日を押すと詳しく見られます。未来の日は、朝6時に新しい回が届きます。</p></div>
   </div>`;
 
   document.getElementById("cal-prev").onclick = () => renderCalendar(fmt(prev));
@@ -725,15 +731,15 @@ async function renderCalendar(monthArg) {
       const task = byDate.get(btn.dataset.date);
       const detail = document.getElementById("cal-detail");
       if (!task) {
-        detail.innerHTML = `<div class="empty-inline"><span>${btn.dataset.date} 还没有练习。</span><button type="button" data-go-today>去今日练习</button></div>`; bindEmptyActions(null);
+        detail.innerHTML = `<div class="empty-inline"><span>${fmtDate(btn.dataset.date)}は、まだ練習がありません。</span><button type="button" data-go-today>今日の練習へ</button></div>`; bindEmptyActions(null);
         return;
       }
       detail.innerHTML = `
         <div class="history-item">
-          <p class="meta">第 ${task.issueNo} 期 · ${task.date} · ${esc(task.channel)} · ${STATUS_LABEL[task.status] || ""}</p>
+          <p class="meta">第${task.issueNo}回・${fmtDate(task.date)}・${esc(task.channel)} · ${STATUS_LABEL[task.status] || ""}</p>
           <p class="jp"><b>${esc(task.title)}</b></p>
-          <p class="meta">片段 ${esc(task.segmentLabel)}</p>
-          <button type="button" class="btn" id="cal-open">打开这一期</button>
+          <p class="meta">区間 ${esc(task.segmentLabel)}</p>
+          <button type="button" class="btn" id="cal-open">この回を開く</button>
         </div>`;
       document.getElementById("cal-open").onclick = () => showView("today", task.date);
     };
@@ -751,8 +757,8 @@ async function renderHistory() {
     return;
   }
   if (!episodes.length) {
-    app.innerHTML = emptyState("≡", "还没有往期", "做完今天这一期，这里就会有记录。",
-      `<button type="button" class="btn" data-go-today>去今日练习</button>`);
+    app.innerHTML = emptyState("≡", "まだ前の回がありません", "今日の回が終わると、ここに記録が残ります。",
+      `<button type="button" class="btn" data-go-today>今日の練習へ</button>`);
     bindEmptyActions(null);
     return;
   }
@@ -769,17 +775,17 @@ async function renderHistory() {
   }
   app.innerHTML = `
   <div class="sheet view-in">
-    <h2>往期</h2>
+    <h2>これまでの回</h2>
     <div class="stats">
-      <div><b>${episodes.length}</b><span>累计期数</span></div>
-      <div><b>${done}</b><span>完成天数</span></div>
-      <div><b>${streak}</b><span>连续天数</span></div>
+      <div><b>${episodes.length}</b><span>回の数</span></div>
+      <div><b>${done}</b><span>終わった日</span></div>
+      <div><b>${streak}</b><span>続いている日</span></div>
     </div>
     ${episodes.map((e) => `
       <div class="history-item">
-        <p class="meta">第 ${e.issueNo} 期 · ${e.date} · ${esc(e.channel)} · ${STATUS_LABEL[e.status] || ""}</p>
+        <p class="meta">第${e.issueNo}回・${fmtDate(e.date)}・${esc(e.channel)} · ${STATUS_LABEL[e.status] || ""}</p>
         <button type="button" class="open-episode jp" data-date="${e.date}">${esc(e.title)}</button>
-        <p class="meta">片段 ${esc(e.segmentLabel)}</p>
+        <p class="meta">区間 ${esc(e.segmentLabel)}</p>
       </div>`).join("")}
   </div>`;
   app.querySelectorAll(".open-episode").forEach((btn) => {
@@ -789,9 +795,9 @@ async function renderHistory() {
 
 async function renderWords() {
   if (!loggedIn) {
-    app.innerHTML = emptyState("あ", "登录后看自己的记录", "没听懂的词按邮箱保存，只给你自己看。",
-      `<button type="button" class="btn" data-go-login>登录</button>
-       <button type="button" class="btn ghost" data-go-today>先看今日练习</button>`);
+    app.innerHTML = emptyState("あ", "ログインすると自分の記録が見られます", "聞き取れなかった言葉はメールアドレスごとに保存されます。ほかの人には見えません。",
+      `<button type="button" class="btn" data-go-login>ログイン</button>
+       <button type="button" class="btn ghost" data-go-today>先に今日の練習を見る</button>`);
     bindEmptyActions(null);
     return;
   }
@@ -809,26 +815,26 @@ async function renderWords() {
       .map((text) => ({ date: m.date, text })));
   app.innerHTML = `
   <div class="sheet view-in">
-    <h2>没听懂的词</h2>
-    <h3 class="section-title">卡住理解的词</h3>
+    <h2>聞き取れなかった言葉</h2>
+    <h3 class="section-title">止まった言葉</h3>
     ${missedLines.length ? missedLines.map((w) => `
       <div class="word-entry"><div class="heard jp">${esc(w.text)}</div>
-      <div class="ctx">${w.date}</div></div>`).join("")
-      : `<div class="empty-inline"><span>还没有记录。做练习时卡住的词会记到这里。</span><button type="button" data-go-today>去今日练习</button></div>`}
-    <h3 class="section-title">听出来了，但意思不准</h3>
+      <div class="ctx">${fmtDate(w.date)}</div></div>`).join("")
+      : `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
+    <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
     ${data.uncertainWords.length ? data.uncertainWords.map((w) => `
       <div class="word-entry">
-        <span class="state">${esc(w.status)} · ${w.date}</span>
+        <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}・${fmtDate(w.date)}</span>
         <div class="heard jp">${esc(w.heardText)}</div>
         ${w.context ? `<div class="ctx">${esc(w.context)}</div>` : ""}
         ${w.status === "已讲解" ? `
         <dl>
-          <dt>读音</dt><dd class="jp">${esc(w.reading)}</dd>
-          <dt>意思</dt><dd>${esc(w.meaning)}</dd>
-          <dt>区别</dt><dd>${esc(w.difference)}</dd>
-          <dt>套用</dt><dd class="jp">${esc(w.example)}</dd>
+          <dt>読み方</dt><dd class="jp">${esc(w.reading)}</dd>
+          <dt>意味</dt><dd>${esc(w.meaning)}</dd>
+          <dt>違い</dt><dd>${esc(w.difference)}</dd>
+          <dt>自分の文</dt><dd class="jp">${esc(w.example)}</dd>
         </dl>` : ""}
-      </div>`).join("") : `<div class="empty-inline"><span>还没有记录。做练习时卡住的词会记到这里。</span><button type="button" data-go-today>去今日练习</button></div>`}
+      </div>`).join("") : `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
   </div>`;
   bindEmptyActions(null);
 }

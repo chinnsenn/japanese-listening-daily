@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
-<title>日语精听练习</title>
-<meta name="description" content="每天一期 N3～N2 日语精听练习，结构优先，20 分钟封顶。">
+<title>精聴ノート｜毎日のリスニング</title>
+<meta name="description" content="毎日1回、N3～N2の日本語リスニングです。文の構造を聞き取ります。20分で終わります。">
 <script>
   // Theme: saved choice wins, otherwise follow the system.
   (function () {
@@ -17,19 +17,19 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=10">
+<link rel="stylesheet" href="/styles.css?v=11">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
   <div class="logo"><span class="mark">精聴<b>ノート</b></span><small>DAILY LISTENING</small></div>
-  <nav class="views" aria-label="视图">
-    <button type="button" data-view="today" class="tab on">今日练习</button>
-    <button type="button" data-view="calendar" class="tab">日历</button>
-    <button type="button" data-view="history" class="tab">往期</button>
-    <button type="button" data-view="words" class="tab">没听懂的词</button>
+  <nav class="views" aria-label="画面の切り替え">
+    <button type="button" data-view="today" class="tab on">今日の練習</button>
+    <button type="button" data-view="calendar" class="tab">カレンダー</button>
+    <button type="button" data-view="history" class="tab">これまでの回</button>
+    <button type="button" data-view="words" class="tab">聞き取れなかった言葉</button>
   </nav>
-  <span class="segmented" role="group" aria-label="外观"><button type="button" data-theme-choice="light">浅色</button><button type="button" data-theme-choice="dark">深色</button></span>
-  <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深色模式">◐</button>
+  <span class="segmented" role="group" aria-label="表示"><button type="button" data-theme-choice="light">ライト</button><button type="button" data-theme-choice="dark">ダーク</button></span>
+  <button type="button" class="theme-toggle" id="theme-toggle" aria-label="表示を切り替える">◐</button>
   <span class="auth" id="auth-area"></span>
 </div></header>
 
@@ -37,24 +37,24 @@
   <div class="wrap" aria-hidden="true"><aside><div class="skel skel-line" style="width:45%"></div><div class="skel skel-title"></div><div class="skel skel-line" style="width:70%"></div></aside><main><div class="skel skel-title" style="width:65%"></div><div class="skel skel-player"></div><div class="skel skel-line"></div><div class="skel skel-line" style="width:80%"></div></main></div>
 </main>
 
-<p class="note">素材来自 YouTube 上的日语 Podcast，每天早上 6 点一期。文本核对的官方链接在盲听步里。</p>
+<p class="note">素材はYouTubeの日本語ポッドキャストです。毎朝6時に新しい回が届きます。スクリプトの公式リンクはステップ1にあります。</p>
 
 <footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
-  <button type="button" class="dock-replay" id="dock-replay" aria-label="从片段开头重播">↺</button>
-  <span class="where"><b id="where-no">01</b><span class="where-total"> / 05</span> · <span id="where-name">盲听抓结构</span></span>
+  <button type="button" class="dock-replay" id="dock-replay" aria-label="区間のはじめから聞く">↺</button>
+  <span class="where"><b id="where-no">01</b><span class="where-total"> / 05</span> · <span id="where-name">字幕なしで聞く</span></span>
   <span class="spacer"></span>
   <span class="save-state" id="save-state"></span>
-  <button type="button" class="btn ghost" id="prev-btn">上一步</button>
-  <button type="button" class="btn" id="next-btn">下一步</button>
+  <button type="button" class="btn ghost" id="prev-btn">戻る</button>
+  <button type="button" class="btn" id="next-btn">次へ</button>
 </div></footer>
 
-<nav class="tabbar" aria-label="视图">
+<nav class="tabbar" aria-label="画面の切り替え">
   <button type="button" data-view="today" class="tab on"><span class="glyph">◎</span>今日</button>
-  <button type="button" data-view="calendar" class="tab"><span class="glyph">▦</span>日历</button>
-  <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>往期</button>
-  <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>词</button>
+  <button type="button" data-view="calendar" class="tab"><span class="glyph">▦</span>カレンダー</button>
+  <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>これまで</button>
+  <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>言葉</button>
 </nav>
 <div class="toast" id="toast" role="status"></div>
-<script src="/app.js?v=10"></script>
+<script src="/app.js?v=11"></script>
 </body>
 </html>
