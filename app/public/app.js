@@ -3,6 +3,61 @@
 const app = document.getElementById("app");
 const authArea = document.getElementById("auth-area");
 const bottombar = document.getElementById("bottombar");
+const playerbar = document.getElementById("playerbar");
+let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
+function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
+function pbUpdate() {
+  if (!ytPlayer || !ytReady) return;
+  let t = 0; try { t = ytPlayer.getCurrentTime() || segStart; } catch { return; }
+  if (t >= segEnd) { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd; }
+  const dur = Math.max(1, segEnd - segStart);
+  const range = document.getElementById("pb-range");
+  if (range && !pbSeeking) { range.max = dur; range.value = Math.min(dur, Math.max(0, t - segStart)); }
+  const time = document.getElementById("pb-time");
+  if (time) time.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
+  let state = -1; try { state = ytPlayer.getPlayerState(); } catch {}
+  const btn = document.getElementById("pb-play");
+  if (btn) { btn.textContent = state === 1 ? "❚❚" : "▶"; btn.setAttribute("aria-label", state === 1 ? "止める" : "再生"); }
+}
+function setupPlayer(ep) {
+  segStart = ep.segmentStartSec; segEnd = ep.segmentEndSec;
+  playerbar.hidden = false;
+  const range = document.getElementById("pb-range");
+  if (range) { range.max = Math.max(1, segEnd - segStart); range.value = 0; }
+  const time = document.getElementById("pb-time");
+  if (time) time.textContent = `0:00 / ${fmtClock(segEnd - segStart)}`;
+  const init = () => {
+    const holder = document.getElementById("player");
+    if (ytPlayer && ytReady && holder && holder.tagName === "IFRAME") {
+      if (segVideoId !== ep.videoId) { segVideoId = ep.videoId; ytPlayer.cueVideoById({ videoId: ep.videoId, startSeconds: segStart, endSeconds: segEnd }); }
+      else { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segStart, true); } catch {} }
+      return;
+    }
+    segVideoId = ep.videoId; ytReady = false;
+    ytPlayer = new YT.Player("player", {
+      host: "https://www.youtube-nocookie.com",
+      videoId: ep.videoId,
+      playerVars: { start: segStart, end: segEnd, rel: 0, cc_load_policy: 0, playsinline: 1 },
+      events: { onReady: (e) => { ytReady = true; try { e.target.unloadModule("captions"); e.target.setPlaybackRate(Number(document.getElementById("pb-rate").value)); } catch {} pbUpdate(); },
+                onStateChange: pbUpdate },
+    });
+  };
+  if (window.YT && YT.Player) init();
+  else { window.onYouTubeIframeAPIReady = init;
+    if (!document.getElementById("yt-api")) { const sc = document.createElement("script"); sc.id = "yt-api"; sc.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(sc); } }
+  clearInterval(pbTimer); pbTimer = setInterval(pbUpdate, 250);
+}
+document.getElementById("pb-play").onclick = () => { if (!ytPlayer || !ytReady) return;
+  const state = ytPlayer.getPlayerState();
+  if (state === 1) ytPlayer.pauseVideo();
+  else { if ((ytPlayer.getCurrentTime() || 0) >= segEnd - 0.3) ytPlayer.seekTo(segStart, true); ytPlayer.playVideo(); } };
+document.getElementById("pb-restart").onclick = () => { if (ytPlayer && ytReady) { ytPlayer.seekTo(segStart, true); ytPlayer.playVideo(); } };
+const pbRange = document.getElementById("pb-range");
+pbRange.addEventListener("pointerdown", () => { pbSeeking = true; });
+pbRange.addEventListener("input", () => { const time = document.getElementById("pb-time");
+  if (time) time.textContent = `${fmtClock(Number(pbRange.value))} / ${fmtClock(segEnd - segStart)}`; });
+pbRange.addEventListener("change", () => { pbSeeking = false; if (ytPlayer && ytReady) ytPlayer.seekTo(segStart + Number(pbRange.value), true); });
+document.getElementById("pb-rate").onchange = (e) => { if (ytPlayer && ytReady) ytPlayer.setPlaybackRate(Number(e.target.value)); };
 let loggedIn = false;
 let userEmail = "";
 let current = null; // { episode, progress, uncertainWords, checked }
@@ -175,6 +230,7 @@ function showView(view, arg) {
   document.querySelectorAll(".tab").forEach((t) =>
     t.classList.toggle("on", t.dataset.view === view));
   bottombar.hidden = view !== "today";
+  if (view !== "today") playerbar.hidden = true;
   clearInterval(timerId);
   if (view === "today") renderEpisode(arg);
   else if (view === "calendar") renderCalendar(arg);
@@ -334,8 +390,7 @@ async function renderEpisode(date) {
         <h2>字幕なしで2回聞きます</h2>
         <p class="lede">止めないでください。字幕も見ないでください。分からない言葉は、そのまま過ぎてください。下の3つだけ聞き取れば大丈夫です。全部で20分までです。書き取りはしません。</p>
         <div class="player-wrap">
-          <div class="player"><iframe id="player" src="${embed}" title="YouTube" loading="lazy"
-            allow="accelerometer; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
+          <div class="player"><div id="player"></div></div>
           <div class="audio-veil" id="audio-veil" role="button" tabindex="0" aria-label="音声モード。押すと画面が見えます">
             <div><p class="big">音声モード</p><p>音だけ聞きます。ここを押すと画面が見えます。</p></div>
           </div>
@@ -380,6 +435,8 @@ async function renderEpisode(date) {
           <p class="frame-text jp">${frameHtml(e.text)}</p>
           ${e.reading ? `<p class="frame-mean jp">${esc(e.reading)}</p>` : ""}
           <p class="frame-mean">${esc(e.meaning)}</p>
+          ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
+          ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
           <p class="hint">声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。</p>
         </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
       </section>
@@ -453,6 +510,7 @@ async function renderEpisode(date) {
   renderQuestions();
   renderUncertain();
   bindEpisodeEvents();
+  setupPlayer(ep);
   goStep(0);
   if (current.checked) markAnswers(false);
 }
@@ -582,13 +640,7 @@ function scheduleSave() {
 }
 
 function replaySegment() {
-  const ep = current.episode;
-  const frame = document.getElementById("player");
-  if (frame) {
-    frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ep.videoId)}` +
-      `?start=${ep.segmentStartSec}&end=${ep.segmentEndSec}&rel=0&cc_load_policy=0&autoplay=1`;
-  }
-  goStep(0);
+  if (ytPlayer && ytReady) { ytPlayer.seekTo(segStart, true); ytPlayer.playVideo(); }
 }
 
 function bindEpisodeEvents() {

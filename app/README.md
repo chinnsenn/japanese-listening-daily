@@ -101,7 +101,8 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
         "answer": 0, "explanation": "中文讲解" }
     ],
     "expressions": [
-      { "text": "○○の経験がなかったので、最初は○○で働きました", "reading": "读音", "meaning": "中文说明：框架意思和套用方法" }
+      { "text": "○○の経験がなかったので、最初は○○で働きました", "reading": "读音", "meaning": "中文说明：框架意思和套用方法",
+        "original": "音频中的原句（短引，可公开）", "examples": ["新句子1", "新句子2（套本人生活）", "新句子3"] }
     ],
     "retellText": "日语复述参考",
     "applyText": "套用到自己身上的日语句子",
@@ -109,7 +110,7 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
   }'
 ```
 
-约定：素材只用 YouTube、90 秒到 3 分钟片段、出题日语讲解中文、界面全日语（脚手架中文除外）、结构优先五步流程、整期 20 分钟封顶不听写。逐字稿只截本期片段、只进 `transcriptText` 私有字段（仅站长邮箱登录可见）；GitHub、分享版和通知里只放官方链接和定位，不放全文。`transcriptText` 缺省时保留库里已有文本，传空字符串则清空。
+约定：素材只用 YouTube、90 秒到 3 分钟片段、出题日语讲解中文、界面全日语（脚手架中文除外）、结构优先五步流程、整期 20 分钟封顶不听写。逐字稿只截本期片段、只进 `transcriptText` 私有字段（仅站长邮箱登录可见）；GitHub 和通知里只放官方链接和定位，不放全文。逐字稿须与片段起止同步（改边界必须同步改文本），并按语义格式化：分段空行、一句一行、去时间戳和重复行、保留原话。每个句型框架必须带 `original`（音频原句短引）和 `examples`（3 个新句子，简单完整日语，至少 1 个套本人生活：便利店打工/求职面试/在日生活）。`transcriptText` 缺省时保留库里已有文本，传空字符串则清空。
 
 ## 本地验证
 
