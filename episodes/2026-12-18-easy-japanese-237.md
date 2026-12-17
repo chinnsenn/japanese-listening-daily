@@ -2,9 +2,9 @@
 
 - 频道：EASY JAPANESE PODCAST
 - 标题：#237 仕事始め
-- 精听片段：1:44–3:44
-- YouTube：https://www.youtube.com/watch?v=ge2mJzufXSU（片段 t=104s）
-- 文本核对：YouTube 日语字幕，定位 1:44–3:44 附近。逐字稿只在 Cloudflare 应用私有字段，不进仓库。
+- 精听片段：1:42–3:47
+- YouTube：https://www.youtube.com/watch?v=ge2mJzufXSU（片段 t=102s）
+- 文本核对：YouTube 日语字幕，定位 1:42–3:47 附近。逐字稿只在 Cloudflare 应用私有字段，不进仓库。
 
 选它的原因：讲新年后第一天开工、自由职业自己决定休息和工作日，和你现在边打工边找工作的节奏很像。
 

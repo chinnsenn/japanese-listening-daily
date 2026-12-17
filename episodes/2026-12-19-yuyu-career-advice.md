@@ -2,9 +2,9 @@
 
 - 频道：YUYUの日本語Podcast
 - 标题：転職のアドバイス / Career advice
-- 精听片段：4:45–7:15
-- YouTube：https://www.youtube.com/watch?v=JGjE9GhuLDk（片段 t=285s）
-- 文本核对：YouTube 日语字幕，定位 4:45–7:15 附近。逐字稿只在 Cloudflare 应用私有字段，不进仓库。
+- 精听片段：4:36–7:32
+- YouTube：https://www.youtube.com/watch?v=JGjE9GhuLDk（片段 t=276s）
+- 文本核对：YouTube 日语字幕，定位 4:36–7:32 附近。逐字稿只在 Cloudflare 应用私有字段，不进仓库。
 
 选它的原因：直接讲转职的两种类型：因为想做而换，和因为讨厌现在的工作而换。正是你现在要想清楚的事。
 
