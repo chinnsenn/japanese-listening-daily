@@ -2,11 +2,11 @@
 
 - 频道：Learn Japanese with Noriko
 - 标题：Season 3-37『イギリスでの仕事の経験について』
-- 整期时长：15:37
+- 整期时长：15:40（YouTube 版）
 - 精听片段：约 5:00–6:50（从 4:55 开始听）
-- 音频：https://podcasters.spotify.com/pod/show/learnjapanesewithnoriko/episodes/Season-3-37-e2evem4
+- YouTube：https://www.youtube.com/watch?v=K8EmFTqXdvg（片段 https://www.youtube.com/watch?v=K8EmFTqXdvg&t=295s，网页内嵌播放 4:55–6:50）
 - 文本核对：https://www.japanesewithnoriko.com/season-3-transcription/season-3-37-jobhunting-uk
-- 备注：第一期用了 Spotify；从第二期起只用 YouTube 链接。这一期不要重复。
+- 备注：第一期最初用了 Spotify，用户随后找到 YouTube 版并已换成内嵌播放。这一期不要重复。
 
 选它的原因：讲在英国没经验、语言不够时怎么从咖啡店打工和志愿者做起、攒简历找正式工作，和现在在日本找工作的处境很像。
 
