@@ -238,10 +238,8 @@ document.getElementById("dock-replay").onclick = () => { if (current) replaySegm
 document.getElementById("prev-btn").onclick = () => goStep(curStep - 1, "prev");
 document.getElementById("next-btn").onclick = () => {
   if (curStep === STEPS.length - 1) {
-    // Finish: mark done (only if still untouched status) and save.
-    if (loggedIn && current && current.progress.status === "not_started") {
-      setStatus("done");
-    }
+    // Finish: explicitly completing always marks done, whatever the prior status.
+    if (loggedIn && current) setStatus("done");
     scheduleSave();
     if (loggedIn) showToast("✓ 今天完成");
     return;
