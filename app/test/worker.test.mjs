@@ -62,14 +62,18 @@ function makeDb() {
         if (s.startsWith("INSERT INTO episodes")) {
           const [date, issue_no, channel, title, youtube_url, video_id,
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
-            transcript_locator, questions_json, expressions_json, retell_text,
-            apply_text, why_text] = args;
+            transcript_locator, transcript_text, questions_json, expressions_json,
+            retell_text, apply_text, why_text, has_transcript] = args;
           const existing = episodes.find((e) => e.date === date);
           const row = { date, issue_no, channel, title, youtube_url, video_id,
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
-            transcript_locator, questions_json, expressions_json, retell_text,
-            apply_text, why_text };
-          if (existing) Object.assign(existing, row);
+            transcript_locator, transcript_text, questions_json, expressions_json,
+            retell_text, apply_text, why_text };
+          if (existing) {
+            const keep = existing.transcript_text;
+            Object.assign(existing, row);
+            if (!has_transcript) existing.transcript_text = keep;
+          }
           else episodes.push({ id: nextEpisodeId++, ...row });
           return { meta: {} };
         }
@@ -293,4 +297,48 @@ test("two users are isolated by email; anonymous stays read-only", async () => {
   assert.equal(res.status, 401);
   res = await worker.fetch(req("/api/uncertain-words"), e);
   assert.equal(res.status, 401);
+});
+
+test("transcript text is owner-only", async () => {
+  const e = env();
+  const secret = "PRIVATE-TRANSCRIPT-TEXT";
+  let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, transcriptText: secret },
+    { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+  assert.ok(!(await res.text()).includes(secret));
+
+  // Anonymous: no field at all.
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  let detail = await res.json();
+  assert.ok(!("transcriptText" in detail.episode));
+
+  // Friend account: logged in, still no field.
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { "cf-access-authenticated-user-email": "friend@example.com" } }), e);
+  detail = await res.json();
+  assert.equal(detail.loggedIn, true);
+  assert.ok(!("transcriptText" in detail.episode));
+
+  // Owner: gets the text, no-store.
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" } }), e);
+  assert.match(res.headers.get("cache-control"), /no-store/);
+  detail = await res.json();
+  assert.equal(detail.episode.transcriptText, secret);
+
+  // List and calendar never carry it, even for the owner.
+  for (const path of ["/api/episodes", "/api/calendar?month=2026-12"]) {
+    res = await worker.fetch(req(path,
+      { headers: { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" } }), e);
+    assert.ok(!(await res.text()).includes(secret), path);
+  }
+
+  // Re-upsert without transcriptText keeps the stored text.
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, title: "Season 3-37 改" },
+    { authorization: "Bearer test-admin" }), e);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" } }), e);
+  assert.equal((await res.json()).episode.transcriptText, secret);
 });

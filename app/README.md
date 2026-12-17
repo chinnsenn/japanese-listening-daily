@@ -4,12 +4,16 @@
 
 它把原来的三个页面合成一个：今日练习、日历、往期、没听懂的词，四个视图在一个页面里。
 
+界面（2026-12-17 改版）：现代磨砂玻璃质感——彩色渐变光晕背景、半透明磨砂面板、悬浮顶栏与底部悬浮导航、深色玻璃模式（跟随系统，可手动切换并记住）。今日练习是五步专注流程，一次只显示一步，左栏是本期信息、20 分钟时间预算和步骤进度：01 盲听抓结构（4 分）→ 02 结构题（4 分）→ 03 句型框架（3 分，○○空位高亮）→ 04 复述与套用（6 分，带 60 秒计时）→ 05 短跟读·沉淀（3 分，卡住理解的词最多 3 个格子）。
+
 ## 架构
 
 - `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
 - `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
 - `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`；后两表带 `user_email`，progress 主键为 `(episode_id, user_email)`。
 - `migrations/001-multi-user.sql` — 单人版升多用户的一次性迁移（已执行，旧记录归站长邮箱）。
+- `migrations/002-transcript-text.sql` — episodes 加 `transcript_text` 列（片段逐字稿，私有）。SQLite 无 ADD COLUMN IF NOT EXISTS，执行前先查 `PRAGMA table_info(episodes)`，列不存在才跑。
+- `scripts/generate-assets.mjs` — 由 `public/` 重新生成 `src/assets.generated.js`。部署的 Worker 没有 ASSETS 绑定，靠这份内嵌副本供前端；改完 `public/` 必须跑 `npm run assets` 再部署，不要手改生成文件。
 - `seed.sql` — 第 1 期种子数据和初始进度。
 - `test/worker.test.mjs` — Node 测试，mock D1 验证路由和鉴权。
 - `wrangler.toml` — Worker、静态资源、D1 binding 和 custom domain 配置。
@@ -29,15 +33,18 @@
 - D1 数据库：`japanese-listening-daily`（database_id 已填入 `wrangler.toml`），表结构与第 1 期种子已灌入
 - 登录：Cloudflare Access 邮箱登录，任意邮箱可登录、记录按邮箱区分，保护 `/api/login`、`/api/progress`、`/api/uncertain-words`
 - 管理员接口：`Authorization: Bearer <ADMIN_TOKEN>`；token 值不在仓库里，由每日任务从本地私有文件读取
-- 前端静态文件同时内嵌在 `src/assets.generated.js`（由 `public/` 生成，改前端后需重新生成）
+- 前端静态文件同时内嵌在 `src/assets.generated.js`（`npm run assets` 由 `public/` 生成，改前端后需重新生成再部署）
 
 重新部署（改代码后）：
 
 ```bash
 cd app
-npm install
+npm run assets   # 改过 public/ 时先重新生成内嵌前端
+npm run check && npm test
 npx wrangler deploy
 ```
+
+本地 wrangler 未登录时，也可经 Cloudflare API（multipart 上传 `src/index.js` + `src/assets.generated.js` 两个模块）部署；metadata 带 `main_module: "src/index.js"`、`compatibility_date: "2026-12-17"`、bindings（D1 `DB`、plain_text `OWNER_EMAIL`）和 `keep_bindings: ["secret_text"]` 保留已有 secret，不要把 secret 值写进代码。
 
 secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要写进代码或仓库；轮换用 `npx wrangler secret put <名字>`。本地开发：`npm run dev`，本地 `.dev.vars` 放测试值，不要提交。
 
@@ -46,7 +53,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 公开只读：
 
 - `GET /api/episodes` — 全部期数摘要（含状态），按日期倒序。
-- `GET /api/episodes/:date` — 单期详情；登录时附带进度和「听出来了但意思不准」条目。
+- `GET /api/episodes/:date` — 单期详情；登录时附带进度和「听出来了但意思不准」条目。仅当登录邮箱是站长本人（`OWNER_EMAIL`，默认 iamchinnsenn@gmail.com）时，响应才带 `transcriptText`（片段逐字稿）；未登录、朋友账号、列表和日历接口一律不返回该字段。
 - `GET /api/calendar?month=YYYY-MM` — 某月任务。
 
 登录：
@@ -88,12 +95,13 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
     "segmentLabel": "2:00–4:20",
     "transcriptUrl": "官方文本页链接",
     "transcriptLocator": "片段在文本中的定位说明",
+    "transcriptText": "本期片段逐字稿（只截片段；仅站长邮箱登录可见，不进 GitHub/分享版）",
     "questions": [
       { "question": "日语题干", "options": ["选项1", "选项2", "选项3"],
         "answer": 0, "explanation": "中文讲解" }
     ],
     "expressions": [
-      { "text": "表現", "reading": "ひょうげん", "meaning": "中文说明" }
+      { "text": "○○の経験がなかったので、最初は○○で働きました", "reading": "读音", "meaning": "中文说明：框架意思和套用方法" }
     ],
     "retellText": "日语复述参考",
     "applyText": "套用到自己身上的日语句子",
@@ -101,7 +109,7 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
   }'
 ```
 
-约定不变：素材只用 YouTube、90 秒到 3 分钟片段、出题日语讲解中文、文本核对只放官方链接和定位、不复制整段文本。
+约定：素材只用 YouTube、90 秒到 3 分钟片段、出题日语讲解中文、结构优先五步流程、整期 20 分钟封顶不听写。逐字稿只截本期片段、只进 `transcriptText` 私有字段（仅站长邮箱登录可见）；GitHub、分享版和通知里只放官方链接和定位，不放全文。`transcriptText` 缺省时保留库里已有文本，传空字符串则清空。
 
 ## 本地验证
 

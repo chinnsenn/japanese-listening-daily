@@ -7,6 +7,11 @@ const COOKIE_NAME = "jld_session";
 const SESSION_DAYS = 30;
 const PUBLIC_CACHE = "public, max-age=60, s-maxage=300, stale-while-revalidate=600";
 const NO_STORE = "no-store";
+const DEFAULT_OWNER_EMAIL = "iamchinnsenn@gmail.com";
+
+function ownerEmail(env) {
+  return String(env.OWNER_EMAIL || DEFAULT_OWNER_EMAIL).trim().toLowerCase();
+}
 
 // Simple in-memory rate limit for public GETs.
 // Limitation: counters live in one isolate and reset on cold start, so this
@@ -149,8 +154,8 @@ function episodeSummary(row) {
   };
 }
 
-function episodeDetail(row) {
-  return {
+function episodeDetail(row, email = "", env = {}) {
+  const detail = {
     ...episodeSummary(row),
     transcriptUrl: row.transcript_url || "",
     transcriptLocator: row.transcript_locator || "",
@@ -160,6 +165,12 @@ function episodeDetail(row) {
     applyText: row.apply_text || "",
     whyText: row.why_text || "",
   };
+  // Transcript text is private study material: owner email only, never in
+  // list/calendar summaries, never for anonymous or friend accounts.
+  if (email && email === ownerEmail(env)) {
+    detail.transcriptText = row.transcript_text || "";
+  }
+  return detail;
 }
 
 function progressView(row) {
@@ -277,7 +288,7 @@ async function handleApi(request, env, url) {
       uncertainWords = results.map(uncertainView);
     }
     return json(
-      { episode: episodeDetail(row), loggedIn, email, progress, uncertainWords },
+      { episode: episodeDetail(row, email, env), loggedIn, email, progress, uncertainWords },
       200,
       loggedIn ? NO_STORE : PUBLIC_CACHE,
       { vary: "cookie" },
@@ -396,9 +407,9 @@ async function handleApi(request, env, url) {
     await env.DB.prepare(
       `INSERT INTO episodes (date, issue_no, channel, title, youtube_url, video_id,
          segment_start_sec, segment_end_sec, segment_label, transcript_url,
-         transcript_locator, questions_json, expressions_json, retell_text,
-         apply_text, why_text, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         transcript_locator, transcript_text, questions_json, expressions_json,
+         retell_text, apply_text, why_text, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(date) DO UPDATE SET
          issue_no=excluded.issue_no, channel=excluded.channel, title=excluded.title,
          youtube_url=excluded.youtube_url, video_id=excluded.video_id,
@@ -406,6 +417,8 @@ async function handleApi(request, env, url) {
          segment_end_sec=excluded.segment_end_sec, segment_label=excluded.segment_label,
          transcript_url=excluded.transcript_url,
          transcript_locator=excluded.transcript_locator,
+         transcript_text=CASE WHEN ? THEN excluded.transcript_text
+                              ELSE episodes.transcript_text END,
          questions_json=excluded.questions_json,
          expressions_json=excluded.expressions_json,
          retell_text=excluded.retell_text, apply_text=excluded.apply_text,
@@ -422,11 +435,14 @@ async function handleApi(request, env, url) {
       String(body.segmentLabel),
       String(body.transcriptUrl || ""),
       String(body.transcriptLocator || ""),
+      String(body.transcriptText || "").slice(0, 20000),
       JSON.stringify(Array.isArray(body.questions) ? body.questions : []),
       JSON.stringify(Array.isArray(body.expressions) ? body.expressions : []),
       String(body.retellText || ""),
       String(body.applyText || ""),
       String(body.whyText || ""),
+      // Bound last: placeholder for the CASE in ON CONFLICT above.
+      body.transcriptText === undefined ? 0 : 1,
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);

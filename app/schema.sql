@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   segment_label TEXT NOT NULL,
   transcript_url TEXT,
   transcript_locator TEXT,
+  transcript_text TEXT NOT NULL DEFAULT '',
   questions_json TEXT NOT NULL DEFAULT '[]',
   expressions_json TEXT NOT NULL DEFAULT '[]',
   retell_text TEXT NOT NULL DEFAULT '',
