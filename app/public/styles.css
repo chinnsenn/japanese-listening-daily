@@ -346,3 +346,96 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
 .vocab-word{font-weight:700;font-size:17px}
 .vocab-mean{color:var(--muted);font-size:14.5px}
 @media (max-width:880px){.vocab-grid{grid-template-columns:1fr}details.study{padding:17px 16px}.study-item{padding:15px 16px}}
+
+/* ---- 移动端适配（023/029，2026-12-17） ---- */
+.theme-toggle,.dock-replay{display:none}
+.ep-title,.frame-text,.q-text,.study-pattern,.study-ex,.study-orig,.transcript,
+.history-item button.open-episode,.word-entry .heard,.vocab-word{overflow-wrap:anywhere}
+@media (max-width:880px){
+  /* 顶栏：主题收单按钮，登录不溢出，触控 ≥44px */
+  .topbar-in{padding:0 14px;gap:10px;min-height:52px}
+  .logo .mark{font-size:16px}
+  .topbar .segmented{display:none}
+  .theme-toggle{display:grid;place-items:center;width:44px;height:44px;flex:none;
+    margin-left:auto;font-size:19px;color:var(--muted);border-radius:999px}
+  .auth{flex:none}
+  .icon-btn{min-height:44px;padding:10px 6px;font-size:15px}
+  /* 底部双栏压缩：Tab 52 + 间隔 8 + dock 50 + 底距 10 ≈ 120px 固定区 */
+  .tabbar{height:52px;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
+  .tabbar button{font-size:12.5px;min-height:44px}
+  .tabbar button .glyph{font-size:16px}
+  .bottombar{bottom:calc(70px + env(safe-area-inset-bottom));padding:0 10px}
+  .bottombar-in{padding:5px 6px 5px 8px;gap:7px;min-height:50px}
+  .dock-replay{display:grid;place-items:center;width:44px;height:44px;flex:none;
+    font-size:20px;color:var(--blue);border-radius:999px}
+  .where{display:block;font-size:13.5px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .where-total{display:none}
+  .bottombar .btn{min-height:44px;padding:9px 17px;font-size:15px;flex:none}
+  .wrap{padding:26px 18px 152px;gap:22px}
+  .sheet{margin:26px auto 140px;padding:0 18px}
+  .note{padding-bottom:152px}
+  .empty-state{margin:44px auto 150px}
+  /* 步骤横滑：边缘渐隐只在还有内容时（029） */
+  .steps{margin-top:18px;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity}
+  .steps.fade-r{-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);
+    mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  .steps.fade-l{-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%);
+    mask-image:linear-gradient(90deg,transparent,#000 12%)}
+  .steps.fade-l.fade-r{-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
+    mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+  .step-link{min-height:48px;padding:12px 16px 12px 2px;scroll-snap-align:center}
+  .progress{margin-top:14px}
+  /* 触控区 ≥44px */
+  .btn{min-height:48px}
+  .replay{min-height:44px;padding:10px 2px}
+  .delete-word{min-height:44px;padding:10px 4px}
+  .save-feedback button{min-height:44px;padding:10px 4px}
+  .empty-inline button{min-height:44px;padding:10px 4px}
+  .checks label{min-height:56px;padding:15px 16px}
+  .opt{min-height:56px;padding:15px 16px}
+  summary{min-height:44px;display:flex;align-items:center}
+  .status-seg button{min-height:44px;font-size:15px}
+  .player-bar{gap:8px 18px}
+  /* 输入：≥16px 防 iOS 聚焦放大 */
+  input[type=text],textarea,select{font-size:16px;padding:13px 15px;min-height:50px}
+  .word-slots{gap:11px}
+  /* 各视图窄屏 */
+  .panel .lede{margin-bottom:24px}
+  .listen-for{gap:10px;margin-top:24px}
+  .listen-for div{padding:17px}
+  .timer{font-size:44px}
+  .timer-row{gap:14px}
+  .frame{border-radius:22px}
+  .finish{padding:24px 22px}
+  .calendar-head h2{font-size:27px}
+  .calendar-head .btn{min-height:44px;padding:9px 15px}
+  table.calendar{border-spacing:4px}
+  table.calendar td{height:56px;border-radius:10px}
+  table.calendar td button.cell{min-height:44px}
+  .day-status{font-size:11px}
+  .history-item{padding:16px 17px}
+  .stats{gap:9px}
+  .stats div{padding:15px 14px}
+  .stats b{font-size:27px}
+  .word-entry{padding:15px 16px}
+  .word-entry dt{float:none;width:auto;margin-top:7px}
+  .word-entry dd{margin:0 0 3px}
+  .empty-state .actions .btn{flex:1}
+  .toast{max-width:calc(100vw - 32px);white-space:normal;text-align:center;top:62px}
+  .skel-title{height:32px}
+}
+@media (max-width:380px){
+  .ep-title{font-size:26px}
+  .panel h2,.sheet h2{font-size:28px}
+  .frame-text{font-size:19.5px}
+  .logo .mark{font-size:15px}
+  .where{font-size:12.5px}
+  .bottombar .btn{padding:9px 13px}
+  .stats span{font-size:12px}
+}
+@media (max-width:880px){
+  .step-link{flex:none}
+  .step-link .t{white-space:nowrap}
+  .day-status{white-space:nowrap}
+  .calendar-head h2{white-space:nowrap}
+}

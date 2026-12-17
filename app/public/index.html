@@ -17,7 +17,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=8">
+<link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -29,6 +29,7 @@
     <button type="button" data-view="words" class="tab">没听懂的词</button>
   </nav>
   <span class="segmented" role="group" aria-label="外观"><button type="button" data-theme-choice="light">浅色</button><button type="button" data-theme-choice="dark">深色</button></span>
+  <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深色模式">◐</button>
   <span class="auth" id="auth-area"></span>
 </div></header>
 
@@ -39,7 +40,8 @@
 <p class="note">素材来自 YouTube 上的日语 Podcast，每天早上 6 点一期。文本核对的官方链接在盲听步里。</p>
 
 <footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
-  <span class="where"><b id="where-no">01</b> / 05 · <span id="where-name">盲听抓结构</span></span>
+  <button type="button" class="dock-replay" id="dock-replay" aria-label="从片段开头重播">↺</button>
+  <span class="where"><b id="where-no">01</b><span class="where-total"> / 05</span> · <span id="where-name">盲听抓结构</span></span>
   <span class="spacer"></span>
   <span class="save-state" id="save-state"></span>
   <button type="button" class="btn ghost" id="prev-btn">上一步</button>
@@ -53,6 +55,6 @@
   <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>词</button>
 </nav>
 <div class="toast" id="toast" role="status"></div>
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>

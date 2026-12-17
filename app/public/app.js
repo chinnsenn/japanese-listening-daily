@@ -98,6 +98,13 @@ document.querySelectorAll("[data-theme-choice]").forEach((b) => {
     document.documentElement.dataset.theme = b.dataset.themeChoice;
     try { localStorage.setItem("jld-theme", b.dataset.themeChoice); } catch (e) { /* private mode */ }
     renderThemeBtn();
+const themeToggle = document.getElementById("theme-toggle");
+if (themeToggle) themeToggle.onclick = () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("jld-theme", next); } catch (e) { /* private mode */ }
+  renderThemeBtn();
+};
   };
 });
 renderThemeBtn();
@@ -211,7 +218,23 @@ function goStep(i, dir) {
   document.getElementById("next-btn").textContent =
     curStep === STEPS.length - 1 ? "完成今天" : "下一步";
   window.scrollTo({ top: 0, behavior: "smooth" });
+  if (window.matchMedia("(max-width: 880px)").matches) {
+    const link = document.querySelectorAll(".step-link")[curStep];
+    const stepsEl = document.querySelector(".steps");
+    if (link && stepsEl) stepsEl.scrollTo({
+      left: link.offsetLeft - stepsEl.clientWidth / 2 + link.clientWidth / 2,
+      behavior: "smooth",
+    });
+    updateStepsFade();
+  }
 }
+function updateStepsFade() {
+  const steps = document.querySelector(".steps");
+  if (!steps) return;
+  steps.classList.toggle("fade-l", steps.scrollLeft > 8);
+  steps.classList.toggle("fade-r", steps.scrollLeft < steps.scrollWidth - steps.clientWidth - 8);
+}
+document.getElementById("dock-replay").onclick = () => { if (current) replaySegment(); };
 document.getElementById("prev-btn").onclick = () => goStep(curStep - 1, "prev");
 document.getElementById("next-btn").onclick = () => {
   if (curStep === STEPS.length - 1) {
@@ -565,6 +588,8 @@ function replaySegment() {
 }
 
 function bindEpisodeEvents() {
+  const stepsEl = document.querySelector(".steps");
+  if (stepsEl) { stepsEl.onscroll = updateStepsFade; updateStepsFade(); }
   document.querySelectorAll(".step-link").forEach((el) => {
     el.onclick = () => goStep(Number(el.dataset.i), Number(el.dataset.i) >= curStep ? "next" : "prev");
   });
