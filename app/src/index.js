@@ -169,7 +169,17 @@ function episodeDetail(row, email = "", env = {}) {
   // Transcript text is private study material: owner email only, never in
   // list/calendar summaries, never for anonymous or friend accounts.
   if (email && email === ownerEmail(env)) {
-    detail.transcriptText = row.transcript_text || "";
+    // transcript_text holds either plain text (legacy) or JSON
+    // {"lines":[{t,text}]} with per-sentence timestamps.
+    const raw = row.transcript_text || "";
+    detail.transcriptText = raw;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.lines)) {
+        detail.transcriptLines = parsed.lines;
+        detail.transcriptText = parsed.lines.map((l) => l.text).join("\n");
+      }
+    } catch { /* plain text legacy */ }
   }
   return detail;
 }
@@ -439,7 +449,11 @@ async function handleApi(request, env, url) {
       String(body.segmentLabel),
       String(body.transcriptUrl || ""),
       String(body.transcriptLocator || ""),
-      String(body.transcriptText || "").slice(0, 20000),
+      (Array.isArray(body.transcriptLines)
+        ? JSON.stringify({ lines: body.transcriptLines
+            .filter((l) => l && typeof l.text === "string")
+            .map((l) => ({ t: Number(l.t) || 0, text: String(l.text).slice(0, 500) })) })
+        : String(body.transcriptText || "")).slice(0, 60000),
       JSON.stringify(Array.isArray(body.questions) ? body.questions : []),
       JSON.stringify(Array.isArray(body.expressions) ? body.expressions : []),
       String(body.retellText || ""),
@@ -448,7 +462,7 @@ async function handleApi(request, env, url) {
       JSON.stringify(body.studyNotes && typeof body.studyNotes === "object"
         ? body.studyNotes : { patterns: [], expressions: [], vocab: [] }).slice(0, 60000),
       // Bound last: placeholders for the CASEs in ON CONFLICT above.
-      body.transcriptText === undefined ? 0 : 1,
+      (body.transcriptText === undefined && body.transcriptLines === undefined) ? 0 : 1,
       body.studyNotes === undefined ? 0 : 1,
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
@@ -498,7 +512,7 @@ export default {
     }
     if (env.ASSETS) return env.ASSETS.fetch(request);
     const asset = ASSETS_MAP[url.pathname];
-    if (asset) return new Response(asset.body, { headers: { "content-type": asset.contentType, "cache-control": asset.contentType.startsWith("text/html") ? "no-cache" : "public, max-age=300" } });
+    if (asset) return new Response(asset.bodyBase64 ? Uint8Array.from(atob(asset.bodyBase64), (c) => c.charCodeAt(0)) : asset.body, { headers: { "content-type": asset.contentType, "cache-control": asset.contentType.startsWith("text/html") ? "no-cache" : "public, max-age=300" } });
     return new Response("Not found", { status: 404 });
   },
 };

@@ -5,7 +5,7 @@ const authArea = document.getElementById("auth-area");
 const bottombar = document.getElementById("bottombar");
 const playerbar = document.getElementById("playerbar");
 let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
-let abA = null, abB = null, loopAll = false; // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
+let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null; // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
 function pbSeek(t, play) {
@@ -27,25 +27,32 @@ function renderAB() {
     zone.hidden = !abActive();
     if (abActive()) { zone.style.left = pct(abA); zone.style.width = `${((abB - abA) / dur) * 100}%`; }
   }
-  if (clear) clear.hidden = abA === null && abB === null;
+  // 解除ボタンは常時場所を確保し、表示だけ切り替える（028：隣が動かない）
+  if (clear) clear.style.visibility = (abA === null && abB === null) ? "hidden" : "visible";
   document.getElementById("pb-set-a")?.classList.toggle("on", abA !== null);
   document.getElementById("pb-set-b")?.classList.toggle("on", abB !== null);
   if (status) status.textContent = abActive()
     ? `A–B ${fmtClock(abA - segStart)}–${fmtClock(abB - segStart)}`
     : abA !== null ? `A ${fmtClock(abA - segStart)}` : "";
 }
-function clearAB(notify) {
+// AB／繰り返しの通常操作は状態表示（ボタンとステータス欄）で足りるので toast は出さない（016）
+function clearAB() {
   if (abA === null && abB === null) return;
   abA = null; abB = null; renderAB();
-  if (notify) showToast("A–Bを解除しました");
 }
 function pbUpdate() {
   if (!ytPlayer || !ytReady) return;
   let t = pbNow();
   let state = -1; try { state = ytPlayer.getPlayerState(); } catch {}
+  if (freeUntil !== null && state === 1 && t >= freeUntil) { try { ytPlayer.pauseVideo(); } catch {} freeUntil = null; }
+  // スクリプトの今の文を光らせる
+  const tlines = document.querySelectorAll(".tline");
+  if (tlines.length) { let cur = null; tlines.forEach((el) => { if (Number(el.dataset.t) <= t + 0.1) cur = el; });
+    const curT = cur ? cur.dataset.t : null;
+    if (curT !== nowLineT) { nowLineT = curT; tlines.forEach((el) => el.classList.toggle("now", el === cur)); } }
   // AB ループ：B に着いたら A へ戻る（再生中のみ。止めている間は勝手に動かさない）
   if (abActive() && state === 1 && t >= abB - 0.08) { pbSeek(abA, true); t = abA; }
-  else if (t >= segEnd - 0.08 && (state === 1 || state === 0)) {
+  else if (freeUntil === null && t >= segEnd - 0.08 && (state === 1 || state === 0)) {
     if (abActive()) { pbSeek(abA, true); t = abA; } // B が区間の終わりと同じとき
     else if (loopAll) { pbSeek(segStart, true); t = segStart; }
     else if (t >= segEnd) { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd; }
@@ -79,7 +86,7 @@ function setupPlayer(ep) {
       host: "https://www.youtube-nocookie.com",
       videoId: ep.videoId,
       playerVars: { start: segStart, end: segEnd, rel: 0, cc_load_policy: 0, playsinline: 1 },
-      events: { onReady: (e) => { ytReady = true; try { e.target.unloadModule("captions"); e.target.setPlaybackRate(Number(document.getElementById("pb-rate").value)); } catch {} pbUpdate(); },
+      events: { onReady: (e) => { ytReady = true; try { e.target.unloadModule("captions"); e.target.setPlaybackRate(pbRate); } catch {} pbUpdate(); },
                 onStateChange: pbUpdate },
     });
   };
@@ -107,33 +114,39 @@ function skipBy(delta) {
   pbUpdate();
 }
 document.getElementById("pb-play").onclick = togglePlay;
-document.getElementById("pb-restart").onclick = () => { clearAB(false); pbSeek(segStart, true); };
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".tstamp"); if (!btn || !ytPlayer || !ytReady) return;
+  const t = Number(btn.dataset.t), next = Number(btn.dataset.next) || t + 15;
+  const state = ytPlayer.getPlayerState(); const now = pbNow();
+  if (state === 1 && now >= t && now < next) { ytPlayer.pauseVideo(); freeUntil = null; return; }
+  clearAB(); freeUntil = next; nowLineT = null;
+  try { ytPlayer.seekTo(t, true); ytPlayer.playVideo(); } catch {}
+});
+document.getElementById("pb-restart").onclick = () => { clearAB(); pbSeek(segStart, true); };
 document.getElementById("pb-back").onclick = () => skipBy(-5);
 document.getElementById("pb-fwd").onclick = () => skipBy(5);
 document.getElementById("pb-loop").onclick = (e) => {
   loopAll = !loopAll;
   e.currentTarget.classList.toggle("on", loopAll);
   e.currentTarget.setAttribute("aria-pressed", String(loopAll));
-  showToast(loopAll ? "区間を繰り返します" : "繰り返しを止めました");
 };
 document.getElementById("pb-set-a").onclick = () => {
   if (!ytPlayer || !ytReady) return;
   abA = Math.min(segEnd, Math.max(segStart, pbNow()));
-  if (abB !== null && abB <= abA) { abB = null; showToast("Aを決めました。Bをもう一度決めてください"); }
-  else if (abActive()) { pbSeek(abA, true); showToast("AからBまで繰り返します"); }
-  else showToast("Aを決めました。次にBを決めてください");
+  if (abB !== null && abB <= abA) abB = null; // B が A より前になったら B だけ解除
+  else if (abActive()) pbSeek(abA, true);
   renderAB();
 };
 document.getElementById("pb-set-b").onclick = () => {
   if (!ytPlayer || !ytReady) return;
+  // 操作できないときだけ理由を出す（016：通常操作は無言、エラーだけ通知）
   if (abA === null) { showToast("先にAを決めてください"); return; }
   const t = Math.min(segEnd, Math.max(segStart, pbNow()));
   if (t <= abA + 0.3) { showToast("BはAより後ろにしてください"); return; }
   abB = t; renderAB();
   pbSeek(abA, true); // 決めたらすぐ A から繰り返し再生
-  showToast("AからBまで繰り返します");
 };
-document.getElementById("pb-clear-ab").onclick = () => clearAB(true);
+document.getElementById("pb-clear-ab").onclick = () => clearAB();
 const pbRange = document.getElementById("pb-range");
 pbRange.addEventListener("pointerdown", () => { pbSeeking = true; });
 pbRange.addEventListener("input", () => { pbSeeking = true; const time = document.getElementById("pb-time");
@@ -142,11 +155,19 @@ pbRange.addEventListener("change", () => {
   pbSeeking = false;
   const target = segStart + Number(pbRange.value);
   // AB の外へドラッグしたら AB を解除する（止めずにそのまま聞ける）
-  if (abActive() && (target < abA || target > abB)) clearAB(true);
+  if (abActive() && (target < abA || target > abB)) clearAB();
   pbSeek(target, false);
   pbUpdate();
 });
-document.getElementById("pb-rate").onchange = (e) => { if (ytPlayer && ytReady) ytPlayer.setPlaybackRate(Number(e.target.value)); };
+// 倍速：押すたびに 0.5→0.75→1→1.25 と循環（020：現在値が常に見える）
+const PB_RATES = [0.5, 0.75, 1, 1.25];
+let pbRate = 1;
+document.getElementById("pb-rate").onclick = (e) => {
+  pbRate = PB_RATES[(PB_RATES.indexOf(pbRate) + 1) % PB_RATES.length];
+  e.currentTarget.textContent = `${pbRate}×`;
+  e.currentTarget.setAttribute("aria-label", `再生の速さ：${pbRate}倍。押すと変わります`);
+  if (ytPlayer && ytReady) { try { ytPlayer.setPlaybackRate(pbRate); } catch {} }
+};
 // キーボード：スペース＝再生／止める、←→＝5秒。入力中は効かない。
 document.addEventListener("keydown", (e) => {
   if (playerbar.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -208,7 +229,7 @@ function studyHtml(ep) {
           <div class="study-item">
             <p class="study-head">${badge(x.level)}<span class="jp study-pattern">${esc(x.pattern)}</span></p>
             ${x.connection ? `<p class="study-sub">使い方：<span class="jp">${esc(x.connection)}</span></p>` : ""}
-            <p class="study-mean">${esc(x.meaning)}</p>
+            <p class="study-mean" lang="zh">${esc(x.meaning)}</p>
             ${x.original ? `<p class="study-orig jp">元の文：${esc(x.original)}</p>` : ""}
             ${(x.examples || []).map((ex) => `<p class="study-ex jp">例：${esc(ex)}</p>`).join("")}
           </div>`).join("")}` : ""}
@@ -216,12 +237,12 @@ function studyHtml(ep) {
           ${exprs.map((x) => `
           <div class="study-item">
             <p class="study-head"><span class="jp study-pattern">${esc(x.text)}</span>${x.reading ? `<span class="study-reading jp">${esc(x.reading)}</span>` : ""}</p>
-            <p class="study-mean">${esc(x.meaning)}</p>
+            <p class="study-mean" lang="zh">${esc(x.meaning)}</p>
             ${x.example ? `<p class="study-ex jp">例：${esc(x.example)}</p>` : ""}
           </div>`).join("")}` : ""}
           ${vocab.length ? `<h3 class="section-title">大切な言葉（読めれば大丈夫です）</h3>
           <div class="vocab-grid">
-          ${vocab.map((x) => `<p class="vocab-item">${badge(x.level)}<span class="jp vocab-word">${esc(x.word)}</span><span class="jp study-reading">${esc(x.reading || "")}</span><span class="vocab-mean">${esc(x.meaning)}</span></p>`).join("")}
+          ${vocab.map((x) => `<p class="vocab-item">${badge(x.level)}<span class="jp vocab-word">${esc(x.word)}</span><span class="jp study-reading">${esc(x.reading || "")}</span><span class="vocab-mean" lang="zh">${esc(x.meaning)}</span></p>`).join("")}
           </div>` : ""}
         </details>`;
 }
@@ -299,14 +320,115 @@ function bindEmptyActions(retryFn) {
   app.querySelectorAll("[data-go-today]").forEach((b) => { b.onclick = () => showView("today"); });
   app.querySelectorAll("[data-go-login]").forEach((b) => { b.onclick = () => { location.href = "/api/login"; }; });
 }
-let toastTimer = null;
-function showToast(text) {
+// Toast（016）：常駐の role=status 領域の中身だけ替える。一度に1つ、新しいものが古いものを置き換える。
+// action 付きは「やった直後に取り消せる」用。残り時間を下のバーで見せ、
+// ポインタ／フォーカスが中にある間はタイマーを止める。
+let toastTimer = null, toastBarAnim = null, toastDeadline = 0, toastRemaining = 0;
+function hideToast() {
+  const el = document.getElementById("toast");
+  if (el) el.classList.remove("on");
+  clearTimeout(toastTimer); toastTimer = null;
+  if (toastBarAnim) { toastBarAnim.cancel(); toastBarAnim = null; }
+}
+function armToastTimer(ms) {
+  clearTimeout(toastTimer);
+  toastRemaining = ms;
+  toastDeadline = Date.now() + ms;
+  toastTimer = setTimeout(hideToast, ms);
+}
+function showToast(text, opts = {}) {
+  const el = document.getElementById("toast");
+  const label = document.getElementById("toast-text");
+  const btn = document.getElementById("toast-action");
+  const bar = document.getElementById("toast-bar");
+  if (!el || !label || !btn) return;
+  const duration = opts.duration || (opts.actionLabel ? 5000 : 3200);
+  label.textContent = text;
+  if (opts.actionLabel && opts.onAction) {
+    btn.textContent = opts.actionLabel;
+    btn.hidden = false;
+    btn.onclick = () => { hideToast(); opts.onAction(); };
+  } else {
+    btn.hidden = true;
+    btn.onclick = null;
+  }
+  el.classList.add("on");
+  if (toastBarAnim) toastBarAnim.cancel();
+  toastBarAnim = null;
+  if (bar && opts.actionLabel && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    bar.style.display = "block";
+    toastBarAnim = bar.animate(
+      [{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }],
+      { duration, easing: "linear", fill: "forwards" });
+  } else if (bar) {
+    bar.style.display = "none";
+  }
+  armToastTimer(duration);
+}
+(function bindToastPause() {
   const el = document.getElementById("toast");
   if (!el) return;
-  el.textContent = text;
-  el.classList.add("on");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("on"), 3200);
+  const pause = () => {
+    if (!toastTimer) return;
+    clearTimeout(toastTimer); toastTimer = null;
+    toastRemaining = Math.max(0, toastDeadline - Date.now());
+    if (toastBarAnim) toastBarAnim.pause();
+  };
+  const resume = () => {
+    if (toastTimer || !el.classList.contains("on")) return;
+    if (toastBarAnim) toastBarAnim.play();
+    armToastTimer(toastRemaining);
+  };
+  el.addEventListener("pointerenter", pause);
+  el.addEventListener("pointerleave", resume);
+  el.addEventListener("focusin", pause);
+  el.addEventListener("focusout", resume);
+})();
+
+// 言葉の削除（016 action toast）：先に画面から消し、5秒後に本当に消す。
+// 「元に戻す」でタイマーを止めて元の場所へ戻す（解説済みの内容もそのまま残る）。
+// 本削除に失敗したら項目を戻し、その場にエラーを出す。
+const pendingWordDeletes = new Map(); // id -> { timer }
+function deleteWordWithUndo(btn, id, onCommitted) {
+  const entry = btn.closest(".word-entry");
+  if (!entry || pendingWordDeletes.has(id)) return;
+  const parent = entry.parentNode;
+  const next = entry.nextSibling;
+  entry.querySelector(".word-error")?.remove();
+  entry.remove();
+  const restore = () => {
+    if (next && next.parentNode === parent) parent.insertBefore(entry, next);
+    else if (parent && parent.isConnected) parent.appendChild(entry);
+  };
+  const timer = setTimeout(async () => {
+    pendingWordDeletes.delete(id);
+    try {
+      await api(`/api/uncertain-words/${id}`, { method: "DELETE" });
+      if (current) current.uncertainWords = current.uncertainWords.filter((w) => w.id !== id);
+      if (onCommitted) onCommitted();
+    } catch (err) {
+      restore();
+      if (entry.isConnected) {
+        const note = document.createElement("p");
+        note.className = "word-error";
+        note.textContent = `消せませんでした：${err.message}`;
+        entry.appendChild(note);
+      } else {
+        showToast(`消せませんでした：${err.message}`);
+      }
+    }
+  }, 5000);
+  pendingWordDeletes.set(id, { timer });
+  showToast("消しました", {
+    actionLabel: "元に戻す",
+    duration: 5000,
+    onAction: () => {
+      clearTimeout(timer);
+      pendingWordDeletes.delete(id);
+      restore();
+      showToast("元に戻しました", { duration: 2000 });
+    },
+  });
 }
 
 function renderAuth() {
@@ -455,7 +577,8 @@ async function renderEpisode(date) {
   const transcriptBlock = (ep.transcriptText || ep.transcriptUrl) ? `
     <details>
       <summary>スクリプトで確認する（聞き終わってから開いてください）</summary>
-      ${ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
+      ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色いところが今日の区間です。時間を押すと、その文から再生します。もう一度押すと止まります。</p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
+        : ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
       ${ep.transcriptLocator ? `<p>${esc(ep.transcriptLocator)}</p>` : ""}
       ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ確認してください。全部書き写さなくて大丈夫です。</p>` : ""}
     </details>` : "";
@@ -466,7 +589,7 @@ async function renderEpisode(date) {
       <p class="issue-no">第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
       <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}</p>
-      ${ep.whyText ? `<p class="why">${esc(ep.whyText)}</p>` : ""}
+      ${ep.whyText ? `<p class="why" lang="zh">${esc(ep.whyText)}</p>` : ""}
       ${loggedIn ? "" : `<p class="why">今は見るだけです。ログインすると、答えと記録があなたのメールアドレスに保存されます。ほかの人には見えません。</p>`}
       <div class="budget">
         <h3>今日の時間の目安</h3>
@@ -533,7 +656,7 @@ async function renderEpisode(date) {
           <span class="frame-no">FRAME ${i + 1}</span>
           <p class="frame-text jp">${frameHtml(e.text)}</p>
           ${e.reading ? `<p class="frame-mean jp">${esc(e.reading)}</p>` : ""}
-          <p class="frame-mean">${esc(e.meaning)}</p>
+          <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
           ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
           ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
           <p class="hint">声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。</p>
@@ -557,7 +680,7 @@ async function renderEpisode(date) {
         <details>
           <summary>参考（自分で言い終わってから開いてください）</summary>
           <p class="jp">${esc(ep.retellText)}</p>
-          <p class="jp">${esc(ep.applyText)}</p>
+          <p lang="zh">${esc(ep.applyText)}</p>
         </details>
       </section>
 
@@ -629,7 +752,7 @@ function renderQuestions() {
           <span class="jp">${esc(opt)}</span>
         </label>`).join("")}
       </div>
-      <p class="explain" hidden>${esc(q.explanation || "")}</p>
+      <p class="explain" lang="zh" hidden>${esc(q.explanation || "")}</p>
     </div>`).join("");
 }
 
@@ -659,12 +782,14 @@ function markAnswers(save = true) {
 function renderUncertain() {
   const list = document.getElementById("uncertain-list");
   if (!list) return;
-  if (!current.uncertainWords.length) {
+  // 削除待ち（取り消し猶予中）の言葉は再描画でも出さない
+  const visible = current.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id));
+  if (!visible.length) {
     list.innerHTML = `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`;
     bindEmptyActions(null);
     return;
   }
-  list.innerHTML = current.uncertainWords.map((w) => `
+  list.innerHTML = visible.map((w) => `
     <div class="word-entry">
       <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}</span>
       <div class="heard jp">${esc(w.heardText)}</div>
@@ -672,18 +797,14 @@ function renderUncertain() {
       ${w.status === "已讲解" ? `
       <dl>
         <dt>読み方</dt><dd class="jp">${esc(w.reading)}</dd>
-        <dt>意味</dt><dd>${esc(w.meaning)}</dd>
-        <dt>違い</dt><dd>${esc(w.difference)}</dd>
+        <dt>意味</dt><dd lang="zh">${esc(w.meaning)}</dd>
+        <dt>違い</dt><dd lang="zh">${esc(w.difference)}</dd>
         <dt>自分の文</dt><dd class="jp">${esc(w.example)}</dd>
       </dl>` : ""}
       ${loggedIn ? `<button type="button" class="delete-word" data-id="${w.id}">消す</button>` : ""}
     </div>`).join("");
   list.querySelectorAll(".delete-word").forEach((btn) => {
-    btn.onclick = async () => {
-      await api(`/api/uncertain-words/${btn.dataset.id}`, { method: "DELETE" });
-      current.uncertainWords = current.uncertainWords.filter((w) => w.id !== Number(btn.dataset.id));
-      renderUncertain();
-    };
+    btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id), renderUncertain);
   });
 }
 
@@ -739,7 +860,7 @@ function scheduleSave() {
 }
 
 function replaySegment() {
-  clearAB(false); // 区間全体を聞き直すときは AB を解除する
+  clearAB(); // 区間全体を聞き直すときは AB を解除する
   pbSeek(segStart, true);
 }
 
@@ -974,7 +1095,7 @@ async function renderWords() {
       <div class="ctx">${fmtDate(w.date)}</div></div>`).join("")
       : `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
     <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
-    ${data.uncertainWords.length ? data.uncertainWords.map((w) => `
+    ${data.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id)).length ? data.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id)).map((w) => `
       <div class="word-entry">
         <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}・${fmtDate(w.date)}</span>
         <div class="heard jp">${esc(w.heardText)}</div>
@@ -982,14 +1103,54 @@ async function renderWords() {
         ${w.status === "已讲解" ? `
         <dl>
           <dt>読み方</dt><dd class="jp">${esc(w.reading)}</dd>
-          <dt>意味</dt><dd>${esc(w.meaning)}</dd>
-          <dt>違い</dt><dd>${esc(w.difference)}</dd>
+          <dt>意味</dt><dd lang="zh">${esc(w.meaning)}</dd>
+          <dt>違い</dt><dd lang="zh">${esc(w.difference)}</dd>
           <dt>自分の文</dt><dd class="jp">${esc(w.example)}</dd>
         </dl>` : ""}
+        <button type="button" class="delete-word" data-id="${w.id}">消す</button>
       </div>`).join("") : `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
   </div>`;
+  app.querySelectorAll(".delete-word").forEach((btn) => {
+    btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id), null);
+  });
   bindEmptyActions(null);
 }
+
+// 手机端滚动时底部栏收缩（023 3d）：向下滚 Tab 收成小胶囊、步骤 dock 让位，
+// 播放条常驻并下移补位；向上滚／停下／回到顶部／栏内聚焦时恢复。
+// 判定：同方向累计 8px；切换后 320ms 内不反转；整屏跳跃与回弹不计数。
+(function bindBarFold() {
+  const mq = window.matchMedia("(max-width: 880px)");
+  let lastY = window.scrollY, acc = 0, holdUntil = 0, stopTimer = null;
+  const setFolded = (folded) => {
+    if (document.body.classList.contains("bars-folded") === folded) return;
+    document.body.classList.toggle("bars-folded", folded);
+    holdUntil = Date.now() + 320;
+    acc = 0;
+  };
+  window.addEventListener("scroll", () => {
+    const y = window.scrollY;
+    const dy = y - lastY;
+    lastY = y;
+    if (!mq.matches) { setFolded(false); return; }
+    clearTimeout(stopTimer);
+    stopTimer = setTimeout(() => setFolded(false), 700); // 停下恢复
+    const maxY = document.documentElement.scrollHeight - window.innerHeight;
+    if (y < 0 || y > maxY) return; // 回弹不计数
+    if (y <= 48) { setFolded(false); return; } // 近顶常开
+    if (Math.abs(dy) > window.innerHeight) { acc = 0; return; } // 整屏跳跃不计数
+    if (Date.now() < holdUntil) return;
+    acc = (dy > 0) === (acc > 0) || acc === 0 ? acc + dy : dy;
+    if (acc >= 8) setFolded(true);
+    else if (acc <= -8) setFolded(false);
+  }, { passive: true });
+  // 栏内有键盘焦点时不收缩；点收缩中的 Tab 也恢复
+  [document.querySelector(".tabbar"), bottombar].forEach((bar) => {
+    if (!bar) return;
+    bar.addEventListener("focusin", () => setFolded(false));
+    bar.addEventListener("pointerdown", () => setFolded(false));
+  });
+})();
 
 (async () => {
   try {

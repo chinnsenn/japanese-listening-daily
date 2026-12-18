@@ -7,6 +7,13 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <title>精聴ノート｜毎日のリスニング</title>
 <meta name="description" content="毎日1回、N3～N2の日本語リスニングです。文の構造を聞き取ります。20分で終わります。">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="精聴ノート">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script>
   // Theme: saved choice wins, otherwise follow the system.
   (function () {
@@ -17,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=14">
+<link rel="stylesheet" href="/styles.css?v=15">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -60,11 +67,9 @@
     <span class="pb-sep" aria-hidden="true"></span>
     <button type="button" class="pb-btn pb-ab-btn" id="pb-set-a" aria-label="Aの位置を決める" title="今の位置をAにする">A</button>
     <button type="button" class="pb-btn pb-ab-btn" id="pb-set-b" aria-label="Bの位置を決める" title="今の位置をBにする。AからBまで繰り返します">B</button>
-    <button type="button" class="pb-btn pb-clear" id="pb-clear-ab" aria-label="AとBを解除する" title="AとBを解除する" hidden>解除</button>
+    <button type="button" class="pb-btn pb-clear" id="pb-clear-ab" aria-label="AとBを解除する" title="AとBを解除する" style="visibility:hidden">解除</button>
     <span class="pb-spacer"></span>
-    <select class="pb-rate" id="pb-rate" aria-label="再生の速さ">
-      <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option>
-    </select>
+    <button type="button" class="pb-btn pb-rate" id="pb-rate" aria-label="再生の速さ：1倍。押すと変わります" title="押すと速さが変わります">1×</button>
   </div>
 </div></div>
 
@@ -83,7 +88,7 @@
   <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>これまで</button>
   <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>言葉</button>
 </nav>
-<div class="toast" id="toast" role="status"></div>
-<script src="/app.js?v=14"></script>
+<div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
+<script src="/app.js?v=15"></script>
 </body>
 </html>
