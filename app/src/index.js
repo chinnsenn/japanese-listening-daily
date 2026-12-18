@@ -510,7 +510,7 @@ export default {
         return error(`サーバーで問題が起きました：${err.message}`, 500);
       }
     }
-    if (env.ASSETS) return env.ASSETS.fetch(request);
+    if (env.ASSETS) { const r = await env.ASSETS.fetch(request); if (r.status !== 404) return r; }
     const asset = ASSETS_MAP[url.pathname];
     if (asset) return new Response(asset.bodyBase64 ? Uint8Array.from(atob(asset.bodyBase64), (c) => c.charCodeAt(0)) : asset.body, { headers: { "content-type": asset.contentType, "cache-control": asset.contentType.startsWith("text/html") ? "no-cache" : "public, max-age=300" } });
     return new Response("Not found", { status: 404 });
