@@ -1,0 +1,71 @@
+name: Deploy listening app
+
+# CI/CD: push to main with app/ changes -> test -> wrangler deploy to
+# Cloudflare (listening.chinnsenn.com). Also runnable manually.
+#
+# Required repository secret:
+#   CLOUDFLARE_API_TOKEN  (Cloudflare API token, "Edit Cloudflare Workers"
+#                          template + Account D1 Edit, scoped to the
+#                          chinnsenn account and the chinnsenn.com zone)
+# The account ID below is an identifier, not a secret.
+#
+# D1 migrations are deliberately NOT run here. Schema changes stay manual
+# (wrangler d1 execute --remote) so a code push can never alter data.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-listening
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Regenerate the embedded frontend copy from public/ so the Worker
+      # bundle always matches public/, even if the committed
+      # src/assets.generated.js is stale.
+      - name: Regenerate embedded assets
+        run: npm run assets
+
+      - name: Check syntax
+        run: npm run check
+
+      - name: Test
+        run: npm test
+
+      - name: Check deploy secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN secret is not set. Add it in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Deploy to Cloudflare
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "40575ab2d378b1bdd40f2443fb5c7dba"
+          workingDirectory: app
+          wranglerVersion: "4"
+          command: deploy
