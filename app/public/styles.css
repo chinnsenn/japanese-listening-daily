@@ -638,3 +638,14 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
 .ai-messages::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px}
 .ai-msg-body{font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){.ai-panel{animation:none}}
+
+/* ステップ4 フレーム速覧 */
+.frame-quick{margin:0 0 26px;padding:20px 22px;border-radius:var(--r-md);background:var(--bg2)}
+.frame-quick .section-title{margin-top:0}
+.frame-quick-item{padding:14px 0;border-top:1px solid var(--line)}
+.frame-quick-item:first-of-type{border-top:0;padding-top:4px}
+.frame-quick-text{font-size:20px;font-weight:700;line-height:1.55;margin:6px 0 4px}
+.frame-quick .frame-mean{margin:0}
+.frame-quick-orig{margin-top:10px;padding:12px 16px;background:var(--card)}
+.frame-quick-orig summary{font-size:14.5px;color:var(--blue)}
+.frame-quick-orig .frame-orig{margin:10px 0 2px}

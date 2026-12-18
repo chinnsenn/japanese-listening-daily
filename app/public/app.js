@@ -683,6 +683,16 @@ async function renderEpisode(date) {
         <p class="panel-kicker">STEP 04・約6分</p>
         <h2>自分の言葉で言います</h2>
         <p class="lede">先に声に出して言ってください。そのあとで参考を見てください。言葉が出ないときは、形や使い方を説明して、先へ進んでください。辞書は見ないでください。</p>
+        ${ep.expressions.length ? `<div class="frame-quick">
+          <h3 class="section-title">ステップ3のフレーム（見ながら言ってください）</h3>
+          ${ep.expressions.map((e, i) => `
+          <div class="frame-quick-item">
+            <span class="frame-no">FRAME ${i + 1}</span>
+            <p class="frame-quick-text jp">${frameHtml(e.text)}</p>
+            <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
+            ${e.original ? `<details class="frame-quick-orig"><summary>音声の文を見る</summary><p class="frame-orig jp">${esc(e.original)}</p></details>` : ""}
+          </div>`).join("")}
+        </div>` : ""}
         <div class="timer-row">
           <span class="timer" id="timer">1:00</span>
           <button type="button" class="btn ghost" id="timer-btn">60秒で話し始める</button>
