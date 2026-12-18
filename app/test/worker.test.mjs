@@ -514,3 +514,58 @@ test("recording: per-user R2 storage, latest only, meta in detail and reviews", 
   res = await worker.fetch(req("/api/recordings/2026-12-17", { headers: { cookie: cookieA } }), e);
   assert.equal(res.status, 404);
 });
+
+test("ai chat proxy: login required, key forwarded, bad urls blocked", async () => {
+  const e = env();
+  const body = {
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-4o-mini",
+    messages: [{ role: "user", content: "この文を説明してください" }],
+    stream: true,
+  };
+  // Anonymous: proxy must not be open.
+  let res = await worker.fetch(jsonReq("/api/ai/chat", "POST", body), e);
+  assert.equal(res.status, 401);
+
+  const auth = { "cf-access-authenticated-user-email": "friend@example.com" };
+  const realFetch = globalThis.fetch;
+  let seen = null;
+  globalThis.fetch = async (url, opts) => {
+    seen = { url, opts };
+    return new Response('data: {"choices":[{"delta":{"content":"はい"}}]}\n\ndata: [DONE]\n', {
+      status: 200, headers: { "content-type": "text/event-stream" },
+    });
+  };
+  try {
+    res = await worker.fetch(jsonReq("/api/ai/chat", "POST", body,
+      { ...auth, "x-ai-api-key": "sk-test-not-real" }), e);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /はい/);
+    assert.equal(seen.url, "https://openrouter.ai/api/v1/chat/completions");
+    assert.equal(seen.opts.headers.authorization, "Bearer sk-test-not-real");
+    const sent = JSON.parse(seen.opts.body);
+    assert.equal(sent.model, "openai/gpt-4o-mini");
+    assert.equal(sent.stream, true);
+    assert.equal(sent.messages[0].content, "この文を説明してください");
+
+    // http and private hosts are refused before any upstream call.
+    seen = null;
+    for (const bad of ["http://api.openai.com/v1", "https://localhost:11434/v1",
+                       "https://192.168.1.10/v1", "https://169.254.169.254/latest"]) {
+      res = await worker.fetch(jsonReq("/api/ai/chat", "POST",
+        { ...body, baseUrl: bad }, auth), e);
+      assert.equal(res.status, 400, bad);
+    }
+    assert.equal(seen, null);
+
+    // Upstream errors pass through with their status.
+    globalThis.fetch = async () => new Response(
+      JSON.stringify({ error: { message: "bad key" } }),
+      { status: 401, headers: { "content-type": "application/json" } });
+    res = await worker.fetch(jsonReq("/api/ai/chat", "POST", body, auth), e);
+    assert.equal(res.status, 401);
+    assert.match((await res.json()).error.message, /bad key/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

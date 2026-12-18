@@ -587,6 +587,76 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
+  // ---- AI ask: proxy to the user's own OpenAI-compatible provider ----
+  // Provider/model config lives in public/ai-providers.json (public, no keys).
+  // The API key is typed in the browser, kept in localStorage there, and sent
+  // per-request in the x-ai-api-key header; this Worker forwards it to the
+  // provider the user chose and never stores or logs it. Login required so
+  // the proxy is not open to the public.
+  if (path === "/api/ai/chat" && method === "POST") {
+    if (!email) return error("AIに聞くにはログインしてください。", 401);
+    if (rateLimited(request, 20, `ai:${email}`)) {
+      return error("AIへの質問が多すぎます。少し待ってから試してください。", 429);
+    }
+    const body = await readJson(request);
+    if (!body) return error("リクエストの内容がJSONではありません。");
+    let base;
+    try { base = new URL(String(body.baseUrl || "")); } catch {
+      return error("AIサービスのURLが正しくありません。設定を確認してください。");
+    }
+    const host = base.hostname.toLowerCase();
+    const privateHost = host === "localhost" || host.endsWith(".local") ||
+      host.endsWith(".internal") || host === "169.254.169.254" ||
+      /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(host) ||
+      host === "::1" || host.startsWith("[::1");
+    if (base.protocol !== "https:" || privateHost || base.username || base.password) {
+      return error("AIサービスのURLは、公開されているhttpsのURLにしてください。");
+    }
+    const model = String(body.model || "").trim().slice(0, 200);
+    if (!model) return error("モデルを選んでください。");
+    const messages = Array.isArray(body.messages) ? body.messages : null;
+    if (!messages || !messages.length || messages.length > 30) {
+      return error("質問の内容が正しくありません。");
+    }
+    let total = 0;
+    const clean = [];
+    for (const m of messages) {
+      const role = ["system", "user", "assistant"].includes(m?.role) ? m.role : null;
+      const content = typeof m?.content === "string" ? m.content : null;
+      if (!role || content === null || content.length > 12000) {
+        return error("質問の内容が正しくありません。");
+      }
+      total += content.length;
+      clean.push({ role, content });
+    }
+    if (total > 40000) return error("質問が長すぎます。短くしてください。");
+    const apiKey = (request.headers.get("x-ai-api-key") || "").trim().slice(0, 500);
+    const upstreamUrl = `${base.toString().replace(/\/+$/, "")}/chat/completions`;
+    let upstream;
+    try {
+      upstream = await fetch(upstreamUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({ model, messages: clean, stream: Boolean(body.stream) }),
+        signal: AbortSignal.timeout(120000),
+      });
+    } catch {
+      return error("AIサービスにつながりませんでした。URLとネットを確認してください。", 502);
+    }
+    // Pass the provider response (JSON or SSE stream) straight through.
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: {
+        "content-type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
+        "cache-control": NO_STORE,
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+
   if (path === "/api/admin/episodes" && method === "POST") {
     if (!isAdmin(request, env)) return error("管理者キーが違います。", 401);
     const body = await readJson(request);

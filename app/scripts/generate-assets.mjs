@@ -13,6 +13,7 @@ const files = [
   ["/styles.css", "public/styles.css", "text/css; charset=utf-8"],
   ["/app.js", "public/app.js", "text/javascript; charset=utf-8"],
   ["/manifest.webmanifest", "public/manifest.webmanifest", "application/manifest+json"],
+  ["/ai-providers.json", "public/ai-providers.json", "application/json; charset=utf-8"],
   ["/icon.svg", "public/icon.svg", "image/svg+xml"],
 ];
 const entries = files.map(([route, file, contentType]) => {

@@ -72,6 +72,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `DELETE /api/uncertain-words/:id`
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。
 - `POST /api/reviews/:date/:offset/complete` — 标记该轮复习完成（两轮分别记，幂等）。
+- `POST /api/ai/chat` — AI 询问代理（见下「AIに聞く」）。
 - `PUT /api/recordings/:date?duration=秒` — 上传复述录音（audio/*，≤10MB），存 R2 bucket `japanese-listening-recordings`，key 为 `邮箱/日期`，每期只保留最近一次；`GET` 回放自己的，`DELETE` 删除。单期详情和复习队列附带 `recording` 元信息（时长/保存时间）。
 
 管理员（Bearer `ADMIN_TOKEN`）：
@@ -79,6 +80,30 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `POST /api/admin/episodes` — 按日期 upsert 新一期，不覆盖进度。
 - `GET /api/admin/uncertain-words` — 待讲解条目列表。
 - `PATCH /api/admin/uncertain-words/:id` — 写回讲解（reading/meaning/difference/example），状态变已讲解。
+
+## AIに聞く（内嵌 AI 询问）
+
+顶栏「AIに聞く」打开面板，可就当期练习提问（快捷问题、流式回答、当期会话历史）。自动带入当期标题和句型框架；逐字稿仅站长本人登录时带入，且只发给本人配置的 provider，界面有注明。
+
+**自定义 provider / 模型**：改 `app/public/ai-providers.json`，push 到 GitHub 后 CI 自动部署，前端下拉即更新：
+
+```json
+{
+  "defaultProvider": "openrouter",
+  "providers": [
+    { "id": "openrouter", "name": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "models": ["openai/gpt-4o-mini", "anthropic/claude-sonnet-4"],
+      "defaultModel": "openai/gpt-4o-mini" }
+  ]
+}
+```
+
+- `baseUrl` 须为 OpenAI 兼容 API 根（到 `/v1` 为止），站点请求 `{baseUrl}/chat/completions`；只允许公开 https 地址。
+- **仓库是公开的，配置文件绝不放 API key。** key 在站点面板「設定」里填，只存浏览器 localStorage（按 provider 分开），随请求头 `x-ai-api-key` 经 Worker 代理转发，Worker 不存储、不记录。面板里也可改 baseUrl、手动填模型名。
+- 内置提示词（简单完整日语 + 中文讲解、不直接给题目答案）在面板里可修改并保存到 localStorage，可一键恢复默认。
+- 仅登录用户可用（防公开滥用代理），每用户每分钟限 20 次。
+
 
 ## 每日任务如何写新一期
 

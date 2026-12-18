@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=17">
+<link rel="stylesheet" href="/styles.css?v=18">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -38,6 +38,7 @@
   </nav>
   <span class="segmented" role="group" aria-label="表示"><button type="button" data-theme-choice="light">ライト</button><button type="button" data-theme-choice="dark">ダーク</button></span>
   <button type="button" class="theme-toggle" id="theme-toggle" aria-label="表示を切り替える">◐</button>
+  <button type="button" class="ai-open-btn" id="ai-open-btn">AIに聞く</button>
   <span class="auth" id="auth-area"></span>
 </div></header>
 
@@ -90,7 +91,53 @@
   <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>これまで</button>
   <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>言葉</button>
 </nav>
+<div class="ai-panel" id="ai-panel" hidden role="dialog" aria-label="AIに聞く">
+  <div class="ai-head">
+    <div><p class="ai-title">AIに聞く</p><p class="ai-sub" id="ai-sub">今日の練習について質問できます。</p></div>
+    <button type="button" class="ai-close" id="ai-close" aria-label="閉じる">✕</button>
+  </div>
+  <div class="ai-login-note" id="ai-login-note" hidden>
+    <p>AIに聞くにはログインしてください。APIキーはこのブラウザの中だけに保存されます。</p>
+    <button type="button" class="btn" id="ai-login-btn">ログイン</button>
+  </div>
+  <details class="ai-settings" id="ai-settings">
+    <summary>設定（AIサービス・モデル・プロンプト）</summary>
+    <label class="ai-field"><span>AIサービス</span><select id="ai-provider"></select></label>
+    <label class="ai-field"><span>モデル</span><select id="ai-model"></select></label>
+    <label class="ai-field"><span>モデル名を自分で書く（書いたらこちらを使います）</span>
+      <input type="text" id="ai-model-custom" placeholder="例：gpt-4o-mini" autocomplete="off"></label>
+    <label class="ai-field"><span>APIのURL（OpenAI互換・/v1まで）</span>
+      <input type="url" id="ai-base-url" placeholder="https://openrouter.ai/api/v1" autocomplete="off"></label>
+    <label class="ai-field"><span>APIキー（このブラウザだけに保存されます）</span>
+      <input type="password" id="ai-api-key" placeholder="保存済みのときは空欄です" autocomplete="off"></label>
+    <p class="ai-key-state" id="ai-key-state" aria-live="polite"></p>
+    <div class="ai-settings-row">
+      <button type="button" class="btn ghost" id="ai-key-save">キーを保存する</button>
+      <button type="button" class="btn ghost" id="ai-key-clear">キーを消す</button>
+    </div>
+    <label class="ai-field"><span>プロンプト（AIへの最初の指示）</span>
+      <textarea id="ai-prompt" rows="7"></textarea></label>
+    <div class="ai-settings-row">
+      <button type="button" class="btn ghost" id="ai-prompt-save">プロンプトを保存する</button>
+      <button type="button" class="btn ghost" id="ai-prompt-reset">最初のプロンプトに戻す</button>
+    </div>
+    <p class="ai-note" lang="zh">服务和模型列表来自仓库的 app/public/ai-providers.json，在 GitHub 改完 push 就自动更新。API key 不要写进仓库，只填在这里。</p>
+  </details>
+  <div class="ai-quick" id="ai-quick">
+    <button type="button" data-q="この文を説明してください。">この文を説明して</button>
+    <button type="button" data-q="もっと簡単な言葉で言ってください。">もっと簡単な言葉で</button>
+    <button type="button" data-q="このフレームで例文を3つください。私の生活の例も1つ入れてください。">例文をください</button>
+    <button type="button" data-q="聞き取れなかったところがあります。どこを聞けばいいですか。ヒントだけください。">ヒントだけください</button>
+  </div>
+  <div class="ai-messages" id="ai-messages" aria-live="polite"></div>
+  <p class="ai-context-note" id="ai-context-note"></p>
+  <form class="ai-form" id="ai-form">
+    <textarea id="ai-input" rows="2" placeholder="質問を書いてください。日本語でも中国語でも大丈夫です。"></textarea>
+    <button type="submit" class="btn" id="ai-send">送る</button>
+    <button type="button" class="btn ghost" id="ai-stop" hidden>止める</button>
+  </form>
+</div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=17"></script>
+<script src="/app.js?v=18"></script>
 </body>
 </html>

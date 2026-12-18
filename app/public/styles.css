@@ -581,3 +581,51 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
 .rec-play{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
 .rec-play audio{max-width:100%;height:40px}
 .rec-play .meta{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+
+/* AIに聞く */
+.ai-open-btn{padding:7px 16px;border-radius:999px;background:var(--btn);color:#fff;
+  font-size:14px;font-weight:650;white-space:nowrap;transition:background var(--dur-sm) var(--ease-out)}
+@media (hover:hover){.ai-open-btn:hover{background:var(--btn-hover)}}
+.ai-panel{position:fixed;top:0;right:0;bottom:0;z-index:60;width:min(440px,100vw);
+  display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);
+  box-shadow:var(--shadow);padding:18px 20px calc(16px + env(safe-area-inset-bottom));
+  animation:ai-in var(--dur-md) var(--ease-out-strong)}
+.ai-panel[hidden]{display:none}
+@keyframes ai-in{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}
+.ai-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.ai-title{font-size:24px;font-weight:750;margin:0}
+.ai-sub{color:var(--muted);font-size:14.5px;line-height:1.55;margin:5px 0 0}
+.ai-close{width:40px;height:40px;border-radius:999px;background:var(--bg2);color:var(--ink);font-size:16px;flex:0 0 auto}
+.ai-login-note{margin-top:18px;padding:18px;border-radius:var(--r-md);background:var(--bg2)}
+.ai-login-note p{margin:0 0 14px;line-height:1.65}
+.ai-settings{margin-top:16px;border-top:1px solid var(--line);padding-top:6px}
+.ai-settings summary{cursor:pointer;font-weight:650;padding:8px 0}
+.ai-field{display:block;margin-top:12px}
+.ai-field span{display:block;font-size:13.5px;color:var(--muted);font-weight:650;margin-bottom:6px}
+.ai-field select,.ai-field input,.ai-field textarea{width:100%;box-sizing:border-box;padding:11px 13px;
+  border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card);
+  color:var(--ink);font-size:16px;font-family:inherit}
+.ai-field textarea{line-height:1.6;resize:vertical}
+.ai-key-state{color:var(--muted);font-size:14px;margin:10px 0 0}
+.ai-settings-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.ai-note{color:var(--muted);font-size:13.5px;line-height:1.6;margin:14px 0 4px}
+.ai-quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.ai-quick button{padding:9px 15px;border-radius:999px;background:var(--bg2);color:var(--ink);font-size:14.5px}
+@media (hover:hover){.ai-quick button:hover{background:color-mix(in srgb,var(--bg2) 82%,var(--line))}}
+.ai-messages{flex:1;overflow-y:auto;margin-top:16px;padding-right:2px;min-height:120px}
+.ai-empty{color:var(--muted);line-height:1.65}
+.ai-msg{margin:0 0 16px}
+.ai-msg-who{display:block;font-size:12.5px;font-weight:700;color:var(--muted);margin-bottom:5px}
+.ai-msg-body{white-space:pre-wrap;line-height:1.75;font-size:16px;padding:13px 16px;
+  border-radius:var(--r-md);background:var(--bg2);overflow-wrap:anywhere}
+.ai-msg.user .ai-msg-body{background:color-mix(in srgb,var(--btn) 12%,var(--bg2))}
+.ai-context-note{color:var(--muted);font-size:13px;line-height:1.55;margin:10px 0 0}
+.ai-form{display:flex;gap:10px;align-items:flex-end;margin-top:12px}
+.ai-form textarea{flex:1;box-sizing:border-box;padding:12px 14px;border:1px solid var(--line);
+  border-radius:var(--r-sm);background:var(--card);color:var(--ink);font-size:16px;
+  font-family:inherit;line-height:1.55;resize:none}
+.ai-form .btn{flex:0 0 auto}
+@media (max-width:880px){
+  .ai-panel{width:100vw;border-left:0}
+  .ai-open-btn{padding:7px 13px}
+}

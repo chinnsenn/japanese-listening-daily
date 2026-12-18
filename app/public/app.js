@@ -1461,3 +1461,279 @@ async function renderWords() {
   renderAuth();
   showView("today");
 })();
+
+// ---- AIに聞く：自分のAIサービスに質問する ----
+// サービスとモデルの一覧は /ai-providers.json（GitHubで編集、公開ファイル）。
+// APIキーは localStorage だけ。サーバーは中継するだけで保存しない。
+const AI_DEFAULT_PROMPT = `あなたは日本語の先生です。学生はJLPT N2に合格しましたが、聞くことと話すことがまだ苦手です。
+答えるときの約束：
+・日本語は簡単で完全な文にしてください。短い文をたくさん使ってください。省略した文は使わないでください。
+・難しい言葉や文型は、中国語でも説明してください。
+・例文を出すときは、学生の生活（コンビニのアルバイト、仕事探し、面接、日本での生活）の例を1つ入れてください。
+・練習の問題の答えは直接言わないでください。ヒントだけください。
+・長くしすぎないでください。大切なことだけ言ってください。`;
+const aiState = {
+  config: null, histories: new Map(), abort: null, busy: false,
+};
+function aiLoad(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; }
+  catch { return fallback; }
+}
+function aiSave(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
+}
+function aiSettings() {
+  return aiLoad("jld-ai-settings", {});
+}
+function aiKeys() { return aiLoad("jld-ai-keys", {}); }
+function aiProvider() {
+  const list = aiState.config?.providers || [];
+  const id = aiSettings().providerId || aiState.config?.defaultProvider;
+  return list.find((p) => p.id === id) || list[0] || null;
+}
+async function aiLoadConfig() {
+  if (aiState.config) return aiState.config;
+  try {
+    const res = await fetch("/ai-providers.json", { cache: "no-cache" });
+    aiState.config = await res.json();
+  } catch {
+    aiState.config = { defaultProvider: "custom", providers: [
+      { id: "custom", name: "カスタム", baseUrl: "", models: [], defaultModel: "" }] };
+  }
+  return aiState.config;
+}
+function aiRenderSettings() {
+  const cfg = aiState.config;
+  const set = aiSettings();
+  const prov = aiProvider();
+  const provSel = document.getElementById("ai-provider");
+  provSel.innerHTML = (cfg.providers || []).map((p) =>
+    `<option value="${esc(p.id)}" ${prov && p.id === prov.id ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+  const models = prov?.models || [];
+  const modelSel = document.getElementById("ai-model");
+  modelSel.innerHTML = models.length
+    ? models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
+    : `<option value="">（下にモデル名を書いてください）</option>`;
+  const savedModel = set.models?.[prov?.id] || prov?.defaultModel || models[0] || "";
+  if (models.includes(savedModel)) modelSel.value = savedModel;
+  document.getElementById("ai-model-custom").value =
+    models.includes(savedModel) ? "" : savedModel;
+  document.getElementById("ai-base-url").value =
+    set.baseUrls?.[prov?.id] ?? prov?.baseUrl ?? "";
+  document.getElementById("ai-api-key").value = "";
+  const hasKey = Boolean(aiKeys()[prov?.id]);
+  document.getElementById("ai-key-state").textContent = hasKey
+    ? "✓ このサービスのキーは保存済みです（このブラウザの中だけです）。"
+    : "このサービスのキーはまだ保存されていません。";
+  document.getElementById("ai-prompt").value = set.prompt || AI_DEFAULT_PROMPT;
+}
+function aiCurrentChoice() {
+  const prov = aiProvider();
+  const custom = document.getElementById("ai-model-custom").value.trim();
+  return {
+    providerId: prov?.id || "custom",
+    baseUrl: document.getElementById("ai-base-url").value.trim(),
+    model: custom || document.getElementById("ai-model").value,
+    apiKey: aiKeys()[prov?.id] || "",
+    prompt: document.getElementById("ai-prompt").value.trim() || AI_DEFAULT_PROMPT,
+  };
+}
+function aiPersistChoice() {
+  const c = aiCurrentChoice();
+  const set = aiSettings();
+  set.providerId = c.providerId;
+  set.models = { ...(set.models || {}), [c.providerId]: c.model };
+  set.baseUrls = { ...(set.baseUrls || {}), [c.providerId]: c.baseUrl };
+  aiSave("jld-ai-settings", set);
+}
+function aiEpisodeContext() {
+  const ep = current?.episode;
+  if (!ep) return { text: "", hasTranscript: false };
+  const frames = (ep.expressions || []).map((e) =>
+    `・${e.text}${e.original ? `（音声の文：${e.original}）` : ""}`).join("\n");
+  let text = `今日の練習：第${ep.issueNo}回「${ep.title}」（${ep.channel}）、区間 ${ep.segmentLabel}。\n文のフレーム：\n${frames}`;
+  const hasTranscript = Boolean(ep.transcriptText);
+  if (hasTranscript) text += `\nスクリプト：\n${ep.transcriptText.slice(0, 6000)}`;
+  return { text, hasTranscript };
+}
+function aiHistory() {
+  const key = current?.episode?.date || "general";
+  if (!aiState.histories.has(key)) aiState.histories.set(key, []);
+  return aiState.histories.get(key);
+}
+function aiRenderMessages() {
+  const box = document.getElementById("ai-messages");
+  const hist = aiHistory();
+  box.innerHTML = hist.length ? hist.map((m) =>
+    `<div class="ai-msg ${m.role}"><span class="ai-msg-who">${m.role === "user" ? "あなた" : "AI"}</span><div class="ai-msg-body">${esc(m.content).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div></div>`).join("")
+    : `<p class="ai-empty">分からない文や言葉を聞いてください。上のボタンからでも大丈夫です。</p>`;
+  box.scrollTop = box.scrollHeight;
+}
+async function aiOpen() {
+  const panel = document.getElementById("ai-panel");
+  panel.hidden = false;
+  document.body.classList.add("ai-open");
+  await aiLoadConfig();
+  try {
+    const me = await api("/api/me");
+    loggedIn = me.loggedIn;
+    if (me.email) userEmail = me.email;
+  } catch { /* keep known state */ }
+  document.getElementById("ai-login-note").hidden = loggedIn;
+  document.getElementById("ai-form").hidden = !loggedIn;
+  document.getElementById("ai-quick").hidden = !loggedIn;
+  const ep = current?.episode;
+  document.getElementById("ai-sub").textContent = ep
+    ? `第${ep.issueNo}回「${ep.title}」について質問できます。`
+    : "日本語の質問ができます。";
+  const { hasTranscript } = aiEpisodeContext();
+  document.getElementById("ai-context-note").textContent = hasTranscript
+    ? "今日のタイトル、フレーム、スクリプトを、あなたが設定したAIサービスにだけ送ります。"
+    : "今日のタイトルとフレームを、あなたが設定したAIサービスにだけ送ります。";
+  aiRenderSettings();
+  aiRenderMessages();
+  document.getElementById("ai-input").focus();
+}
+function aiClose() {
+  document.getElementById("ai-panel").hidden = true;
+  document.body.classList.remove("ai-open");
+}
+async function aiSend(text) {
+  const question = String(text || "").trim();
+  if (!question || aiState.busy) return;
+  aiPersistChoice();
+  const c = aiCurrentChoice();
+  const hist = aiHistory();
+  hist.push({ role: "user", content: question });
+  aiRenderMessages();
+  const fail = (msg) => {
+    hist.push({ role: "assistant", content: msg });
+    aiRenderMessages();
+  };
+  if (!c.baseUrl || !c.model) {
+    fail("設定でAIサービスのURLとモデルを選んでください。設定を開いてください。");
+    document.getElementById("ai-settings").open = true;
+    return;
+  }
+  if (!c.apiKey) {
+    fail("APIキーがまだありません。設定でキーを保存してください。キーはこのブラウザの中だけに保存されます。");
+    document.getElementById("ai-settings").open = true;
+    return;
+  }
+  const { text: ctx } = aiEpisodeContext();
+  const messages = [
+    { role: "system", content: ctx ? `${c.prompt}\n\n${ctx}` : c.prompt },
+    ...hist.slice(-12),
+  ];
+  aiState.busy = true;
+  aiState.abort = new AbortController();
+  document.getElementById("ai-send").hidden = true;
+  document.getElementById("ai-stop").hidden = false;
+  const reply = { role: "assistant", content: "…" };
+  hist.push(reply);
+  aiRenderMessages();
+  try {
+    const res = await fetch("/api/ai/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-ai-api-key": c.apiKey },
+      body: JSON.stringify({ baseUrl: c.baseUrl, model: c.model, messages, stream: true }),
+      signal: aiState.abort.signal,
+    });
+    const type = res.headers.get("content-type") || "";
+    if (!res.ok || !type.includes("text/event-stream")) {
+      const data = await res.json().catch(() => ({}));
+      const detail = data.error?.message || data.error || `うまくいきませんでした（${res.status}）`;
+      reply.content = `AIサービスからエラーが来ました：${detail}。キーとモデル名を確認してください。`;
+    } else {
+      reply.content = "";
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop();
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data:")) continue;
+          const payload = t.slice(5).trim();
+          if (payload === "[DONE]") continue;
+          try {
+            const delta = JSON.parse(payload).choices?.[0]?.delta?.content;
+            if (delta) { reply.content += delta; aiRenderMessages(); }
+          } catch { /* keep-alive line */ }
+        }
+      }
+      if (!reply.content) reply.content = "返事が空でした。もう一度試してください。";
+    }
+  } catch (err) {
+    reply.content = err.name === "AbortError"
+      ? (reply.content === "…" ? "止めました。" : reply.content)
+      : "ネットにつながりませんでした。もう一度試してください。";
+  } finally {
+    aiState.busy = false;
+    aiState.abort = null;
+    document.getElementById("ai-send").hidden = false;
+    document.getElementById("ai-stop").hidden = true;
+    aiRenderMessages();
+  }
+}
+document.getElementById("ai-open-btn").onclick = aiOpen;
+document.getElementById("ai-close").onclick = aiClose;
+document.getElementById("ai-login-btn").onclick = () => { location.href = "/api/login"; };
+document.getElementById("ai-provider").onchange = (e) => {
+  const set = aiSettings();
+  set.providerId = e.target.value;
+  aiSave("jld-ai-settings", set);
+  aiRenderSettings();
+};
+document.getElementById("ai-model").onchange = aiPersistChoice;
+document.getElementById("ai-model-custom").onchange = aiPersistChoice;
+document.getElementById("ai-base-url").onchange = aiPersistChoice;
+document.getElementById("ai-key-save").onclick = () => {
+  const prov = aiProvider();
+  const value = document.getElementById("ai-api-key").value.trim();
+  if (!value) { showToast("キーを書いてください"); return; }
+  const keys = aiKeys();
+  keys[prov.id] = value;
+  aiSave("jld-ai-keys", keys);
+  document.getElementById("ai-api-key").value = "";
+  aiRenderSettings();
+  showToast("キーを保存しました（このブラウザだけです）");
+};
+document.getElementById("ai-key-clear").onclick = () => {
+  const keys = aiKeys();
+  delete keys[aiProvider().id];
+  aiSave("jld-ai-keys", keys);
+  aiRenderSettings();
+  showToast("キーを消しました");
+};
+document.getElementById("ai-prompt-save").onclick = () => {
+  const set = aiSettings();
+  set.prompt = document.getElementById("ai-prompt").value;
+  aiSave("jld-ai-settings", set);
+  showToast("プロンプトを保存しました");
+};
+document.getElementById("ai-prompt-reset").onclick = () => {
+  const set = aiSettings();
+  delete set.prompt;
+  aiSave("jld-ai-settings", set);
+  document.getElementById("ai-prompt").value = AI_DEFAULT_PROMPT;
+  showToast("最初のプロンプトに戻しました");
+};
+document.querySelectorAll("#ai-quick button").forEach((b) => {
+  b.onclick = () => aiSend(b.dataset.q);
+});
+document.getElementById("ai-form").onsubmit = (e) => {
+  e.preventDefault();
+  const input = document.getElementById("ai-input");
+  const text = input.value;
+  input.value = "";
+  aiSend(text);
+};
+document.getElementById("ai-stop").onclick = () => aiState.abort?.abort();
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !document.getElementById("ai-panel").hidden) aiClose();
+});
