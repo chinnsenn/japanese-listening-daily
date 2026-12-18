@@ -49,7 +49,15 @@ function pbUpdate() {
   const tlines = document.querySelectorAll(".tline");
   if (tlines.length) { let cur = null; tlines.forEach((el) => { if (Number(el.dataset.t) <= t + 0.1) cur = el; });
     const curT = cur ? cur.dataset.t : null;
-    if (curT !== nowLineT) { nowLineT = curT; tlines.forEach((el) => el.classList.toggle("now", el === cur)); } }
+    if (curT !== nowLineT) { nowLineT = curT; tlines.forEach((el) => el.classList.toggle("now", el === cur));
+      // 015：今の文が画面の外なら、見えるところまでそっと運ぶ（開いているときだけ・切れる）
+      const follow = document.getElementById("t-follow");
+      if (cur && state === 1 && follow?.checked && cur.closest("details")?.open) {
+        const r = cur.getBoundingClientRect();
+        if (r.top < 70 || r.bottom > innerHeight - 150)
+          cur.scrollIntoView({ block: "center",
+            behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      } } }
   // AB ループ：B に着いたら A へ戻る（再生中のみ。止めている間は勝手に動かさない）
   if (abActive() && state === 1 && t >= abB - 0.08) { pbSeek(abA, true); t = abA; }
   else if (freeUntil === null && t >= segEnd - 0.08 && (state === 1 || state === 0)) {
@@ -130,6 +138,10 @@ document.addEventListener("click", (e) => {
   if (state === 1 && now >= t && now < next) { ytPlayer.pauseVideo(); freeUntil = null; return; }
   clearAB(); freeUntil = next; nowLineT = null;
   try { ytPlayer.seekTo(t, true); ytPlayer.playVideo(); } catch {}
+});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "t-follow")
+    try { localStorage.setItem("jld-t-follow", e.target.checked ? "1" : "0"); } catch {}
 });
 document.getElementById("pb-restart").onclick = () => { clearAB(); pbSeek(segStart, true); };
 document.getElementById("pb-back").onclick = () => skipBy(-5);
@@ -592,7 +604,7 @@ async function renderEpisode(date) {
       ${!ep.transcriptText ? `<p>${loggedIn
         ? "このアカウントではスクリプトは表示されません。スクリプトは站長のメールアドレスでログインしたときだけ見えます。"
         : "ログインするとスクリプトが見えます（站長のメールアドレスだけです）。"}</p>` : ""}
-      ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色いところが今日の区間です。時間を押すと、その文から再生します。もう一度押すと止まります。</p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
+      ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色いところが今日の区間です。時間を押すと、その文から再生します。もう一度押すと止まります。<label class="tfollow"><input type="checkbox" id="t-follow" ${localStorage.getItem("jld-t-follow")==="0"?"":"checked"}> 今の文についていく</label></p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
         : ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
       ${ep.transcriptLocator ? `<p>${esc(ep.transcriptLocator)}</p>` : ""}
       ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ確認してください。全部書き写さなくて大丈夫です。</p>` : ""}
@@ -1240,12 +1252,28 @@ function drawReviews() {
         await api(`/api/reviews/${d.date}/${d.offsetDays}/complete`, { method: "POST",
           body: JSON.stringify({ today: todayStr(),
             sentences: revState.drafts.get(btn.dataset.key) || [] }) });
-        revState.data.due = revState.data.due.filter((x) => reviewKey(x) !== btn.dataset.key);
-        if (revState.activeKey === btn.dataset.key) {
-          revState.activeKey = revState.data.due.length ? reviewKey(revState.data.due[0]) : null;
-        }
-        showToast("✓ 復習が終わりました");
-        drawReviews();
+        const card = btn.closest(".review-card");
+        const finish = () => {
+          revState.data.due = revState.data.due.filter((x) => reviewKey(x) !== btn.dataset.key);
+          if (revState.activeKey === btn.dataset.key)
+            revState.activeKey = revState.data.due.length ? reviewKey(revState.data.due[0]) : null;
+          showToast("✓ 復習が終わりました");
+          drawReviews();
+          // 014/015：消えたカードの代わりに、次のカード（なければ見出し）へ焦点を渡す
+          const next = app.querySelector(".review-card .rev-complete:not(:disabled)")
+            || app.querySelector(".sheet h2");
+          if (next) { if (!next.hasAttribute("tabindex") && next.tagName === "H2") next.tabIndex = -1;
+            next.focus({ preventScroll: false }); }
+        };
+        // 014：高さを測ってから収めて消す。急に消えると下が跳ね上がる
+        if (card && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          card.style.height = `${card.offsetHeight}px`;
+          card.classList.add("leaving");
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            card.style.height = "0px"; card.classList.add("gone");
+          }));
+          setTimeout(finish, 340);
+        } else finish();
       } catch (err) {
         btn.disabled = false;
         const msg = btn.closest(".review-card")?.querySelector(".rev-msg");
@@ -1510,7 +1538,8 @@ function aiResolvePrompt() {
   if (note) note.hidden = (set.promptVersion || 1) >= AI_DEFAULT_PROMPT_VERSION;
   return saved;
 }
-const aiState = { histories: new Map(), abort: null, busy: false, config: null };
+const aiState = { histories: new Map(), abort: null, busy: false, config: null,
+  models: [], selectedModel: "", comboHi: -1, comboItems: [] };
 function aiLoad(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; }
   catch { return fallback; }
@@ -1523,28 +1552,78 @@ async function aiLoadModels() {
   try { aiState.config = await api("/api/ai/models"); }
   catch { aiState.config = { configured: false, models: [], defaultModel: "" }; }
   const cfg = aiState.config;
-  const sel = document.getElementById("ai-model");
   const saved = aiLoad("jld-ai-settings", {}).model;
   // Keep the configured default selectable even if /models omits it.
-  const models = cfg.defaultModel && !cfg.models.includes(cfg.defaultModel)
+  aiState.models = cfg.defaultModel && !cfg.models.includes(cfg.defaultModel)
     ? [cfg.defaultModel, ...cfg.models] : cfg.models;
-  sel.innerHTML = models.length
-    ? models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
-    : `<option value="">（下にモデル名を書いてください）</option>`;
-  sel.value = models.includes(saved) ? saved
-    : (models.includes(cfg.defaultModel) ? cfg.defaultModel : (models[0] || ""));
+  aiState.selectedModel = aiState.models.includes(saved) ? saved
+    : (aiState.models.includes(cfg.defaultModel) ? cfg.defaultModel : (aiState.models[0] || ""));
+  aiComboSync();
   // Manual entry always available; a saved model outside the list goes there.
   const custom = document.getElementById("ai-model-custom");
-  if (saved && !models.includes(saved)) custom.value = saved;
+  if (saved && !aiState.models.includes(saved)) custom.value = saved;
   document.getElementById("ai-config-state").textContent = !cfg.configured
     ? "AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加してください。"
     : (cfg.error || "✓ AIサービスは設定済みです。");
   document.getElementById("ai-prompt").value = aiResolvePrompt();
 }
 function aiCurrentModel() {
-  // A manually typed model name wins over the dropdown.
+  // A manually typed model name wins over the picked one.
   return document.getElementById("ai-model-custom").value.trim() ||
-    document.getElementById("ai-model").value;
+    aiState.selectedModel || "";
+}
+// 020：モデルは数百あるので、探せるコンボボックスにする（選んだ値に✓、今の選択が見える）
+function aiComboSync() {
+  const input = document.getElementById("ai-model-search");
+  const now = document.getElementById("ai-model-now");
+  if (input) input.value = aiState.selectedModel || "";
+  if (now) now.textContent = aiState.selectedModel
+    ? `今のモデル：${aiState.selectedModel}` : "モデルがまだありません。下に名前を書いてください。";
+}
+function aiComboRender(filter) {
+  const list = document.getElementById("ai-model-list");
+  const q = String(filter || "").trim().toLowerCase();
+  const hits = q ? aiState.models.filter((m) => m.toLowerCase().includes(q)) : aiState.models;
+  aiState.comboItems = hits.slice(0, 100); // 数百件でも描くのは100件まで
+  aiState.comboHi = aiState.comboItems.indexOf(aiState.selectedModel);
+  list.innerHTML = (aiState.comboItems.length
+    ? aiState.comboItems.map((m, i) => `<button type="button" role="option" class="ai-model-opt${m === aiState.selectedModel ? " sel" : ""}${i === aiState.comboHi ? " hi" : ""}" data-m="${esc(m)}" aria-selected="${m === aiState.selectedModel}"><span class="ai-model-tick">${m === aiState.selectedModel ? "✓" : ""}</span>${esc(m)}</button>`).join("")
+      + (hits.length > 100 ? `<p class="ai-model-more">ほか${hits.length - 100}件あります。もっと絞ってください。</p>` : "")
+    : `<p class="ai-model-more">見つかりません。下にモデル名を書いても大丈夫です。</p>`);
+  list.querySelectorAll(".ai-model-opt").forEach((b) => {
+    b.onmousedown = (e) => { e.preventDefault(); aiComboPick(b.dataset.m); };
+  });
+}
+function aiComboOpen() {
+  const list = document.getElementById("ai-model-list");
+  const input = document.getElementById("ai-model-search");
+  aiComboRender(input.value === aiState.selectedModel ? "" : input.value);
+  list.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  list.querySelector(".ai-model-opt.sel")?.scrollIntoView({ block: "nearest" });
+}
+function aiComboClose(revert = true) {
+  const list = document.getElementById("ai-model-list");
+  const input = document.getElementById("ai-model-search");
+  list.hidden = true;
+  input.setAttribute("aria-expanded", "false");
+  if (revert) input.value = aiState.selectedModel || "";
+}
+function aiComboPick(m) {
+  aiState.selectedModel = m;
+  const set = aiLoad("jld-ai-settings", {}); set.model = m; aiSave("jld-ai-settings", set);
+  aiComboSync(); aiComboClose(false);
+  document.getElementById("ai-model-search").value = m;
+}
+function aiComboHiMove(d) {
+  const list = document.getElementById("ai-model-list");
+  if (list.hidden) { aiComboOpen(); return; }
+  const n = aiState.comboItems.length; if (!n) return;
+  aiState.comboHi = (aiState.comboHi + d + n) % n;
+  list.querySelectorAll(".ai-model-opt").forEach((el, i) =>
+    el.classList.toggle("hi", i === aiState.comboHi));
+  list.querySelectorAll(".ai-model-opt")[aiState.comboHi]
+    ?.scrollIntoView({ block: "nearest" });
 }
 function aiEpisodeContext() {
   const ep = current?.episode;
@@ -1565,11 +1644,23 @@ function aiNearBottom() {
   const box = document.getElementById("ai-messages");
   return box.scrollHeight - box.scrollTop - box.clientHeight < 90;
 }
+// 030：流れている途中の半端な ** や ` を見せない。閉じた記号だけ効かせる
+function aiMd(text, streaming) {
+  let s = String(text);
+  if (streaming) {
+    if ((s.match(/\*\*/g) || []).length % 2) s = s.replace(/\*\*[^*]*$/, (m) => m.slice(2));
+    if ((s.match(/`/g) || []).length % 2) s = s.replace(/`([^`]*)$/, "$1");
+    s = s.replace(/\*$/, "");
+  }
+  return esc(s)
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
 function aiRenderMessages() {
   const box = document.getElementById("ai-messages");
   const hist = aiHistory();
-  box.innerHTML = hist.length ? hist.map((m) =>
-    `<div class="ai-msg ${m.role}"><span class="ai-msg-who">${m.role === "user" ? "あなた" : "AI"}</span><div class="ai-msg-body">${m.content === "…" ? '<span class="ai-thinking" aria-label="考えています"><i></i><i></i><i></i></span>' : esc(m.content).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div></div>`).join("")
+  box.innerHTML = hist.length ? hist.map((m, i) =>
+    `<div class="ai-msg ${m.role}${i === hist.length - 1 ? " ai-msg-in" : ""}"><span class="ai-msg-who">${m.role === "user" ? "あなた" : "AI"}</span><div class="ai-msg-body">${m.content === "…" ? '<span class="ai-thinking" aria-label="考えています"><i></i><i></i><i></i></span>' : aiMd(m.content, false)}</div></div>`).join("")
     : `<p class="ai-empty">分からない文や言葉を聞いてください。上のボタンからでも大丈夫です。</p>`;
   box.scrollTop = box.scrollHeight;
 }
@@ -1578,14 +1669,19 @@ function aiStreamUpdate(reply) {
   const el = bodies[bodies.length - 1];
   if (!el) { aiRenderMessages(); return; }
   const stick = aiNearBottom();
-  el.innerHTML = esc(reply.content).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  el.innerHTML = aiMd(reply.content, true);
   if (stick) {
     const box = document.getElementById("ai-messages");
     box.scrollTop = box.scrollHeight;
   }
 }
 async function aiOpen() {
-  document.getElementById("ai-panel").hidden = false;
+  const panel = document.getElementById("ai-panel");
+  panel.classList.remove("closing");
+  panel.hidden = false;
+  const scrim = document.getElementById("ai-scrim");
+  scrim.hidden = false;
+  requestAnimationFrame(() => scrim.classList.add("on"));
   document.body.classList.add("ai-open");
   try {
     const me = await api("/api/me");
@@ -1611,9 +1707,20 @@ async function aiOpen() {
   }
 }
 function aiClose() {
-  document.getElementById("ai-panel").hidden = true;
-  document.body.classList.remove("ai-open");
-  document.getElementById("ai-open-btn")?.focus(); // 閉じたら開いたボタンへ焦点を戻す（009）
+  const panel = document.getElementById("ai-panel");
+  if (panel.hidden || panel.classList.contains("closing")) return;
+  const scrim = document.getElementById("ai-scrim");
+  const done = () => {
+    panel.hidden = true; panel.classList.remove("closing");
+    scrim.hidden = true; scrim.classList.remove("on");
+    document.body.classList.remove("ai-open");
+    document.getElementById("ai-open-btn")?.focus(); // 閉じたら開いたボタンへ焦点を戻す（009）
+  };
+  // 009/027：入ってきた向きへ滑って出る。遮罩も一緒に消える
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { done(); return; }
+  panel.classList.add("closing");
+  scrim.classList.remove("on");
+  setTimeout(done, 250);
 }
 async function aiSend(text) {
   const question = String(text || "").trim();
@@ -1696,6 +1803,26 @@ async function aiSend(text) {
 }
 document.getElementById("ai-open-btn").onclick = aiOpen;
 document.getElementById("ai-close").onclick = aiClose;
+document.getElementById("ai-scrim").onclick = aiClose; // 009：外を押したら閉じる
+// モデル・コンボボックスの操作
+(() => {
+  const input = document.getElementById("ai-model-search");
+  const list = document.getElementById("ai-model-list");
+  input.addEventListener("focus", aiComboOpen);
+  input.addEventListener("input", () => { aiComboRender(input.value); list.hidden = false;
+    input.setAttribute("aria-expanded", "true"); });
+  input.addEventListener("blur", () => setTimeout(() => aiComboClose(true), 120));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); aiComboHiMove(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); aiComboHiMove(-1); }
+    else if (e.key === "Enter" && !list.hidden && aiState.comboItems[aiState.comboHi]) {
+      e.preventDefault(); aiComboPick(aiState.comboItems[aiState.comboHi]);
+    } else if (e.key === "Escape" && !list.hidden) { e.stopPropagation(); aiComboClose(true); }
+  });
+  document.getElementById("ai-combo-btn").onclick = () => {
+    if (list.hidden) { input.focus(); aiComboOpen(); } else aiComboClose(true);
+  };
+})();
 document.getElementById("ai-login-btn").onclick = () => { location.href = "/api/login"; };
 document.getElementById("ai-prompt-save").onclick = () => {
   const set = aiLoad("jld-ai-settings", {});

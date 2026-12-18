@@ -665,3 +665,47 @@ body.ai-open{overflow:hidden}
 @keyframes ai-dot{0%,60%,100%{transform:none;opacity:.45}30%{transform:translateY(-4px);opacity:1}}
 @media (max-width:880px){.tstamp{min-height:44px;padding:8px 12px}.tline{padding:2px 6px}}
 @media (prefers-reduced-motion:reduce){#rec-btn.recording,.ai-thinking i{animation:none}}
+
+/* kubai M級（2026-12-18）：020 探せるモデル / 014・015 復習の消え方 /
+   009・027 AIパネルの遮罩と退出 / 012・030 吹き出し / 015 スクリプト追随 */
+.ai-combo{position:relative;display:flex}
+.ai-combo input{flex:1;min-width:0;padding:11px 44px 11px 13px;border:1px solid var(--line);
+  border-radius:var(--r-sm);background:var(--card);color:var(--ink);font-size:16px;font-family:inherit}
+.ai-combo-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);
+  width:40px;height:40px;border-radius:999px;color:var(--muted);font-size:15px}
+@media (hover:hover){.ai-combo-btn:hover{background:var(--bg2)}}
+.ai-model-list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:5;
+  max-height:288px;overflow-y:auto;padding:6px;border:1px solid var(--line);
+  border-radius:var(--r-md);background:var(--card);box-shadow:var(--shadow);
+  scrollbar-width:thin;animation:details-in 180ms var(--ease-out)}
+.ai-model-opt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+  padding:10px 12px;border-radius:10px;font-size:15px;white-space:normal;overflow-wrap:anywhere}
+.ai-model-opt.hi{background:var(--bg2)}
+.ai-model-opt.sel{font-weight:700;color:var(--blue)}
+.ai-model-tick{flex:0 0 16px;color:var(--blue);font-weight:800}
+.ai-model-more{margin:6px 10px;color:var(--muted);font-size:13.5px;line-height:1.55}
+.ai-model-now{margin:8px 0 0;color:var(--muted);font-size:13.5px;overflow-wrap:anywhere}
+.review-card.leaving{overflow:hidden;transition:height 320ms var(--ease-out-strong),
+  opacity 260ms var(--ease-out),margin 320ms var(--ease-out-strong),padding 320ms var(--ease-out-strong)}
+.review-card.gone{opacity:0;margin-top:0;padding-top:0;padding-bottom:0;border-top-color:transparent}
+.ai-scrim{position:fixed;inset:0;z-index:59;background:rgba(0,0,0,.32);opacity:0;
+  transition:opacity 240ms var(--ease-out)}
+.ai-scrim.on{opacity:1}
+.ai-scrim[hidden]{display:none}
+.ai-panel.closing{animation:ai-out 240ms var(--ease-out) both}
+@keyframes ai-out{to{transform:translateX(48px);opacity:0}}
+.ai-msg-in{animation:ai-msg-in 260ms var(--ease-out-strong)}
+@keyframes ai-msg-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+.ai-msg-body{border:1px solid color-mix(in srgb,var(--line) 55%,transparent);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 55%,transparent),0 1px 2px rgba(0,0,0,.04);
+  border-radius:18px 18px 18px 6px}
+.ai-msg.user .ai-msg-body{border-radius:18px 18px 6px 18px;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--btn) 16%,var(--bg2)),
+    color-mix(in srgb,var(--btn) 10%,var(--bg2)))}
+.ai-msg-body code{font-family:ui-monospace,monospace;font-size:.92em;padding:1px 6px;
+  border-radius:6px;background:color-mix(in srgb,var(--line) 32%,transparent)}
+.tfollow{display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:14px;cursor:pointer}
+.tfollow input{width:18px;height:18px;accent-color:var(--btn)}
+@media (prefers-reduced-motion:reduce){
+  .ai-panel.closing,.ai-msg-in,.ai-model-list{animation:none}
+  .review-card.leaving,.ai-scrim{transition:none}}

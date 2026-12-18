@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=24">
+<link rel="stylesheet" href="/styles.css?v=25">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -91,6 +91,7 @@
   <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>これまで</button>
   <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>言葉</button>
 </nav>
+<div class="ai-scrim" id="ai-scrim" hidden></div>
 <div class="ai-panel" id="ai-panel" hidden role="dialog" aria-label="AIに聞く">
   <div class="ai-head">
     <div><p class="ai-title">AIに聞く</p><p class="ai-sub" id="ai-sub">今日の練習について質問できます。</p></div>
@@ -102,7 +103,13 @@
   </div>
   <details class="ai-settings" id="ai-settings">
     <summary>設定（モデル・プロンプト）</summary>
-    <label class="ai-field"><span>モデル</span><select id="ai-model"></select></label>
+    <div class="ai-field"><span>モデル（探して選べます）</span>
+      <div class="ai-combo" id="ai-combo">
+        <input type="text" id="ai-model-search" role="combobox" aria-expanded="false" aria-controls="ai-model-list" aria-autocomplete="list" autocomplete="off" placeholder="モデル名で探す">
+        <button type="button" class="ai-combo-btn" id="ai-combo-btn" aria-label="モデルの一覧を開く">▾</button>
+        <div class="ai-model-list" id="ai-model-list" role="listbox" hidden></div>
+      </div>
+      <p class="ai-model-now" id="ai-model-now" aria-live="polite"></p></div>
     <label class="ai-field" id="ai-model-custom-wrap"><span>またはモデル名を書く（書いた方が優先）</span>
       <input type="text" id="ai-model-custom" placeholder="例：gpt-4o-mini" autocomplete="off"></label>
     <p class="ai-key-state" id="ai-config-state" aria-live="polite"></p>
@@ -130,6 +137,6 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=24"></script>
+<script src="/app.js?v=25"></script>
 </body>
 </html>
