@@ -7,6 +7,8 @@ name: Deploy listening app
 #   CLOUDFLARE_API_TOKEN  (Cloudflare API token, "Edit Cloudflare Workers"
 #                          template + Account D1 Edit, scoped to the
 #                          chinnsenn account and the chinnsenn.com zone)
+# AI ask panel (optional): AI_BASE_URL, AI_API_KEY, AI_MODELS,
+# AI_DEFAULT_MODEL. Injected as Worker secrets after deploy; unset skipped.
 # The account ID below is an identifier, not a secret.
 #
 # D1 migrations are deliberately NOT run here. Schema changes stay manual
@@ -69,3 +71,23 @@ jobs:
           workingDirectory: app
           wranglerVersion: "4"
           command: deploy
+
+      # Inject AI config from GitHub Secrets as Worker secrets (non-empty only).
+      - name: Inject AI secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: "40575ab2d378b1bdd40f2443fb5c7dba"
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_MODELS: ${{ secrets.AI_MODELS }}
+          AI_DEFAULT_MODEL: ${{ secrets.AI_DEFAULT_MODEL }}
+        run: |
+          for name in AI_BASE_URL AI_API_KEY AI_MODELS AI_DEFAULT_MODEL; do
+            value="$(printenv "$name" || true)"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx --yes wrangler@4 secret put "$name"
+              echo "injected $name"
+            else
+              echo "skip $name (not set in GitHub Secrets)"
+            fi
+          done
