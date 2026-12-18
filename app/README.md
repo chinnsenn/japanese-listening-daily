@@ -35,7 +35,9 @@
 - 管理员接口：`Authorization: Bearer <ADMIN_TOKEN>`；token 值不在仓库里，由每日任务从本地私有文件读取
 - 前端静态文件同时内嵌在 `src/assets.generated.js`（`npm run assets` 由 `public/` 生成，改前端后需重新生成再部署）
 
-重新部署（改代码后）：
+重新部署（CI/CD，2026-12-18 起）：改代码推到 GitHub `main`，且 `app/**` 有变更时，GitHub Actions（`.github/workflows/deploy.yml`）自动跑：生成内嵌前端（`npm run assets`）→ `npm run check` → `npm test` → `wrangler deploy`。也可以在仓库 Actions 页手动 Run workflow。部署凭据是仓库 secret `CLOUDFLARE_API_TOKEN`（Cloudflare API Token，「Edit Cloudflare Workers」模板 + Account D1 Edit，限定 chinnsenn 账号和 chinnsenn.com zone），account ID 写在 workflow 里（不是密钥）。D1 migration 不进 CI，表结构变更仍手动执行，避免推代码误改数据。
+
+手动部署（备用）：
 
 ```bash
 cd app
@@ -43,8 +45,6 @@ npm run assets   # 改过 public/ 时先重新生成内嵌前端
 npm run check && npm test
 npx wrangler deploy
 ```
-
-本地 wrangler 未登录时，也可经 Cloudflare API（multipart 上传 `src/index.js` + `src/assets.generated.js` 两个模块）部署；metadata 带 `main_module: "src/index.js"`、`compatibility_date: "2026-12-17"`、bindings（D1 `DB`、plain_text `OWNER_EMAIL`）和 `keep_bindings: ["secret_text"]` 保留已有 secret，不要把 secret 值写进代码。
 
 secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要写进代码或仓库；轮换用 `npx wrangler secret put <名字>`。本地开发：`npm run dev`，本地 `.dev.vars` 放测试值，不要提交。
 

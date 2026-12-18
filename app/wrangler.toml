@@ -21,3 +21,8 @@ database_id = "30a51ad5-86d2-48ad-95b5-c7ecefa35bac"
 
 [observability]
 enabled = true
+
+# Plain-text var (not a secret). Kept here so CI deploys preserve it;
+# secrets (SESSION_SECRET, ADMIN_TOKEN) live only on Cloudflare.
+[vars]
+OWNER_EMAIL = "iamchinnsenn@gmail.com"
