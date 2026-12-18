@@ -13,7 +13,6 @@ const files = [
   ["/styles.css", "public/styles.css", "text/css; charset=utf-8"],
   ["/app.js", "public/app.js", "text/javascript; charset=utf-8"],
   ["/manifest.webmanifest", "public/manifest.webmanifest", "application/manifest+json"],
-  ["/ai-providers.json", "public/ai-providers.json", "application/json; charset=utf-8"],
   ["/icon.svg", "public/icon.svg", "image/svg+xml"],
 ];
 const entries = files.map(([route, file, contentType]) => {
@@ -39,10 +38,3 @@ const out = [
   "",
 ].join("\n");
 writeFileSync(join(root, "src/assets.generated.js"), out);
-// The Worker needs the provider config too (to bind each server-side API key
-// to the exact baseUrl declared here), so mirror it as a JS module.
-const aiConfig = JSON.parse(readFileSync(join(root, "public/ai-providers.json"), "utf8"));
-writeFileSync(join(root, "src/ai-providers.generated.js"),
-  "// Generated from public/ai-providers.json by scripts/generate-assets.mjs. Do not edit by hand.\n" +
-  `export const AI_PROVIDERS = ${JSON.stringify(aiConfig)};\n`);
-console.log(`assets.generated.js written (${out.length} bytes)`);

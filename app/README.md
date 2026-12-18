@@ -72,7 +72,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `DELETE /api/uncertain-words/:id`
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。
 - `POST /api/reviews/:date/:offset/complete` — 标记该轮复习完成（两轮分别记，幂等）。
-- `POST /api/ai/chat` — AI 询问代理（见下「AIに聞く」）。
+- `GET /api/ai/models` / `POST /api/ai/chat` — AI 询问（登录后，见下「AIに聞く」）。
 - `PUT /api/recordings/:date?duration=秒` — 上传复述录音（audio/*，≤10MB），存 R2 bucket `japanese-listening-recordings`，key 为 `邮箱/日期`，每期只保留最近一次；`GET` 回放自己的，`DELETE` 删除。单期详情和复习队列附带 `recording` 元信息（时长/保存时间）。
 
 管理员（Bearer `ADMIN_TOKEN`）：
@@ -83,30 +83,18 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 
 ## AIに聞く（内嵌 AI 询问）
 
-顶栏「AIに聞く」打开面板，可就当期练习提问（快捷问题、流式回答、当期会话历史）。自动带入当期标题和句型框架；逐字稿仅站长本人登录时带入，且只发给本人配置的 provider，界面有注明。
+顶栏「AIに聞く」打开面板，可就当期练习提问（快捷问题、流式回答、当期会话历史）。自动带入当期标题和句型框架；逐字稿仅站长本人登录时带入，且只发给配置的 AI 服务，界面有注明。内置提示词（简单完整日语 + 中文讲解、不直接给题目答案）在面板里可修改并保存到 localStorage，可一键恢复默认。
 
-**自定义 provider / 模型**：改 `app/public/ai-providers.json`，push 到 GitHub 后 CI 自动部署，前端下拉即更新：
+**配置（GitHub Secrets，单 provider）**：仓库 Settings → Secrets and variables → Actions 加四个 secret，CI 部署时注入为 Worker secrets：
 
-```json
-{
-  "defaultProvider": "openrouter",
-  "providers": [
-    { "id": "openrouter", "name": "OpenRouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "models": ["openai/gpt-4o-mini", "anthropic/claude-sonnet-4"],
-      "defaultModel": "openai/gpt-4o-mini",
-      "secretName": "AI_KEY_OPENROUTER" }
-  ]
-}
-```
+| Secret | 必填 | 内容 |
+|---|---|---|
+| `AI_BASE_URL` | 是 | OpenAI 兼容 API 根，到 `/v1` 为止，如 `https://openrouter.ai/api/v1`（只允许公开 https） |
+| `AI_API_KEY` | 是 | 该服务的 API key |
+| `AI_MODELS` | 否 | 逗号分隔模型列表，如 `openai/gpt-4o-mini,anthropic/claude-sonnet-4`；前端下拉从这里来，请求模型必须在列表内 |
+| `AI_DEFAULT_MODEL` | 否 | 默认模型；不填用 `AI_MODELS` 第一个 |
 
-- `baseUrl` 须为 OpenAI 兼容 API 根（到 `/v1` 为止），站点请求 `{baseUrl}/chat/completions`；只允许公开 https 地址。
-- **仓库是公开的，配置文件绝不放 API key，只写 secret 的名字（`secretName`）。** key 本体填在 GitHub 仓库 Settings → Secrets and variables → Actions，名字与 `secretName` 一致（预置：`AI_KEY_OPENROUTER`、`AI_KEY_OPENAI`、`AI_KEY_GEMINI`、`AI_KEY_CUSTOM`，用哪个填哪个）。CI 部署后用 `wrangler secret put` 注入为 Worker secret，Worker 代理时按 provider 取。**加新 provider 时三处同步**：① `ai-providers.json` 加一条（含 `secretName`）；② `.github/workflows/deploy.yml` 的 Inject 步骤加一行 env 映射并把名字加进 for 列表；③ GitHub Secrets 加同名 key。然后 push 触发部署注入。
-- 服务端 key 只在请求 baseUrl 与配置文件完全一致时才使用，不会发到任意地址；改过 baseUrl 或用自定义地址时走浏览器备用 key。未配置 secret 时接口返回明确错误并写明要加的 secret 名。
-- 备用：面板「設定」里也可填 key，只存浏览器 localStorage（按 provider 分开），随请求头 `x-ai-api-key` 转发，Worker 不存储、不记录。面板里也可改 baseUrl、手动填模型名。
-- 内置提示词（简单完整日语 + 中文讲解、不直接给题目答案）在面板里可修改并保存到 localStorage，可一键恢复默认。
-- 仅登录用户可用（防公开滥用代理），每用户每分钟限 20 次。
-
+加完 secret 后 push 任意 `app/**` 改动（或 Actions 页手动 Run workflow）触发部署注入。base_url 和 key 永不下发前端：前端登录后调 `GET /api/ai/models` 只拿到模型列表和是否已配置，提问经 `POST /api/ai/chat` 由 Worker 带 key 转发。CF Access 只保护 `/api/login`，`/api/ai/*` 由 Worker 自己验 session cookie，未登录 401；每用户每分钟限 20 次。未配置时接口返回 503 并写明要加的 secret 名。
 
 ## 每日任务如何写新一期
 

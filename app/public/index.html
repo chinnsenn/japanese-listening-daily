@@ -97,31 +97,22 @@
     <button type="button" class="ai-close" id="ai-close" aria-label="閉じる">✕</button>
   </div>
   <div class="ai-login-note" id="ai-login-note" hidden>
-    <p>AIに聞くにはログインしてください。キーはGitHubのSecretsから使います。</p>
+    <p>AIに聞くにはログインしてください。</p>
     <button type="button" class="btn" id="ai-login-btn">ログイン</button>
   </div>
   <details class="ai-settings" id="ai-settings">
-    <summary>設定（AIサービス・モデル・プロンプト）</summary>
-    <label class="ai-field"><span>AIサービス</span><select id="ai-provider"></select></label>
+    <summary>設定（モデル・プロンプト）</summary>
     <label class="ai-field"><span>モデル</span><select id="ai-model"></select></label>
-    <label class="ai-field"><span>モデル名を自分で書く（書いたらこちらを使います）</span>
+    <label class="ai-field" id="ai-model-custom-wrap" hidden><span>モデル名を書く</span>
       <input type="text" id="ai-model-custom" placeholder="例：gpt-4o-mini" autocomplete="off"></label>
-    <label class="ai-field"><span>APIのURL（OpenAI互換・/v1まで）</span>
-      <input type="url" id="ai-base-url" placeholder="https://openrouter.ai/api/v1" autocomplete="off"></label>
-    <label class="ai-field"><span>APIキー（予備・このブラウザだけに保存されます）</span>
-      <input type="password" id="ai-api-key" placeholder="保存済みのときは空欄です" autocomplete="off"></label>
-    <p class="ai-key-state" id="ai-key-state" aria-live="polite"></p>
-    <div class="ai-settings-row">
-      <button type="button" class="btn ghost" id="ai-key-save">キーを保存する</button>
-      <button type="button" class="btn ghost" id="ai-key-clear">キーを消す</button>
-    </div>
+    <p class="ai-key-state" id="ai-config-state" aria-live="polite"></p>
     <label class="ai-field"><span>プロンプト（AIへの最初の指示）</span>
       <textarea id="ai-prompt" rows="7"></textarea></label>
     <div class="ai-settings-row">
       <button type="button" class="btn ghost" id="ai-prompt-save">プロンプトを保存する</button>
       <button type="button" class="btn ghost" id="ai-prompt-reset">最初のプロンプトに戻す</button>
     </div>
-    <p class="ai-note" lang="zh">服务/模型/secret 名在仓库 app/public/ai-providers.json，key 填 GitHub Secrets（名字见各 provider 的 secretName），CI 部署时注入。key 不要写进仓库；这里填的是浏览器备用 key。</p>
+    <p class="ai-note" lang="zh">AI 服务在 GitHub Secrets 里配置（AI_BASE_URL、AI_API_KEY、AI_MODELS、AI_DEFAULT_MODEL），key 不会下发到浏览器。这里只选模型和改提示词。</p>
   </details>
   <div class="ai-quick" id="ai-quick">
     <button type="button" data-q="この文を説明してください。">この文を説明して</button>

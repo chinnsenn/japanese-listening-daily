@@ -2,7 +2,6 @@
 // Public read; any email login writes own records; admin token writes episodes.
 
 import { ASSETS_MAP } from "./assets.generated.js";
-import { AI_PROVIDERS } from "./ai-providers.generated.js";
 
 const COOKIE_NAME = "jld_session";
 const SESSION_DAYS = 30;
@@ -589,24 +588,32 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  // ---- AI ask: proxy to the user's own OpenAI-compatible provider ----
-  // Provider/model config lives in public/ai-providers.json (public, no key
-  // values; each provider names a secretName). The key normally comes from
-  // GitHub Secrets, injected by CI as a Worker secret of that name. A key
-  // typed in the browser (localStorage, x-ai-api-key header) works as a
-  // backup. The server key is only used when the request baseUrl exactly
-  // matches the config, so it can never be sent to an arbitrary address.
-  // Login required so the proxy is not open to the public.
+  // ---- AI ask: single provider configured by GitHub Secrets ----
+  // AI_BASE_URL / AI_API_KEY / AI_MODELS / AI_DEFAULT_MODEL are injected by CI
+  // as Worker secrets. base_url and key never reach the frontend; the panel
+  // only picks a model. CF Access protects /api/login only, so /api/ai/*
+  // verifies the session cookie itself (currentUser above).
+  if (path === "/api/ai/models" && method === "GET") {
+    if (!email) return error("AIに聞くにはログインしてください。", 401);
+    const models = String(env.AI_MODELS || "").split(",")
+      .map((x) => x.trim()).filter(Boolean).slice(0, 50);
+    return json({
+      configured: Boolean(env.AI_BASE_URL && env.AI_API_KEY),
+      models,
+      defaultModel: String(env.AI_DEFAULT_MODEL || models[0] || ""),
+    });
+  }
   if (path === "/api/ai/chat" && method === "POST") {
     if (!email) return error("AIに聞くにはログインしてください。", 401);
     if (rateLimited(request, 20, `ai:${email}`)) {
       return error("AIへの質問が多すぎます。少し待ってから試してください。", 429);
     }
-    const body = await readJson(request);
-    if (!body) return error("リクエストの内容がJSONではありません。");
+    if (!env.AI_BASE_URL || !env.AI_API_KEY) {
+      return error("AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加して、もう一度デプロイしてください。", 503);
+    }
     let base;
-    try { base = new URL(String(body.baseUrl || "")); } catch {
-      return error("AIサービスのURLが正しくありません。設定を確認してください。");
+    try { base = new URL(String(env.AI_BASE_URL)); } catch {
+      return error("AI_BASE_URLの形が正しくありません。GitHubのSecretsを確認してください。", 503);
     }
     const host = base.hostname.toLowerCase();
     const privateHost = host === "localhost" || host.endsWith(".local") ||
@@ -614,10 +621,18 @@ async function handleApi(request, env, url) {
       /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(host) ||
       host === "::1" || host.startsWith("[::1");
     if (base.protocol !== "https:" || privateHost || base.username || base.password) {
-      return error("AIサービスのURLは、公開されているhttpsのURLにしてください。");
+      return error("AI_BASE_URLは、公開されているhttpsのURLにしてください。", 503);
     }
-    const model = String(body.model || "").trim().slice(0, 200);
+    const body = await readJson(request);
+    if (!body) return error("リクエストの内容がJSONではありません。");
+    const allowed = String(env.AI_MODELS || "").split(",")
+      .map((x) => x.trim()).filter(Boolean);
+    const model = String(body.model || env.AI_DEFAULT_MODEL || allowed[0] || "")
+      .trim().slice(0, 200);
     if (!model) return error("モデルを選んでください。");
+    if (allowed.length && !allowed.includes(model)) {
+      return error("このモデルは使えません。リストから選んでください。");
+    }
     const messages = Array.isArray(body.messages) ? body.messages : null;
     if (!messages || !messages.length || messages.length > 30) {
       return error("質問の内容が正しくありません。");
@@ -634,20 +649,6 @@ async function handleApi(request, env, url) {
       clean.push({ role, content });
     }
     if (total > 40000) return error("質問が長すぎます。短くしてください。");
-    const provider = (AI_PROVIDERS.providers || [])
-      .find((x) => x.id === String(body.providerId || ""));
-    const norm = (u) => String(u || "").replace(/\/+$/, "");
-    const configMatch = Boolean(provider?.baseUrl) &&
-      norm(body.baseUrl) === norm(provider.baseUrl);
-    const secretName = provider && /^AI_KEY_[A-Z0-9_]+$/.test(provider.secretName || "")
-      ? provider.secretName : null;
-    const serverKey = configMatch && secretName ? String(env[secretName] || "") : "";
-    const apiKey = (request.headers.get("x-ai-api-key") || "").trim().slice(0, 500) || serverKey;
-    if (!apiKey) {
-      return error(secretName && configMatch
-        ? `このAIサービスのキーがまだ設定されていません。GitHubのSecretsに ${secretName} を追加して、もう一度デプロイしてください。設定でブラウザにキーを保存しても使えます。`
-        : "APIキーがまだありません。設定でブラウザにキーを保存してください。", 400);
-    }
     const upstreamUrl = `${base.toString().replace(/\/+$/, "")}/chat/completions`;
     let upstream;
     try {
@@ -655,15 +656,14 @@ async function handleApi(request, env, url) {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          authorization: `Bearer ${apiKey}`,
+          authorization: `Bearer ${env.AI_API_KEY}`,
         },
         body: JSON.stringify({ model, messages: clean, stream: Boolean(body.stream) }),
         signal: AbortSignal.timeout(120000),
       });
     } catch {
-      return error("AIサービスにつながりませんでした。URLとネットを確認してください。", 502);
+      return error("AIサービスにつながりませんでした。AI_BASE_URLを確認してください。", 502);
     }
-    // Pass the provider response (JSON or SSE stream) straight through.
     return new Response(upstream.body, {
       status: upstream.status,
       headers: {

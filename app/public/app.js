@@ -1466,9 +1466,8 @@ async function renderWords() {
   showView("today");
 })();
 
-// ---- AIに聞く：自分のAIサービスに質問する ----
-// サービスとモデルの一覧は /ai-providers.json（GitHubで編集、公開ファイル）。
-// APIキーは localStorage だけ。サーバーは中継するだけで保存しない。
+// ---- AIに聞く：GitHub Secretsで設定したAIサービスに質問する ----
+// base_urlとキーはWorkerの中だけ。画面はモデルを選ぶだけ。
 const AI_DEFAULT_PROMPT = `あなたは日本語の先生です。学生はJLPT N2に合格しましたが、聞くことと話すことがまだ苦手です。
 答えるときの約束：
 ・日本語は簡単で完全な文にしてください。短い文をたくさん使ってください。省略した文は使わないでください。
@@ -1476,9 +1475,7 @@ const AI_DEFAULT_PROMPT = `あなたは日本語の先生です。学生はJLPT 
 ・例文を出すときは、学生の生活（コンビニのアルバイト、仕事探し、面接、日本での生活）の例を1つ入れてください。
 ・練習の問題の答えは直接言わないでください。ヒントだけください。
 ・長くしすぎないでください。大切なことだけ言ってください。`;
-const aiState = {
-  config: null, histories: new Map(), abort: null, busy: false,
-};
+const aiState = { histories: new Map(), abort: null, busy: false, config: null };
 function aiLoad(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; }
   catch { return fallback; }
@@ -1486,69 +1483,28 @@ function aiLoad(key, fallback) {
 function aiSave(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
 }
-function aiSettings() {
-  return aiLoad("jld-ai-settings", {});
-}
-function aiKeys() { return aiLoad("jld-ai-keys", {}); }
-function aiProvider() {
-  const list = aiState.config?.providers || [];
-  const id = aiSettings().providerId || aiState.config?.defaultProvider;
-  return list.find((p) => p.id === id) || list[0] || null;
-}
-async function aiLoadConfig() {
-  if (aiState.config) return aiState.config;
-  try {
-    const res = await fetch("/ai-providers.json", { cache: "no-cache" });
-    aiState.config = await res.json();
-  } catch {
-    aiState.config = { defaultProvider: "custom", providers: [
-      { id: "custom", name: "カスタム", baseUrl: "", models: [], defaultModel: "" }] };
-  }
-  return aiState.config;
-}
-function aiRenderSettings() {
+async function aiLoadModels() {
+  if (!loggedIn) return;
+  try { aiState.config = await api("/api/ai/models"); }
+  catch { aiState.config = { configured: false, models: [], defaultModel: "" }; }
   const cfg = aiState.config;
-  const set = aiSettings();
-  const prov = aiProvider();
-  const provSel = document.getElementById("ai-provider");
-  provSel.innerHTML = (cfg.providers || []).map((p) =>
-    `<option value="${esc(p.id)}" ${prov && p.id === prov.id ? "selected" : ""}>${esc(p.name)}</option>`).join("");
-  const models = prov?.models || [];
-  const modelSel = document.getElementById("ai-model");
-  modelSel.innerHTML = models.length
-    ? models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
+  const sel = document.getElementById("ai-model");
+  const saved = aiLoad("jld-ai-settings", {}).model;
+  sel.innerHTML = cfg.models.length
+    ? cfg.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
     : `<option value="">（下にモデル名を書いてください）</option>`;
-  const savedModel = set.models?.[prov?.id] || prov?.defaultModel || models[0] || "";
-  if (models.includes(savedModel)) modelSel.value = savedModel;
-  document.getElementById("ai-model-custom").value =
-    models.includes(savedModel) ? "" : savedModel;
-  document.getElementById("ai-base-url").value =
-    set.baseUrls?.[prov?.id] ?? prov?.baseUrl ?? "";
-  document.getElementById("ai-api-key").value = "";
-  const hasKey = Boolean(aiKeys()[prov?.id]);
-  document.getElementById("ai-key-state").textContent = hasKey
-    ? "✓ ブラウザにキーが保存済みです（予備です。通常はGitHubのSecretsのキーを使います）。"
-    : `通常はGitHubのSecrets（${prov?.secretName || "AI_KEY_…"}）のキーを使います。ここは予備です。`;
-  document.getElementById("ai-prompt").value = set.prompt || AI_DEFAULT_PROMPT;
+  sel.value = cfg.models.includes(saved) ? saved
+    : (cfg.models.includes(cfg.defaultModel) ? cfg.defaultModel : (cfg.models[0] || ""));
+  document.getElementById("ai-model-custom-wrap").hidden = cfg.models.length > 0;
+  document.getElementById("ai-config-state").textContent = cfg.configured
+    ? "✓ AIサービスは設定済みです。"
+    : "AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加してください。";
+  document.getElementById("ai-prompt").value =
+    aiLoad("jld-ai-settings", {}).prompt || AI_DEFAULT_PROMPT;
 }
-function aiCurrentChoice() {
-  const prov = aiProvider();
-  const custom = document.getElementById("ai-model-custom").value.trim();
-  return {
-    providerId: prov?.id || "custom",
-    baseUrl: document.getElementById("ai-base-url").value.trim(),
-    model: custom || document.getElementById("ai-model").value,
-    apiKey: aiKeys()[prov?.id] || "",
-    prompt: document.getElementById("ai-prompt").value.trim() || AI_DEFAULT_PROMPT,
-  };
-}
-function aiPersistChoice() {
-  const c = aiCurrentChoice();
-  const set = aiSettings();
-  set.providerId = c.providerId;
-  set.models = { ...(set.models || {}), [c.providerId]: c.model };
-  set.baseUrls = { ...(set.baseUrls || {}), [c.providerId]: c.baseUrl };
-  aiSave("jld-ai-settings", set);
+function aiCurrentModel() {
+  return document.getElementById("ai-model").value ||
+    document.getElementById("ai-model-custom").value.trim();
 }
 function aiEpisodeContext() {
   const ep = current?.episode;
@@ -1574,10 +1530,8 @@ function aiRenderMessages() {
   box.scrollTop = box.scrollHeight;
 }
 async function aiOpen() {
-  const panel = document.getElementById("ai-panel");
-  panel.hidden = false;
+  document.getElementById("ai-panel").hidden = false;
   document.body.classList.add("ai-open");
-  await aiLoadConfig();
   try {
     const me = await api("/api/me");
     loggedIn = me.loggedIn;
@@ -1586,15 +1540,16 @@ async function aiOpen() {
   document.getElementById("ai-login-note").hidden = loggedIn;
   document.getElementById("ai-form").hidden = !loggedIn;
   document.getElementById("ai-quick").hidden = !loggedIn;
+  document.getElementById("ai-settings").hidden = !loggedIn;
   const ep = current?.episode;
   document.getElementById("ai-sub").textContent = ep
     ? `第${ep.issueNo}回「${ep.title}」について質問できます。`
     : "日本語の質問ができます。";
   const { hasTranscript } = aiEpisodeContext();
   document.getElementById("ai-context-note").textContent = hasTranscript
-    ? "今日のタイトル、フレーム、スクリプトを、あなたが設定したAIサービスにだけ送ります。"
-    : "今日のタイトルとフレームを、あなたが設定したAIサービスにだけ送ります。";
-  aiRenderSettings();
+    ? "今日のタイトル、フレーム、スクリプトを、設定したAIサービスにだけ送ります。"
+    : "今日のタイトルとフレームを、設定したAIサービスにだけ送ります。";
+  await aiLoadModels();
   aiRenderMessages();
   document.getElementById("ai-input").focus();
 }
@@ -1605,23 +1560,23 @@ function aiClose() {
 async function aiSend(text) {
   const question = String(text || "").trim();
   if (!question || aiState.busy) return;
-  aiPersistChoice();
-  const c = aiCurrentChoice();
   const hist = aiHistory();
   hist.push({ role: "user", content: question });
   aiRenderMessages();
-  const fail = (msg) => {
-    hist.push({ role: "assistant", content: msg });
-    aiRenderMessages();
-  };
-  if (!c.baseUrl || !c.model) {
-    fail("設定でAIサービスのURLとモデルを選んでください。設定を開いてください。");
+  const model = aiCurrentModel();
+  if (!model) {
+    hist.push({ role: "assistant", content: "モデルを選んでください。設定を開いてください。" });
     document.getElementById("ai-settings").open = true;
+    aiRenderMessages();
     return;
   }
+  const set = aiLoad("jld-ai-settings", {});
+  set.model = model;
+  aiSave("jld-ai-settings", set);
+  const prompt = document.getElementById("ai-prompt").value.trim() || AI_DEFAULT_PROMPT;
   const { text: ctx } = aiEpisodeContext();
   const messages = [
-    { role: "system", content: ctx ? `${c.prompt}\n\n${ctx}` : c.prompt },
+    { role: "system", content: ctx ? `${prompt}\n\n${ctx}` : prompt },
     ...hist.slice(-12),
   ];
   aiState.busy = true;
@@ -1634,15 +1589,15 @@ async function aiSend(text) {
   try {
     const res = await fetch("/api/ai/chat", {
       method: "POST",
-      headers: { "content-type": "application/json", ...(c.apiKey ? { "x-ai-api-key": c.apiKey } : {}) },
-      body: JSON.stringify({ providerId: c.providerId, baseUrl: c.baseUrl, model: c.model, messages, stream: true }),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, messages, stream: true }),
       signal: aiState.abort.signal,
     });
     const type = res.headers.get("content-type") || "";
     if (!res.ok || !type.includes("text/event-stream")) {
       const data = await res.json().catch(() => ({}));
       const detail = data.error?.message || data.error || `うまくいきませんでした（${res.status}）`;
-      reply.content = `AIサービスからエラーが来ました：${detail}。キーとモデル名を確認してください。`;
+      reply.content = `エラー：${detail}`;
     } else {
       reply.content = "";
       const reader = res.body.getReader();
@@ -1682,41 +1637,14 @@ async function aiSend(text) {
 document.getElementById("ai-open-btn").onclick = aiOpen;
 document.getElementById("ai-close").onclick = aiClose;
 document.getElementById("ai-login-btn").onclick = () => { location.href = "/api/login"; };
-document.getElementById("ai-provider").onchange = (e) => {
-  const set = aiSettings();
-  set.providerId = e.target.value;
-  aiSave("jld-ai-settings", set);
-  aiRenderSettings();
-};
-document.getElementById("ai-model").onchange = aiPersistChoice;
-document.getElementById("ai-model-custom").onchange = aiPersistChoice;
-document.getElementById("ai-base-url").onchange = aiPersistChoice;
-document.getElementById("ai-key-save").onclick = () => {
-  const prov = aiProvider();
-  const value = document.getElementById("ai-api-key").value.trim();
-  if (!value) { showToast("キーを書いてください"); return; }
-  const keys = aiKeys();
-  keys[prov.id] = value;
-  aiSave("jld-ai-keys", keys);
-  document.getElementById("ai-api-key").value = "";
-  aiRenderSettings();
-  showToast("キーを保存しました（このブラウザだけです）");
-};
-document.getElementById("ai-key-clear").onclick = () => {
-  const keys = aiKeys();
-  delete keys[aiProvider().id];
-  aiSave("jld-ai-keys", keys);
-  aiRenderSettings();
-  showToast("キーを消しました");
-};
 document.getElementById("ai-prompt-save").onclick = () => {
-  const set = aiSettings();
+  const set = aiLoad("jld-ai-settings", {});
   set.prompt = document.getElementById("ai-prompt").value;
   aiSave("jld-ai-settings", set);
   showToast("プロンプトを保存しました");
 };
 document.getElementById("ai-prompt-reset").onclick = () => {
-  const set = aiSettings();
+  const set = aiLoad("jld-ai-settings", {});
   delete set.prompt;
   aiSave("jld-ai-settings", set);
   document.getElementById("ai-prompt").value = AI_DEFAULT_PROMPT;
