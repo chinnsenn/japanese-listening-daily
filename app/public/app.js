@@ -570,6 +570,7 @@ async function renderEpisode(date) {
     episode: data.episode,
     progress: data.progress || defaultProgress(),
     uncertainWords: data.uncertainWords || [],
+    recording: data.recording || null,
     checked: data.progress?.score !== null && data.progress?.score !== undefined,
   };
   curStep = 0;
@@ -682,6 +683,21 @@ async function renderEpisode(date) {
           <span class="timer" id="timer">1:00</span>
           <button type="button" class="btn ghost" id="timer-btn">60秒で話し始める</button>
           <button type="button" class="replay" id="replay-btn-2">↺ もう一度この区間を聞く</button>
+        </div>
+
+        <div class="recorder" id="recorder">
+          <h3 class="section-title">自分の声を録音します</h3>
+          <p class="hint">録音して、原音と聞き比べてください。録音はこの回に1つだけ残ります。新しい録音で上書きされます。${loggedIn ? "" : "ログインすると、録音があなたの記録に保存されます。今はこの画面で聞くだけです。"}</p>
+          <div class="rec-row">
+            <button type="button" class="btn" id="rec-btn">● 録音を始める</button>
+            <span class="rec-time" id="rec-time" aria-live="polite"></span>
+            <button type="button" class="btn ghost" id="rec-orig-btn">原音を聞く</button>
+          </div>
+          <p class="rec-msg" id="rec-msg" aria-live="polite"></p>
+          <div class="rec-play" id="rec-play" hidden>
+            <audio id="rec-audio" controls preload="none"></audio>
+            <span class="meta" id="rec-meta"></span>
+          </div>
         </div>
         <ul class="prompt-list">
           <li><span class="no">1</span><span>自分の言葉で話してください。誰が何をしましたか。なぜですか。結果はどうなりましたか。</span></li>
@@ -876,6 +892,89 @@ function replaySegment() {
   pbSeek(segStart, true);
 }
 
+
+// ---- 録音（ステップ4）：MediaRecorder、最新1つをアカウントに保存 ----
+let mediaRec = null, recChunks = [], recStream = null, recStartedAt = 0, recTick = null;
+function bindRecorder() {
+  const btn = document.getElementById("rec-btn");
+  if (!btn) return;
+  const msg = document.getElementById("rec-msg");
+  const timeEl = document.getElementById("rec-time");
+  const playBox = document.getElementById("rec-play");
+  const audio = document.getElementById("rec-audio");
+  const meta = document.getElementById("rec-meta");
+  const showSaved = () => {
+    const r = current?.recording;
+    if (!r) return;
+    audio.src = `/api/recordings/${current.episode.date}`;
+    meta.textContent = `${r.durationSec ? fmtClock(r.durationSec) + "・" : ""}保存済み`;
+    playBox.hidden = false;
+  };
+  showSaved();
+  document.getElementById("rec-orig-btn").onclick = () => replaySegment();
+  const stopTracks = () => { recStream?.getTracks().forEach((t) => t.stop()); recStream = null; };
+  btn.onclick = async () => {
+    if (mediaRec && mediaRec.state === "recording") { mediaRec.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      msg.textContent = "このブラウザでは録音できません。ChromeかSafariで開いてください。";
+      return;
+    }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      msg.textContent = "マイクを使えませんでした。ブラウザの設定でマイクを許可して、もう一度試してください。";
+      return;
+    }
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"]
+      .find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    mediaRec = new MediaRecorder(recStream, mime ? { mimeType: mime } : undefined);
+    recChunks = [];
+    mediaRec.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
+    mediaRec.onstop = async () => {
+      clearInterval(recTick);
+      btn.textContent = "● もう一度録音する";
+      btn.classList.remove("recording");
+      timeEl.textContent = "";
+      stopTracks();
+      const duration = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
+      const type = (mediaRec.mimeType || mime || "audio/webm").split(";")[0];
+      const blob = new Blob(recChunks, { type });
+      audio.src = URL.createObjectURL(blob);
+      meta.textContent = `${fmtClock(duration)}・今の録音`;
+      playBox.hidden = false;
+      if (!loggedIn) {
+        msg.textContent = "ログインすると、この録音が保存されて復習のときも聞けます。";
+        return;
+      }
+      msg.textContent = "保存しています…";
+      try {
+        const res = await fetch(
+          `/api/recordings/${current.episode.date}?duration=${duration}`,
+          { method: "PUT", headers: { "content-type": type }, body: blob });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `保存できませんでした（${res.status}）`);
+        current.recording = data.recording;
+        meta.textContent = `${fmtClock(duration)}・保存済み`;
+        msg.textContent = "✓ 保存しました。復習のときも聞けます。";
+      } catch (err) {
+        msg.textContent = `保存できませんでした：${err.message}。録音はこの画面で聞けます。`;
+      }
+    };
+    mediaRec.start();
+    recStartedAt = Date.now();
+    btn.textContent = "■ 止める";
+    btn.classList.add("recording");
+    msg.textContent = "録音しています。自分の言葉で話してください。";
+    const tick = () => {
+      const sec = Math.floor((Date.now() - recStartedAt) / 1000);
+      timeEl.textContent = fmtClock(sec);
+      if (sec >= 180 && mediaRec.state === "recording") mediaRec.stop();
+    };
+    tick();
+    recTick = setInterval(tick, 500);
+  };
+}
+
 function bindEpisodeEvents() {
   const stepsEl = document.querySelector(".steps");
   if (stepsEl) { stepsEl.onscroll = updateStepsFade; updateStepsFade(); }
@@ -937,6 +1036,7 @@ function bindEpisodeEvents() {
       }, 1000);
     };
   }
+  bindRecorder();
   const form = document.getElementById("uncertain-form");
   if (form) {
     form.onsubmit = async (event) => {
@@ -1066,6 +1166,9 @@ function drawReviews() {
         <input type="text" class="rev-sentence jp" id="rev-s-${key}-${i}" data-key="${key}" data-i="${i}"
           value="${esc(drafts[i] || "")}" placeholder="このフレームで自分のことを言ってください">
       </div>`).join("")}
+      ${d.recording ? `<h4 class="section-title">そのときの自分の録音</h4>
+        <div class="rec-play"><audio controls preload="none" src="/api/recordings/${d.date}"></audio>
+        <span class="meta">${d.recording.durationSec ? `${fmtClock(d.recording.durationSec)}・` : ""}${d.recording.updatedAt ? fmtDate(d.recording.updatedAt.slice(0, 10)) : ""}</span></div>` : ""}
       ${words.length ? `<h4 class="section-title">止まった言葉</h4>
         <p class="rev-words">${words.map((w) => `<span class="jp">${esc(w)}</span>`).join("")}</p>` : ""}
       <div class="rev-complete-row">

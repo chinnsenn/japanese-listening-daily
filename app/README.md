@@ -72,6 +72,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `DELETE /api/uncertain-words/:id`
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。
 - `POST /api/reviews/:date/:offset/complete` — 标记该轮复习完成（两轮分别记，幂等）。
+- `PUT /api/recordings/:date?duration=秒` — 上传复述录音（audio/*，≤10MB），存 R2 bucket `japanese-listening-recordings`，key 为 `邮箱/日期`，每期只保留最近一次；`GET` 回放自己的，`DELETE` 删除。单期详情和复习队列附带 `recording` 元信息（时长/保存时间）。
 
 管理员（Bearer `ADMIN_TOKEN`）：
 

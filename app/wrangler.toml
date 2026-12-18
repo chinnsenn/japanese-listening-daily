@@ -26,3 +26,7 @@ enabled = true
 # secrets (SESSION_SECRET, ADMIN_TOKEN) live only on Cloudflare.
 [vars]
 OWNER_EMAIL = "iamchinnsenn@gmail.com"
+
+[[r2_buckets]]
+binding = "RECORDINGS"
+bucket_name = "japanese-listening-recordings"

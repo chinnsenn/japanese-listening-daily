@@ -258,6 +258,23 @@ function originalTiming(row, expr) {
   return { originalT: t, originalNext: next > t ? next : t + 15 };
 }
 
+
+// ---- retelling recordings: latest one per user per episode, in R2 ----
+function recordingKey(email, date) { return `${email}/${date}`; }
+async function recordingMeta(env, email, date) {
+  if (!env.RECORDINGS || !email) return null;
+  try {
+    const head = await env.RECORDINGS.head(recordingKey(email, date));
+    if (!head) return null;
+    return {
+      durationSec: Number(head.customMetadata?.durationSec) || null,
+      updatedAt: head.customMetadata?.updatedAt || null,
+      size: head.size,
+      contentType: head.httpMetadata?.contentType || "",
+    };
+  } catch { return null; }
+}
+
 async function getEpisodeRow(env, date, email = "") {
   return env.DB.prepare(
     `SELECT e.*, p.status AS status FROM episodes e
@@ -343,7 +360,8 @@ async function handleApi(request, env, url) {
       uncertainWords = results.map(uncertainView);
     }
     return json(
-      { episode: episodeDetail(row, email, env), loggedIn, email, progress, uncertainWords },
+      { episode: episodeDetail(row, email, env), loggedIn, email, progress, uncertainWords,
+        recording: await recordingMeta(env, email, date) },
       200,
       loggedIn ? NO_STORE : PUBLIC_CACHE,
       { vary: "cookie" },
@@ -496,6 +514,7 @@ async function handleApi(request, env, url) {
       });
     }
     due.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.date.localeCompare(b.date));
+    if (email) for (const d of due) d.recording = await recordingMeta(env, email, d.date);
     upcoming.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     return json({ today, loggedIn: Boolean(email), due,
       nextDueDate: upcoming[0]?.dueDate || null, upcoming: upcoming.slice(0, 6) },
@@ -524,6 +543,48 @@ async function handleApi(request, env, url) {
          updated_at=datetime('now')`,
     ).bind(row.id, email, offset, addDays(date, offset), JSON.stringify(sentences)).run();
     return json({ ok: true, done: Boolean(complete) });
+  }
+
+
+  const recordingMatch = path.match(/^\/api\/recordings\/(\d{4}-\d{2}-\d{2})$/);
+  if (recordingMatch && method === "PUT") {
+    if (!email) return error("ログインすると保存できます。", 401);
+    if (!env.RECORDINGS) return error("録音の保存先がまだありません。", 503);
+    const date = recordingMatch[1];
+    const row = await getEpisodeRow(env, date, email);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
+    const contentType = (request.headers.get("content-type") || "").split(";")[0].trim();
+    if (!/^audio\/(webm|mp4|ogg|mpeg|wav|x-m4a|aac)$/.test(contentType)) {
+      return error("音声の形式が合いません。");
+    }
+    const buf = await request.arrayBuffer();
+    if (!buf.byteLength) return error("録音が空です。");
+    if (buf.byteLength > 10 * 1024 * 1024) return error("録音が大きすぎます。3分以内にしてください。", 413);
+    const durationSec = Math.max(0, Math.min(600,
+      Number(url.searchParams.get("duration")) || 0));
+    const updatedAt = new Date().toISOString();
+    await env.RECORDINGS.put(recordingKey(email, date), buf, {
+      httpMetadata: { contentType },
+      customMetadata: { durationSec: String(Math.round(durationSec)), updatedAt },
+    });
+    return json({ ok: true, recording: { durationSec: Math.round(durationSec),
+      updatedAt, size: buf.byteLength, contentType } });
+  }
+  if (recordingMatch && method === "GET") {
+    if (!email) return error("ログインすると聞けます。", 401);
+    if (!env.RECORDINGS) return error("録音の保存先がまだありません。", 503);
+    const obj = await env.RECORDINGS.get(recordingKey(email, recordingMatch[1]));
+    if (!obj) return error("この回の録音はまだありません。", 404);
+    return new Response(obj.body, { headers: {
+      "content-type": obj.httpMetadata?.contentType || "audio/webm",
+      "cache-control": NO_STORE,
+      "x-content-type-options": "nosniff",
+    } });
+  }
+  if (recordingMatch && method === "DELETE") {
+    if (!email) return error("ログインすると消せます。", 401);
+    if (env.RECORDINGS) await env.RECORDINGS.delete(recordingKey(email, recordingMatch[1]));
+    return json({ ok: true });
   }
 
   if (path === "/api/admin/episodes" && method === "POST") {

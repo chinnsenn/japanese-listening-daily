@@ -134,8 +134,23 @@ function makeDb() {
   return { prepare, _state: { episodes, progress, uncertain, reviews } };
 }
 
+function makeR2() {
+  const store = new Map();
+  return {
+    async put(key, buf, opts = {}) {
+      store.set(key, { body: buf, size: buf.byteLength ?? buf.length,
+        httpMetadata: opts.httpMetadata || {}, customMetadata: opts.customMetadata || {} });
+    },
+    async get(key) { return store.get(key) || null; },
+    async head(key) { return store.get(key) || null; },
+    async delete(key) { store.delete(key); },
+    _store: store,
+  };
+}
+
 const env = () => ({
   DB: makeDb(),
+  RECORDINGS: makeR2(),
   APP_PASSWORD: "test-password",
   SESSION_SECRET: "test-secret",
   ADMIN_TOKEN: "test-admin",
@@ -446,4 +461,56 @@ test("review queue: due at +3/+7 days, overdue stays, per-user completion", asyn
     { headers: { "cf-access-authenticated-user-email": "b@example.com" } }), e);
   data = await res.json();
   assert.ok(data.due.some((d) => d.date === "2026-12-17" && d.round === 1));
+});
+
+test("recording: per-user R2 storage, latest only, meta in detail and reviews", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  const audio = new Uint8Array([1, 2, 3, 4]);
+  const put = (headers = {}) => worker.fetch(req("/api/recordings/2026-12-17?duration=42", {
+    method: "PUT", headers: { "content-type": "audio/webm", ...headers }, body: audio }), e);
+
+  assert.equal((await put()).status, 401); // anonymous
+  const loginA = await worker.fetch(req("/api/login",
+    { headers: { "cf-access-authenticated-user-email": "a@example.com" } }), e);
+  const cookieA = loginA.headers.get("set-cookie").split(";")[0];
+  let res = await put({ cookie: cookieA });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).recording.durationSec, 42);
+
+  // Bad type rejected.
+  res = await worker.fetch(req("/api/recordings/2026-12-17", { method: "PUT",
+    headers: { "content-type": "text/plain", cookie: cookieA }, body: audio }), e);
+  assert.equal(res.status, 400);
+
+  // Meta shows in episode detail for owner of the recording only.
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: { cookie: cookieA } }), e);
+  assert.equal((await res.json()).recording.durationSec, 42);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { "cf-access-authenticated-user-email": "b@example.com" } }), e);
+  assert.equal((await res.json()).recording, null);
+
+  // B cannot fetch A's audio; A can.
+  res = await worker.fetch(req("/api/recordings/2026-12-17",
+    { headers: { "cf-access-authenticated-user-email": "b@example.com" } }), e);
+  assert.equal(res.status, 404);
+  res = await worker.fetch(req("/api/recordings/2026-12-17", { headers: { cookie: cookieA } }), e);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "audio/webm");
+
+  // Review queue carries the recording meta for A.
+  res = await worker.fetch(req("/api/reviews?today=2026-12-20", { headers: { cookie: cookieA } }), e);
+  assert.equal((await res.json()).due[0].recording.durationSec, 42);
+
+  // Re-record replaces; delete removes.
+  await worker.fetch(req("/api/recordings/2026-12-17?duration=55", { method: "PUT",
+    headers: { "content-type": "audio/mp4", cookie: cookieA },
+    body: new Uint8Array([9, 9]) }), e);
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: { cookie: cookieA } }), e);
+  assert.equal((await res.json()).recording.durationSec, 55);
+  await worker.fetch(req("/api/recordings/2026-12-17",
+    { method: "DELETE", headers: { cookie: cookieA } }), e);
+  res = await worker.fetch(req("/api/recordings/2026-12-17", { headers: { cookie: cookieA } }), e);
+  assert.equal(res.status, 404);
 });

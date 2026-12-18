@@ -570,3 +570,14 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
 }
 .review-card .field-label{display:block;margin-top:16px;font-size:13.5px;color:var(--muted);font-weight:650}
 .review-card .meta,.rev-now{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+
+/* 録音 */
+.recorder{margin:26px 0;padding:20px 22px;border-radius:var(--r-md);background:var(--bg2)}
+.recorder .section-title{margin-top:0}
+.rec-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+#rec-btn.recording{background:var(--bad)}
+.rec-time{font-variant-numeric:tabular-nums;color:var(--muted);min-width:3.2em}
+.rec-msg{color:var(--muted);font-size:14.5px;line-height:1.6;margin:10px 0 0}
+.rec-play{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
+.rec-play audio{max-width:100%;height:40px}
+.rec-play .meta{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
