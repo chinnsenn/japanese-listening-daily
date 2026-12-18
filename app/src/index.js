@@ -361,7 +361,8 @@ async function handleApi(request, env, url) {
       uncertainWords = results.map(uncertainView);
     }
     return json(
-      { episode: episodeDetail(row, email, env), loggedIn, email, progress, uncertainWords,
+      { episode: episodeDetail(row, email, env), loggedIn, email,
+        isOwner: Boolean(email) && email === ownerEmail(env), progress, uncertainWords,
         recording: await recordingMeta(env, email, date) },
       200,
       loggedIn ? NO_STORE : PUBLIC_CACHE,

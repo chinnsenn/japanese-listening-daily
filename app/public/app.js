@@ -567,6 +567,7 @@ async function renderEpisode(date) {
   if (data.email) userEmail = data.email;
   renderAuth();
   current = {
+    isOwner: Boolean(data.isOwner),
     episode: data.episode,
     progress: data.progress || defaultProgress(),
     uncertainWords: data.uncertainWords || [],
@@ -585,14 +586,17 @@ async function renderEpisode(date) {
   while (missed.length < 3) missed.push("");
   const dis = loggedIn ? "" : "disabled";
 
-  const transcriptBlock = (ep.transcriptText || ep.transcriptUrl) ? `
+  const transcriptBlock = `
     <details>
       <summary>スクリプトで確認する（聞き終わってから開いてください）</summary>
+      ${!ep.transcriptText ? `<p>${loggedIn
+        ? "このアカウントではスクリプトは表示されません。スクリプトは站長のメールアドレスでログインしたときだけ見えます。"
+        : "ログインするとスクリプトが見えます（站長のメールアドレスだけです）。"}</p>` : ""}
       ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色いところが今日の区間です。時間を押すと、その文から再生します。もう一度押すと止まります。</p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
         : ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
       ${ep.transcriptLocator ? `<p>${esc(ep.transcriptLocator)}</p>` : ""}
       ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ確認してください。全部書き写さなくて大丈夫です。</p>` : ""}
-    </details>` : "";
+    </details>`;
 
   app.innerHTML = `
   <div class="wrap view-in">
