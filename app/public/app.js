@@ -1569,7 +1569,7 @@ function aiRenderMessages() {
   const box = document.getElementById("ai-messages");
   const hist = aiHistory();
   box.innerHTML = hist.length ? hist.map((m) =>
-    `<div class="ai-msg ${m.role}"><span class="ai-msg-who">${m.role === "user" ? "あなた" : "AI"}</span><div class="ai-msg-body">${esc(m.content).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div></div>`).join("")
+    `<div class="ai-msg ${m.role}"><span class="ai-msg-who">${m.role === "user" ? "あなた" : "AI"}</span><div class="ai-msg-body">${m.content === "…" ? '<span class="ai-thinking" aria-label="考えています"><i></i><i></i><i></i></span>' : esc(m.content).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div></div>`).join("")
     : `<p class="ai-empty">分からない文や言葉を聞いてください。上のボタンからでも大丈夫です。</p>`;
   box.scrollTop = box.scrollHeight;
 }
@@ -1613,6 +1613,7 @@ async function aiOpen() {
 function aiClose() {
   document.getElementById("ai-panel").hidden = true;
   document.body.classList.remove("ai-open");
+  document.getElementById("ai-open-btn")?.focus(); // 閉じたら開いたボタンへ焦点を戻す（009）
 }
 async function aiSend(text) {
   const question = String(text || "").trim();

@@ -530,8 +530,9 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
 .tline.in-seg{background:rgba(255,204,0,.18)}
 .tline.out-seg{opacity:.45}
 .tline.now{outline:2px solid rgba(255,149,0,.7);opacity:1}
-.tstamp{flex:0 0 auto;align-self:flex-start;margin-top:4px;font:600 13px/1.4 ui-monospace,monospace;color:#0066cc;background:rgba(0,102,204,.08);border:0;border-radius:999px;padding:3px 9px;cursor:pointer;min-height:28px}
-@media (prefers-color-scheme:dark){.tline.in-seg{background:rgba(255,204,0,.14)}.tstamp{color:#66aaff}}
+.tstamp{flex:0 0 auto;align-self:flex-start;margin-top:4px;font:600 13px/1.4 ui-monospace,monospace;color:#0066cc;background:rgba(0,102,204,.08);border:0;border-radius:999px;padding:3px 9px;cursor:pointer;min-height:32px;font-variant-numeric:tabular-nums}
+:root[data-theme="dark"] .tline.in-seg{background:rgba(255,204,0,.14)}
+:root[data-theme="dark"] .tstamp{color:#66aaff;background:rgba(102,170,255,.12)}
 
 /* 復習キュー */
 .review-entry{display:block;width:100%;text-align:left;margin-top:26px;padding:16px 18px;
@@ -649,3 +650,18 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
 .frame-quick-orig{margin-top:10px;padding:12px 16px;background:var(--card)}
 .frame-quick-orig summary{font-size:14.5px;color:var(--blue)}
 .frame-quick-orig .frame-orig{margin:10px 0 2px}
+
+/* kubai 全站再審 S 級（2026-12-18） */
+body.ai-open{overflow:hidden}
+.toast{z-index:70} /* AI パネル(z60)より上：保存通知が隠れない */
+.ai-close{width:44px;height:44px}
+@media (hover:hover){.pb-btn:hover{background:var(--bg2)}.pb-play:hover,.pb-btn.on:hover{background:var(--btn-hover)}}
+#rec-btn{min-width:13.5em} /* 録音開始/停止/再録音で幅が跳ねない（028） */
+#rec-btn.recording{animation:rec-pulse 1.6s var(--ease-in-out) infinite}
+@keyframes rec-pulse{50%{opacity:.72}}
+.ai-thinking{display:inline-flex;gap:5px;padding:4px 0}
+.ai-thinking i{width:7px;height:7px;border-radius:99px;background:var(--muted);animation:ai-dot 1.2s var(--ease-in-out) infinite}
+.ai-thinking i:nth-child(2){animation-delay:.15s}.ai-thinking i:nth-child(3){animation-delay:.3s}
+@keyframes ai-dot{0%,60%,100%{transform:none;opacity:.45}30%{transform:translateY(-4px);opacity:1}}
+@media (max-width:880px){.tstamp{min-height:44px;padding:8px 12px}.tline{padding:2px 6px}}
+@media (prefers-reduced-motion:reduce){#rec-btn.recording,.ai-thinking i{animation:none}}
