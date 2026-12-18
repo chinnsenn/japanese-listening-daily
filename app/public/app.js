@@ -5,7 +5,7 @@ const authArea = document.getElementById("auth-area");
 const bottombar = document.getElementById("bottombar");
 const playerbar = document.getElementById("playerbar");
 let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
-let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null; // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
+let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null, pendingLine = null; // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
 function pbSeek(t, play) {
@@ -79,6 +79,7 @@ function setupPlayer(ep) {
     if (ytPlayer && ytReady && holder && holder.tagName === "IFRAME") {
       if (segVideoId !== ep.videoId) { segVideoId = ep.videoId; ytPlayer.cueVideoById({ videoId: ep.videoId, startSeconds: segStart, endSeconds: segEnd }); }
       else { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segStart, true); } catch {} }
+      applyPendingLine();
       return;
     }
     segVideoId = ep.videoId; ytReady = false;
@@ -86,7 +87,7 @@ function setupPlayer(ep) {
       host: "https://www.youtube-nocookie.com",
       videoId: ep.videoId,
       playerVars: { start: segStart, end: segEnd, rel: 0, cc_load_policy: 0, playsinline: 1 },
-      events: { onReady: (e) => { ytReady = true; try { e.target.unloadModule("captions"); e.target.setPlaybackRate(pbRate); } catch {} pbUpdate(); },
+      events: { onReady: (e) => { ytReady = true; applyPendingLine(); try { e.target.unloadModule("captions"); e.target.setPlaybackRate(pbRate); } catch {} pbUpdate(); },
                 onStateChange: pbUpdate },
     });
   };
@@ -94,6 +95,14 @@ function setupPlayer(ep) {
   else { window.onYouTubeIframeAPIReady = init;
     if (!document.getElementById("yt-api")) { const sc = document.createElement("script"); sc.id = "yt-api"; sc.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(sc); } }
   clearInterval(pbTimer); pbTimer = setInterval(pbUpdate, 200);
+}
+function applyPendingLine() {
+  if (!pendingLine || !ytPlayer || !ytReady) return;
+  const { t, next } = pendingLine; pendingLine = null;
+  let tries = 0;
+  const go = () => { try { ytPlayer.seekTo(t, true); ytPlayer.playVideo(); } catch {}
+    if (++tries < 6 && Math.abs(pbNow() - t) > 2) setTimeout(go, 400); };
+  freeUntil = next; setTimeout(go, 350);
 }
 function togglePlay() {
   if (!ytPlayer || !ytReady) return;
@@ -454,6 +463,7 @@ function showView(view, arg) {
   if (view !== "today") playerbar.hidden = true;
   clearInterval(timerId);
   if (view === "today") renderEpisode(arg);
+  else if (view === "review") renderReviews();
   else if (view === "calendar") renderCalendar(arg);
   else if (view === "history") renderHistory();
   else if (view === "words") renderWords();
@@ -591,6 +601,7 @@ async function renderEpisode(date) {
       <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}</p>
       ${ep.whyText ? `<p class="why" lang="zh">${esc(ep.whyText)}</p>` : ""}
       ${loggedIn ? "" : `<p class="why">今は見るだけです。ログインすると、答えと記録があなたのメールアドレスに保存されます。ほかの人には見えません。</p>`}
+      <div id="review-entry"></div>
       <div class="budget">
         <h3>今日の時間の目安</h3>
         ${STEPS.map((s) => `<div class="budget-row"><span>${s.name}</span><b>${s.min}</b></div>`).join("")}
@@ -735,6 +746,7 @@ async function renderEpisode(date) {
   setupPlayer(ep);
   goStep(0);
   if (current.checked) markAnswers(false);
+  loadReviewEntry();
 }
 
 function renderQuestions() {
@@ -944,6 +956,188 @@ function bindEpisodeEvents() {
     };
   }
 }
+
+// ---- 復習キュー：3日後と7日後にフレームと原音が戻ってくる ----
+let revState = null; // { data, activeKey, drafts: Map }
+function reviewKey(d) { return `${d.date}:${d.offsetDays}`; }
+
+async function loadReviewEntry() {
+  const slot = document.getElementById("review-entry");
+  if (!slot) return;
+  let data;
+  try { data = await api(`/api/reviews?today=${todayStr()}`); } catch { return; }
+  if (!slot.isConnected) return;
+  if (data.due.length) {
+    const late = data.due.filter((d) => d.overdueDays > 0).length;
+    slot.innerHTML = `<button type="button" class="review-entry due" id="review-entry-btn">
+      <span class="review-entry-title">復習が${data.due.length}回分あります</span>
+      <span class="review-entry-sub">約2分です。フレームと原音だけです。${late ? `遅れているものが${late}回分あります。` : ""}</span>
+      <span class="review-entry-go">復習する →</span></button>`;
+  } else if (data.nextDueDate) {
+    slot.innerHTML = `<button type="button" class="review-entry" id="review-entry-btn">
+      <span class="review-entry-title">復習</span>
+      <span class="review-entry-sub">次は${fmtDate(data.nextDueDate)}です。今日はありません。</span></button>`;
+  } else {
+    slot.innerHTML = "";
+    return;
+  }
+  document.getElementById("review-entry-btn").onclick = () => showView("review");
+}
+
+function collectRevDrafts() {
+  if (!revState) return;
+  app.querySelectorAll(".rev-sentence").forEach((el) => {
+    const key = el.dataset.key;
+    const arr = revState.drafts.get(key) || [];
+    arr[Number(el.dataset.i)] = el.value;
+    revState.drafts.set(key, arr);
+  });
+}
+
+async function renderReviews() {
+  app.innerHTML = skeletonSheet(3);
+  let data;
+  try {
+    data = await api(`/api/reviews?today=${todayStr()}`);
+  } catch (err) {
+    app.innerHTML = errorState(err, "rev-retry");
+    bindEmptyActions(renderReviews);
+    return;
+  }
+  loggedIn = data.loggedIn;
+  revState = { data, activeKey: data.due.length ? reviewKey(data.due[0]) : null,
+    drafts: new Map(data.due.map((d) => [reviewKey(d), [...(d.sentences || [])]])) };
+  drawReviews();
+}
+
+function drawReviews() {
+  const { data } = revState;
+  if (!data.due.length) {
+    playerbar.hidden = true;
+    app.innerHTML = `<div class="sheet view-in"><h2>復習</h2>
+      ${emptyState("復", "今日の復習はありません",
+        data.nextDueDate ? `次は${fmtDate(data.nextDueDate)}です。その日に、フレームと原音が戻ってきます。`
+          : "練習が終わると、3日後と7日後にここへ戻ってきます。",
+        `<button type="button" class="btn" data-go-today>今日の練習へ</button>`)}
+      ${data.upcoming.length ? `<h3 class="section-title">これからの復習</h3>
+        ${data.upcoming.map((u) => `<div class="history-item">
+          <p class="meta">${fmtDate(u.dueDate)}・第${u.issueNo}回・${u.round}回目</p>
+          <p class="jp"><b>${esc(u.title)}</b></p></div>`).join("")}` : ""}
+    </div>`;
+    bindEmptyActions(null);
+    return;
+  }
+  const active = data.due.find((d) => reviewKey(d) === revState.activeKey) || data.due[0];
+  revState.activeKey = reviewKey(active);
+  app.innerHTML = `
+  <div class="sheet view-in">
+    <h2>復習</h2>
+    <p class="lede rev-lede">約2分です。フレームを見て、原音を聞いて、自分の文を1つ言ってください。書いても大丈夫です。</p>
+    ${loggedIn ? "" : `<p class="caption-note">今は見るだけです。ログインすると、終わった記録と自分の文が保存されます。<button type="button" class="replay" data-go-login>ログイン</button></p>`}
+    <div class="player rev-player"><div id="player"></div></div>
+    <p class="meta rev-now">今の音声：第${active.issueNo}回 ${esc(active.title)}・区間 ${esc(active.segmentLabel)}</p>
+    ${data.due.map((d) => {
+      const key = reviewKey(d);
+      const drafts = revState.drafts.get(key) || [];
+      const words = [...(d.missedWords || []),
+        ...(d.uncertainWords || []).map((w) => w.heardText)];
+      return `<section class="review-card${key === revState.activeKey ? " active" : ""}" data-key="${key}">
+      <p class="meta">第${d.issueNo}回・${fmtDate(d.date)}・${esc(d.channel)}・復習${d.round}回目
+        ${d.overdueDays > 0 ? `<span class="due-badge late">遅れ ${d.overdueDays}日</span>`
+          : `<span class="due-badge">今日</span>`}</p>
+      <h3 class="jp rev-title">${esc(d.title)}</h3>
+      ${d.expressions.map((e, i) => `
+      <div class="frame rev-frame">
+        <span class="frame-no">FRAME ${i + 1}</span>
+        <p class="frame-text jp">${frameHtml(e.text)}</p>
+        <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
+        <div class="rev-actions">
+          ${typeof e.originalT === "number" ? `<button type="button" class="replay rev-tstamp"
+            data-key="${key}" data-t="${e.originalT}" data-next="${e.originalNext || e.originalT + 15}"
+            aria-label="原音を聞く ${fmtClock(e.originalT)}">▶ 原音 ${fmtClock(e.originalT)}</button>` : ""}
+        </div>
+        <details class="rev-details">
+          <summary>元の文と新しい文を見る</summary>
+          ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
+          ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p>
+            <ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
+        </details>
+        <label class="field-label" for="rev-s-${key}-${i}">自分の文（声に出してから書いてください）</label>
+        <input type="text" class="rev-sentence jp" id="rev-s-${key}-${i}" data-key="${key}" data-i="${i}"
+          value="${esc(drafts[i] || "")}" placeholder="このフレームで自分のことを言ってください">
+      </div>`).join("")}
+      ${words.length ? `<h4 class="section-title">止まった言葉</h4>
+        <p class="rev-words">${words.map((w) => `<span class="jp">${esc(w)}</span>`).join("")}</p>` : ""}
+      <div class="rev-complete-row">
+        <button type="button" class="btn rev-complete" data-key="${key}" ${loggedIn ? "" : "disabled"}>
+          この復習が終わりました</button>
+        <span class="save-state rev-msg" aria-live="polite"></span>
+      </div>
+    </section>`;
+    }).join("")}
+    ${data.nextDueDate ? `<p class="hint">次の復習は${fmtDate(data.nextDueDate)}です。</p>` : ""}
+  </div>`;
+  bindEmptyActions(null);
+  setupPlayer(active);
+  app.querySelectorAll(".rev-tstamp").forEach((btn) => {
+    btn.onclick = () => {
+      const t = Number(btn.dataset.t), next = Number(btn.dataset.next) || t + 15;
+      if (btn.dataset.key !== revState.activeKey) {
+        collectRevDrafts();
+        revState.activeKey = btn.dataset.key;
+        pendingLine = { t, next };
+        drawReviews();
+        return;
+      }
+      if (!ytPlayer || !ytReady) { pendingLine = { t, next }; return; }
+      const state = ytPlayer.getPlayerState(); const now = pbNow();
+      if (state === 1 && now >= t && now < next) { ytPlayer.pauseVideo(); freeUntil = null; return; }
+      clearAB(); freeUntil = next;
+      try { ytPlayer.seekTo(t, true); ytPlayer.playVideo(); } catch {}
+    };
+  });
+  let draftTimer = null;
+  app.querySelectorAll(".rev-sentence").forEach((el) => {
+    el.oninput = () => {
+      collectRevDrafts();
+      if (!loggedIn) return;
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(async () => {
+        const d = revState.data.due.find((x) => reviewKey(x) === el.dataset.key);
+        if (!d) return;
+        try {
+          await api(`/api/reviews/${d.date}/${d.offsetDays}`, { method: "PUT",
+            body: JSON.stringify({ today: todayStr(),
+              sentences: revState.drafts.get(el.dataset.key) || [] }) });
+        } catch { /* 下書き保存の失敗は完了時に再送される */ }
+      }, 800);
+    };
+  });
+  app.querySelectorAll(".rev-complete").forEach((btn) => {
+    btn.onclick = async () => {
+      collectRevDrafts();
+      const d = revState.data.due.find((x) => reviewKey(x) === btn.dataset.key);
+      if (!d) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/reviews/${d.date}/${d.offsetDays}/complete`, { method: "POST",
+          body: JSON.stringify({ today: todayStr(),
+            sentences: revState.drafts.get(btn.dataset.key) || [] }) });
+        revState.data.due = revState.data.due.filter((x) => reviewKey(x) !== btn.dataset.key);
+        if (revState.activeKey === btn.dataset.key) {
+          revState.activeKey = revState.data.due.length ? reviewKey(revState.data.due[0]) : null;
+        }
+        showToast("✓ 復習が終わりました");
+        drawReviews();
+      } catch (err) {
+        btn.disabled = false;
+        const msg = btn.closest(".review-card")?.querySelector(".rev-msg");
+        if (msg) msg.textContent = `保存できませんでした：${err.message}`;
+      }
+    };
+  });
+}
+
 
 async function renderCalendar(monthArg) {
   const now = new Date();

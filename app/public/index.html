@@ -24,13 +24,14 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=15">
+<link rel="stylesheet" href="/styles.css?v=16">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
   <div class="logo"><span class="mark">精聴<b>ノート</b></span><small>DAILY LISTENING</small></div>
   <nav class="views" aria-label="画面の切り替え">
     <button type="button" data-view="today" class="tab on">今日の練習</button>
+    <button type="button" data-view="review" class="tab">復習</button>
     <button type="button" data-view="calendar" class="tab">カレンダー</button>
     <button type="button" data-view="history" class="tab">これまでの回</button>
     <button type="button" data-view="words" class="tab">聞き取れなかった言葉</button>
@@ -84,11 +85,12 @@
 
 <nav class="tabbar" aria-label="画面の切り替え">
   <button type="button" data-view="today" class="tab on"><span class="glyph">◎</span>今日</button>
+  <button type="button" data-view="review" class="tab"><span class="glyph">復</span>復習</button>
   <button type="button" data-view="calendar" class="tab"><span class="glyph">▦</span>カレンダー</button>
   <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>これまで</button>
   <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>言葉</button>
 </nav>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=15"></script>
+<script src="/app.js?v=16"></script>
 </body>
 </html>

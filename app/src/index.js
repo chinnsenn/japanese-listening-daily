@@ -214,6 +214,50 @@ function uncertainView(row) {
   };
 }
 
+
+// ---- review queue: each episode returns 3 and 7 days after its date ----
+const REVIEW_OFFSETS = [3, 7];
+function addDays(date, n) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function diffDays(a, b) { // a - b in whole days
+  return Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000);
+}
+function jstToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+}
+// Find where a frame's original sentence sits in the timestamped transcript.
+// Only the timestamp leaves the server; transcript text stays owner-only.
+function originalTiming(row, expr) {
+  if (typeof expr?.originalT === "number") {
+    return { originalT: expr.originalT, originalNext: expr.originalNext || expr.originalT + 15 };
+  }
+  let lines = [];
+  try { lines = JSON.parse(row.transcript_text || "{}").lines || []; } catch { /* legacy text */ }
+  const norm = (x) => String(x || "").replace(/[\s、。！？!?「」『』・…ー]/g, "");
+  const target = norm(expr?.original);
+  if (!target || !lines.length) return {};
+  let best = -1, bestScore = 0;
+  lines.forEach((l, i) => {
+    const t = norm(l.text);
+    if (!t) return;
+    let score = 0;
+    if (t.includes(target) || target.includes(t)) score = Math.min(t.length, target.length);
+    else { // longest common substring, cheap for short sentences
+      for (let a = 0; a < target.length; a++)
+        for (let b = a + 4; b <= target.length; b++)
+          if (t.includes(target.slice(a, b))) score = Math.max(score, b - a);
+    }
+    if (score > bestScore) { bestScore = score; best = i; }
+  });
+  if (best < 0 || bestScore < Math.min(6, target.length)) return {};
+  const t = Number(lines[best].t) || 0;
+  const next = lines[best + 1] ? Number(lines[best + 1].t) : t + 15;
+  return { originalT: t, originalNext: next > t ? next : t + 15 };
+}
+
 async function getEpisodeRow(env, date, email = "") {
   return env.DB.prepare(
     `SELECT e.*, p.status AS status FROM episodes e
@@ -404,6 +448,82 @@ async function handleApi(request, env, url) {
     await env.DB.prepare("DELETE FROM uncertain_words WHERE id = ? AND user_email = ?")
       .bind(Number(uncertainMatch[1]), email).run();
     return json({ ok: true });
+  }
+
+
+  if (path === "/api/reviews" && method === "GET") {
+    const todayParam = url.searchParams.get("today") || "";
+    const today = DATE_RE.test(todayParam) ? todayParam : jstToday();
+    const { results: eps } = await env.DB.prepare(
+      `SELECT e.*, p.status AS status, p.missed_words_text AS missed_words_text
+       FROM episodes e
+       LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
+       ORDER BY e.date ASC`,
+    ).bind(email || "").all();
+    let reviewRows = [], uncertainRows = [];
+    if (email) {
+      ({ results: reviewRows } = await env.DB.prepare(
+        "SELECT * FROM reviews WHERE user_email = ?").bind(email).all());
+      ({ results: uncertainRows } = await env.DB.prepare(
+        `SELECT u.*, e.date AS date FROM uncertain_words u
+         JOIN episodes e ON e.id = u.episode_id
+         WHERE u.user_email = ? ORDER BY u.created_at ASC, u.id ASC`,
+      ).bind(email).all());
+    }
+    const reviewByKey = new Map(reviewRows.map((r) => [`${r.episode_id}:${r.offset_days}`, r]));
+    const due = [], upcoming = [];
+    for (const row of eps) {
+      REVIEW_OFFSETS.forEach((offset, i) => {
+        const dueDate = addDays(row.date, offset);
+        const rec = reviewByKey.get(`${row.id}:${offset}`);
+        if (rec?.done_at) return;
+        if (dueDate > today) {
+          upcoming.push({ date: row.date, issueNo: row.issue_no, title: row.title,
+            round: i + 1, offsetDays: offset, dueDate });
+          return;
+        }
+        due.push({
+          ...episodeSummary(row),
+          round: i + 1, offsetDays: offset, dueDate,
+          overdueDays: diffDays(today, dueDate),
+          expressions: parseJsonField(row.expressions_json, [])
+            .map((e) => ({ ...e, ...originalTiming(row, e) })),
+          missedWords: String(row.missed_words_text || "").split("\n")
+            .map((x) => x.trim()).filter(Boolean),
+          uncertainWords: uncertainRows.filter((u) => u.episode_id === row.id).map(uncertainView),
+          sentences: rec ? parseJsonField(rec.sentences_json, []) : [],
+        });
+      });
+    }
+    due.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.date.localeCompare(b.date));
+    upcoming.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    return json({ today, loggedIn: Boolean(email), due,
+      nextDueDate: upcoming[0]?.dueDate || null, upcoming: upcoming.slice(0, 6) },
+      200, email ? NO_STORE : PUBLIC_CACHE, { vary: "cookie" });
+  }
+
+  const reviewMatch = path.match(/^\/api\/reviews\/(\d{4}-\d{2}-\d{2})\/(3|7)(\/complete)?$/);
+  if (reviewMatch && (method === "PUT" || method === "POST")) {
+    if (!email) return error("ログインすると保存できます。", 401);
+    const [, date, offsetStr, complete] = reviewMatch;
+    const offset = Number(offsetStr);
+    const body = await readJson(request) || {};
+    const today = DATE_RE.test(body.today || "") ? body.today : jstToday();
+    if (addDays(date, offset) > today) return error("この復習は、まだ日が来ていません。");
+    const row = await getEpisodeRow(env, date, email);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
+    const sentences = Array.isArray(body.sentences)
+      ? body.sentences.slice(0, 6).map((x) => String(x || "").slice(0, 500)) : [];
+    await env.DB.prepare(
+      `INSERT INTO reviews (episode_id, user_email, offset_days, due_date,
+         sentences_json, done_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ${complete ? "datetime('now')" : "NULL"}, datetime('now'))
+       ON CONFLICT(episode_id, user_email, offset_days) DO UPDATE SET
+         sentences_json=excluded.sentences_json,
+         done_at=${complete ? "COALESCE(reviews.done_at, datetime('now'))" : "reviews.done_at"},
+         updated_at=datetime('now')`,
+    ).bind(row.id, email, offset, addDays(date, offset), JSON.stringify(sentences)).run();
+    return json({ ok: true, done: Boolean(complete) });
   }
 
   if (path === "/api/admin/episodes" && method === "POST") {

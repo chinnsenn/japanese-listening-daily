@@ -7,6 +7,7 @@ function makeDb() {
   const episodes = [];
   const progress = new Map();
   const uncertain = [];
+  const reviews = new Map();
   let nextEpisodeId = 1;
   let nextUncertainId = 1;
 
@@ -30,6 +31,15 @@ function makeDb() {
         throw new Error(`mock first() unhandled: ${s}`);
       },
       async all() {
+        if (s.includes("FROM reviews WHERE user_email")) {
+          return { results: [...reviews.values()].filter((r) => r.user_email === args[0]) };
+        }
+        if (s.includes("missed_words_text AS missed_words_text")) {
+          return { results: [...episodes].sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({
+            ...withStatus(r, args[0]),
+            missed_words_text: progress.get(`${r.id}:${args[0]}`)?.missed_words_text || "",
+          })) };
+        }
         if (s.includes("FROM episodes e") && s.includes("ORDER BY e.date DESC")) {
           return { results: [...episodes].sort((a, b) => b.date.localeCompare(a.date)).map((r) => withStatus(r, args[0])) };
         }
@@ -87,6 +97,15 @@ function makeDb() {
             status, notes, updated_at: "now" });
           return { meta: {} };
         }
+        if (s.startsWith("INSERT INTO reviews")) {
+          const [episode_id, user_email, offset_days, due_date, sentences_json] = args;
+          const key = `${episode_id}:${user_email}:${offset_days}`;
+          const prev = reviews.get(key);
+          const complete = s.includes("COALESCE(reviews.done_at");
+          reviews.set(key, { episode_id, user_email, offset_days, due_date, sentences_json,
+            done_at: complete ? (prev?.done_at || "now") : (prev?.done_at || null) });
+          return { meta: {} };
+        }
         if (s.startsWith("INSERT INTO uncertain_words")) {
           const [episode_id, user_email, heard_text, context] = args;
           const row = { id: nextUncertainId++, episode_id, user_email, heard_text, context,
@@ -112,7 +131,7 @@ function makeDb() {
     return stmt;
   }
 
-  return { prepare, _state: { episodes, progress, uncertain } };
+  return { prepare, _state: { episodes, progress, uncertain, reviews } };
 }
 
 const env = () => ({
@@ -363,4 +382,68 @@ test("studyNotes round-trip publicly and survive rewrite without them", async ()
   res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
   data = await res.json();
   assert.deepEqual(data.episode.studyNotes, studyNotes);
+});
+
+test("review queue: due at +3/+7 days, overdue stays, per-user completion", async () => {
+  const e = env();
+  const body = { ...episodeBody,
+    expressions: [{ text: "○○の経験がなかったので", meaning: "因为没有经验",
+      original: "会社員の経験がなかったので", examples: ["例文です。"] }],
+    transcriptLines: [{ t: 295, text: "会社員の経験がなかったので、最初はカフェで働きました。" },
+      { t: 305, text: "次の文です。" }] };
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", body,
+    { authorization: "Bearer test-admin" }), e);
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, date: "2026-12-20", issueNo: 4 },
+    { authorization: "Bearer test-admin" }), e);
+
+  // Day +2: nothing due, next due is 12-20 (12-17 + 3).
+  let res = await worker.fetch(req("/api/reviews?today=2026-12-19"), e);
+  let data = await res.json();
+  assert.equal(data.due.length, 0);
+  assert.equal(data.nextDueDate, "2026-12-20");
+
+  // Day +3: round 1 due; original sentence timestamp resolved, no transcript leak.
+  res = await worker.fetch(req("/api/reviews?today=2026-12-20"), e);
+  const text = await res.text();
+  assert.ok(!text.includes("カフェで働きました"));
+  data = JSON.parse(text);
+  assert.equal(data.due.length, 1);
+  assert.equal(data.due[0].round, 1);
+  assert.equal(data.due[0].overdueDays, 0);
+  assert.equal(data.due[0].expressions[0].originalT, 295);
+  assert.equal(data.due[0].expressions[0].originalNext, 305);
+
+  // Anonymous cannot complete; future round rejected for logged-in user.
+  res = await worker.fetch(jsonReq("/api/reviews/2026-12-17/3/complete", "POST",
+    { today: "2026-12-20", sentences: ["文です。"] }), e);
+  assert.equal(res.status, 401);
+  const login = await worker.fetch(req("/api/login",
+    { headers: { "cf-access-authenticated-user-email": "a@example.com" } }), e);
+  const cookieA = login.headers.get("set-cookie").split(";")[0];
+  res = await worker.fetch(jsonReq("/api/reviews/2026-12-17/7/complete", "POST",
+    { today: "2026-12-20" }, { cookie: cookieA }), e);
+  assert.equal(res.status, 400);
+
+  // Draft save keeps it in queue with sentences; complete removes round 1 only.
+  await worker.fetch(jsonReq("/api/reviews/2026-12-17/3", "PUT",
+    { today: "2026-12-22", sentences: ["自分の文です。"] }, { cookie: cookieA }), e);
+  res = await worker.fetch(req("/api/reviews?today=2026-12-22", { headers: { cookie: cookieA } }), e);
+  data = await res.json();
+  assert.equal(data.due[0].overdueDays, 2); // overdue stays, marked late
+  assert.deepEqual(data.due[0].sentences, ["自分の文です。"]);
+
+  res = await worker.fetch(jsonReq("/api/reviews/2026-12-17/3/complete", "POST",
+    { today: "2026-12-22", sentences: ["自分の文です。"] }, { cookie: cookieA }), e);
+  assert.equal(res.status, 200);
+  // 12-24: round 2 of ep1 due for A; ep4 (12-20) round 1 due 12-23 also in queue.
+  res = await worker.fetch(req("/api/reviews?today=2026-12-24", { headers: { cookie: cookieA } }), e);
+  data = await res.json();
+  assert.deepEqual(data.due.map((d) => `${d.date}:${d.round}`),
+    ["2026-12-20:1", "2026-12-17:2"]);
+  // Another user still sees round 1 of ep1 (isolation).
+  res = await worker.fetch(req("/api/reviews?today=2026-12-24",
+    { headers: { "cf-access-authenticated-user-email": "b@example.com" } }), e);
+  data = await res.json();
+  assert.ok(data.due.some((d) => d.date === "2026-12-17" && d.round === 1));
 });

@@ -2,7 +2,7 @@
 
 一个简单的非静态网页应用：Cloudflare Workers + D1，已部署上线。域名 `listening.chinnsenn.com` 公开能看练习，任何人经 Cloudflare Access 邮箱登录后都能写自己的记录（按邮箱区分，互不可见），每日自动任务用管理员密钥写新一期。第 1 期已上线。
 
-它把原来的三个页面合成一个：今日の練習、カレンダー、これまでの回、聞き取れなかった言葉，四个视图在一个页面里。
+它把原来的三个页面合成一个：今日の練習、復習、カレンダー、これまでの回、聞き取れなかった言葉，五个视图在一个页面里。
 
 界面（2026-12-17 定版）：Apple.com 式——白底黑字、#f5f5f7 灰分区、蓝色药丸按钮，磨砂只留顶栏与底部导航，深色纯黑；手机底部 Tab。今日练习是五步专注流程：01 字幕なしで聞く（4分）→ 02 構造の問題（4分）→ 03 文のフレーム（3分）→ 04 自分の言葉で言う（6分，60 秒计时）→ 05 シャドーイングとメモ（3分，卡词最多 3 个），第 5 步后折叠「詳しい解説」（文型分级/常用表达/关键词）。**界面文案全日语**（简单完整句、です・ます）；只有理解脚手架保留中文：题目 explanation、框架 meaning、精读中文意思、whyText、applyText。
 
@@ -10,7 +10,8 @@
 
 - `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
 - `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
-- `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`；后两表带 `user_email`，progress 主键为 `(episode_id, user_email)`。
+- `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`、`reviews`；后三表带 `user_email`，progress 主键为 `(episode_id, user_email)`，reviews 主键为 `(episode_id, user_email, offset_days)`。
+- `migrations/004-reviews.sql` — 复习队列表（2026-12-18 已手动执行到远程 D1）。
 - `migrations/001-multi-user.sql` — 单人版升多用户的一次性迁移（已执行，旧记录归站长邮箱）。
 - `migrations/002-transcript-text.sql` — episodes 加 `transcript_text` 列（片段逐字稿，私有）。SQLite 无 ADD COLUMN IF NOT EXISTS，执行前先查 `PRAGMA table_info(episodes)`，列不存在才跑。
 - `scripts/generate-assets.mjs` — 由 `public/` 重新生成 `src/assets.generated.js`。部署的 Worker 没有 ASSETS 绑定，靠这份内嵌副本供前端；改完 `public/` 必须跑 `npm run assets` 再部署，不要手改生成文件。
@@ -55,6 +56,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `GET /api/episodes` — 全部期数摘要（含状态），按日期倒序。
 - `GET /api/episodes/:date` — 单期详情；登录时附带进度和「听出来了但意思不准」条目。仅当登录邮箱是站长本人（`OWNER_EMAIL`，默认 iamchinnsenn@gmail.com）时，响应才带 `transcriptText`（片段逐字稿）；未登录、朋友账号、列表和日历接口一律不返回该字段。
 - `GET /api/calendar?month=YYYY-MM` — 某月任务。
+- `GET /api/reviews?today=YYYY-MM-DD` — 复习队列：每期在播出后第 3 天和第 7 天到期（按 episode date 算，过期保留并标逾期天数），含框架、原句时间戳（只给时间不给逐字稿）、登录用户的生词/意思不准条目和造句草稿；无到期时给 `nextDueDate` 和 upcoming。`today` 缺省为东京日期。
 
 登录：
 
@@ -68,6 +70,8 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `GET /api/uncertain-words` — 没听懂的词汇总（两类）。
 - `POST /api/uncertain-words` — body `{ "date", "heardText", "context" }`。
 - `DELETE /api/uncertain-words/:id`
+- `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。
+- `POST /api/reviews/:date/:offset/complete` — 标记该轮复习完成（两轮分别记，幂等）。
 
 管理员（Bearer `ADMIN_TOKEN`）：
 

@@ -532,3 +532,41 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
 .tline.now{outline:2px solid rgba(255,149,0,.7);opacity:1}
 .tstamp{flex:0 0 auto;align-self:flex-start;margin-top:4px;font:600 13px/1.4 ui-monospace,monospace;color:#0066cc;background:rgba(0,102,204,.08);border:0;border-radius:999px;padding:3px 9px;cursor:pointer;min-height:28px}
 @media (prefers-color-scheme:dark){.tline.in-seg{background:rgba(255,204,0,.14)}.tstamp{color:#66aaff}}
+
+/* 復習キュー */
+.review-entry{display:block;width:100%;text-align:left;margin-top:26px;padding:16px 18px;
+  border-radius:var(--r-md);background:var(--bg2);color:var(--ink);
+  transition:background var(--dur-sm) var(--ease-out)}
+@media (hover:hover){.review-entry:hover{background:color-mix(in srgb,var(--bg2) 82%,var(--line))}}
+.review-entry.due{background:color-mix(in srgb,var(--btn) 10%,var(--bg2))}
+.review-entry-title{display:block;font-size:17px;font-weight:700}
+.review-entry-sub{display:block;margin-top:4px;color:var(--muted);font-size:14.5px;line-height:1.55}
+.review-entry-go{display:block;margin-top:8px;color:var(--blue);font-weight:650;font-size:15px}
+.rev-lede{color:var(--muted);font-size:18px;line-height:1.55;margin:0 0 22px;max-width:34em}
+.rev-player{max-width:560px;margin-bottom:10px}
+.rev-now{margin:0 0 26px}
+.review-card{border-top:1px solid var(--line);padding:26px 0 8px;margin-top:8px}
+.review-card.active .rev-title{color:var(--ink)}
+.rev-title{font-size:22px;margin:6px 0 16px;line-height:1.35}
+.due-badge{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;
+  background:color-mix(in srgb,var(--btn) 12%,transparent);color:var(--blue);
+  font-size:12.5px;font-weight:700;vertical-align:2px}
+.due-badge.late{background:color-mix(in srgb,var(--kicker) 14%,transparent);color:var(--kicker)}
+.rev-frame{margin-bottom:16px}
+.rev-actions{margin-top:10px}
+.rev-details{margin-top:12px;background:var(--card)}
+.rev-sentence{width:100%;box-sizing:border-box;margin-top:8px;padding:13px 15px;
+  border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card);
+  color:var(--ink);font-size:16.5px}
+.rev-sentence:focus{outline:2px solid var(--btn);outline-offset:1px;border-color:transparent}
+.rev-words{display:flex;flex-wrap:wrap;gap:8px}
+.rev-words span{padding:6px 13px;border-radius:999px;background:var(--bg2);font-size:15.5px}
+.rev-complete-row{display:flex;align-items:center;gap:14px;margin:20px 0 10px;flex-wrap:wrap}
+.rev-complete:disabled{opacity:.45}
+@media (max-width:880px){
+  .rev-player{max-width:none}
+  .rev-title{font-size:20px}
+  .review-entry{margin-top:20px}
+}
+.review-card .field-label{display:block;margin-top:16px;font-size:13.5px;color:var(--muted);font-weight:650}
+.review-card .meta,.rev-now{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
