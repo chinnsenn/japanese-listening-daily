@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=22">
+<link rel="stylesheet" href="/styles.css?v=23">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -108,6 +108,7 @@
     <p class="ai-key-state" id="ai-config-state" aria-live="polite"></p>
     <label class="ai-field"><span>プロンプト（AIへの最初の指示）</span>
       <textarea id="ai-prompt" rows="7"></textarea></label>
+    <p class="ai-note" id="ai-prompt-note" lang="zh" hidden>默认提示词已更新（精通中文的日本人老师、默认中文解释）。你改过的提示词已保留，想用新版点「最初のプロンプトに戻す」。</p>
     <div class="ai-settings-row">
       <button type="button" class="btn ghost" id="ai-prompt-save">プロンプトを保存する</button>
       <button type="button" class="btn ghost" id="ai-prompt-reset">最初のプロンプトに戻す</button>
@@ -129,6 +130,6 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=22"></script>
+<script src="/app.js?v=23"></script>
 </body>
 </html>

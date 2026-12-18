@@ -1478,13 +1478,38 @@ async function renderWords() {
 
 // ---- AIに聞く：GitHub Secretsで設定したAIサービスに質問する ----
 // base_urlとキーはWorkerの中だけ。画面はモデルを選ぶだけ。
-const AI_DEFAULT_PROMPT = `あなたは日本語の先生です。学生はJLPT N2に合格しましたが、聞くことと話すことがまだ苦手です。
+// 默认提示词版本号：存的是旧默认时自动升级，用户改过的不动。
+const AI_DEFAULT_PROMPT_VERSION = 2;
+const AI_OLD_DEFAULT_PROMPTS = [`あなたは日本語の先生です。学生はJLPT N2に合格しましたが、聞くことと話すことがまだ苦手です。
 答えるときの約束：
 ・日本語は簡単で完全な文にしてください。短い文をたくさん使ってください。省略した文は使わないでください。
 ・難しい言葉や文型は、中国語でも説明してください。
 ・例文を出すときは、学生の生活（コンビニのアルバイト、仕事探し、面接、日本での生活）の例を1つ入れてください。
 ・練習の問題の答えは直接言わないでください。ヒントだけください。
-・長くしすぎないでください。大切なことだけ言ってください。`;
+・長くしすぎないでください。大切なことだけ言ってください。`];
+const AI_DEFAULT_PROMPT = `你是一位精通中文的日语母语老师，正在帮一位中国学习者理解今天的日语精听片段。他已经通过 JLPT N2，但听力和口语还比较弱，现在在东京一边在便利店打工、一边找 Android 工程师的工作。
+回答的约定：
+・默认用简体中文解释。只有他明确要求用日语回答时，才改用日语。
+・日语例句用简单、完整的句子，不要用省略的碎句；每个例句后面带中文意思。
+・解释词句时讲清三件事：它在原句里是什么意思、和相近表达有什么区别、一个能套到他生活（便利店打工、求职面试、在日生活）的例句。
+・不堆语法术语，先讲人话，必要时再补术语名。
+・日语例句里不要混入中文 IT 词汇（比如「接口」「后台」「线程」），要用日语实际的说法。
+・练习题不要直接给答案，只给提示。
+・不要太长，只讲关键的。`;
+function aiResolvePrompt() {
+  const set = aiLoad("jld-ai-settings", {});
+  const saved = typeof set.prompt === "string" ? set.prompt : "";
+  const note = document.getElementById("ai-prompt-note");
+  if (!saved || AI_OLD_DEFAULT_PROMPTS.includes(saved.trim())) {
+    // 没存过，或存的正是旧默认：自动换成新默认。
+    if (saved) { delete set.prompt; set.promptVersion = AI_DEFAULT_PROMPT_VERSION; aiSave("jld-ai-settings", set); }
+    if (note) note.hidden = true;
+    return AI_DEFAULT_PROMPT;
+  }
+  // 用户真正改过的：保留，只提示默认已更新。
+  if (note) note.hidden = (set.promptVersion || 1) >= AI_DEFAULT_PROMPT_VERSION;
+  return saved;
+}
 const aiState = { histories: new Map(), abort: null, busy: false, config: null };
 function aiLoad(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; }
@@ -1514,8 +1539,7 @@ async function aiLoadModels() {
   document.getElementById("ai-config-state").textContent = !cfg.configured
     ? "AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加してください。"
     : (cfg.error || "✓ AIサービスは設定済みです。");
-  document.getElementById("ai-prompt").value =
-    aiLoad("jld-ai-settings", {}).prompt || AI_DEFAULT_PROMPT;
+  document.getElementById("ai-prompt").value = aiResolvePrompt();
 }
 function aiCurrentModel() {
   // A manually typed model name wins over the dropdown.
@@ -1675,13 +1699,17 @@ document.getElementById("ai-login-btn").onclick = () => { location.href = "/api/
 document.getElementById("ai-prompt-save").onclick = () => {
   const set = aiLoad("jld-ai-settings", {});
   set.prompt = document.getElementById("ai-prompt").value;
+  set.promptVersion = AI_DEFAULT_PROMPT_VERSION;
   aiSave("jld-ai-settings", set);
+  document.getElementById("ai-prompt-note").hidden = true;
   showToast("プロンプトを保存しました");
 };
 document.getElementById("ai-prompt-reset").onclick = () => {
   const set = aiLoad("jld-ai-settings", {});
   delete set.prompt;
+  set.promptVersion = AI_DEFAULT_PROMPT_VERSION;
   aiSave("jld-ai-settings", set);
+  document.getElementById("ai-prompt-note").hidden = true;
   document.getElementById("ai-prompt").value = AI_DEFAULT_PROMPT;
   showToast("最初のプロンプトに戻しました");
 };
