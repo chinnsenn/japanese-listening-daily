@@ -2,6 +2,7 @@
 // Public read; any email login writes own records; admin token writes episodes.
 
 import { ASSETS_MAP } from "./assets.generated.js";
+import { AI_PROVIDERS } from "./ai-providers.generated.js";
 
 const COOKIE_NAME = "jld_session";
 const SESSION_DAYS = 30;
@@ -588,11 +589,13 @@ async function handleApi(request, env, url) {
   }
 
   // ---- AI ask: proxy to the user's own OpenAI-compatible provider ----
-  // Provider/model config lives in public/ai-providers.json (public, no keys).
-  // The API key is typed in the browser, kept in localStorage there, and sent
-  // per-request in the x-ai-api-key header; this Worker forwards it to the
-  // provider the user chose and never stores or logs it. Login required so
-  // the proxy is not open to the public.
+  // Provider/model config lives in public/ai-providers.json (public, no key
+  // values; each provider names a secretName). The key normally comes from
+  // GitHub Secrets, injected by CI as a Worker secret of that name. A key
+  // typed in the browser (localStorage, x-ai-api-key header) works as a
+  // backup. The server key is only used when the request baseUrl exactly
+  // matches the config, so it can never be sent to an arbitrary address.
+  // Login required so the proxy is not open to the public.
   if (path === "/api/ai/chat" && method === "POST") {
     if (!email) return error("AIに聞くにはログインしてください。", 401);
     if (rateLimited(request, 20, `ai:${email}`)) {
@@ -630,7 +633,20 @@ async function handleApi(request, env, url) {
       clean.push({ role, content });
     }
     if (total > 40000) return error("質問が長すぎます。短くしてください。");
-    const apiKey = (request.headers.get("x-ai-api-key") || "").trim().slice(0, 500);
+    const provider = (AI_PROVIDERS.providers || [])
+      .find((x) => x.id === String(body.providerId || ""));
+    const norm = (u) => String(u || "").replace(/\/+$/, "");
+    const configMatch = Boolean(provider?.baseUrl) &&
+      norm(body.baseUrl) === norm(provider.baseUrl);
+    const secretName = provider && /^AI_KEY_[A-Z0-9_]+$/.test(provider.secretName || "")
+      ? provider.secretName : null;
+    const serverKey = configMatch && secretName ? String(env[secretName] || "") : "";
+    const apiKey = (request.headers.get("x-ai-api-key") || "").trim().slice(0, 500) || serverKey;
+    if (!apiKey) {
+      return error(secretName && configMatch
+        ? `このAIサービスのキーがまだ設定されていません。GitHubのSecretsに ${secretName} を追加して、もう一度デプロイしてください。設定でブラウザにキーを保存しても使えます。`
+        : "APIキーがまだありません。設定でブラウザにキーを保存してください。", 400);
+    }
     const upstreamUrl = `${base.toString().replace(/\/+$/, "")}/chat/completions`;
     let upstream;
     try {
@@ -638,7 +654,7 @@ async function handleApi(request, env, url) {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+          authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({ model, messages: clean, stream: Boolean(body.stream) }),
         signal: AbortSignal.timeout(120000),

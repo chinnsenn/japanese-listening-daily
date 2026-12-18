@@ -94,13 +94,16 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
     { "id": "openrouter", "name": "OpenRouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "models": ["openai/gpt-4o-mini", "anthropic/claude-sonnet-4"],
-      "defaultModel": "openai/gpt-4o-mini" }
+      "defaultModel": "openai/gpt-4o-mini",
+      "secretName": "AI_KEY_OPENROUTER" }
   ]
 }
 ```
 
 - `baseUrl` 须为 OpenAI 兼容 API 根（到 `/v1` 为止），站点请求 `{baseUrl}/chat/completions`；只允许公开 https 地址。
-- **仓库是公开的，配置文件绝不放 API key。** key 在站点面板「設定」里填，只存浏览器 localStorage（按 provider 分开），随请求头 `x-ai-api-key` 经 Worker 代理转发，Worker 不存储、不记录。面板里也可改 baseUrl、手动填模型名。
+- **仓库是公开的，配置文件绝不放 API key，只写 secret 的名字（`secretName`）。** key 本体填在 GitHub 仓库 Settings → Secrets and variables → Actions，名字与 `secretName` 一致（预置：`AI_KEY_OPENROUTER`、`AI_KEY_OPENAI`、`AI_KEY_GEMINI`、`AI_KEY_CUSTOM`，用哪个填哪个）。CI 部署后用 `wrangler secret put` 注入为 Worker secret，Worker 代理时按 provider 取。**加新 provider 时三处同步**：① `ai-providers.json` 加一条（含 `secretName`）；② `.github/workflows/deploy.yml` 的 Inject 步骤加一行 env 映射并把名字加进 for 列表；③ GitHub Secrets 加同名 key。然后 push 触发部署注入。
+- 服务端 key 只在请求 baseUrl 与配置文件完全一致时才使用，不会发到任意地址；改过 baseUrl 或用自定义地址时走浏览器备用 key。未配置 secret 时接口返回明确错误并写明要加的 secret 名。
+- 备用：面板「設定」里也可填 key，只存浏览器 localStorage（按 provider 分开），随请求头 `x-ai-api-key` 转发，Worker 不存储、不记录。面板里也可改 baseUrl、手动填模型名。
 - 内置提示词（简单完整日语 + 中文讲解、不直接给题目答案）在面板里可修改并保存到 localStorage，可一键恢复默认。
 - 仅登录用户可用（防公开滥用代理），每用户每分钟限 20 次。
 

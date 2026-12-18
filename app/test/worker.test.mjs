@@ -562,9 +562,54 @@ test("ai chat proxy: login required, key forwarded, bad urls blocked", async () 
     globalThis.fetch = async () => new Response(
       JSON.stringify({ error: { message: "bad key" } }),
       { status: 401, headers: { "content-type": "application/json" } });
-    res = await worker.fetch(jsonReq("/api/ai/chat", "POST", body, auth), e);
+    res = await worker.fetch(jsonReq("/api/ai/chat", "POST", body,
+      { ...auth, "x-ai-api-key": "sk-test-not-real" }), e);
     assert.equal(res.status, 401);
     assert.match((await res.json()).error.message, /bad key/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("ai chat: server secret from env, bound to config baseUrl", async () => {
+  const e = env();
+  e.AI_KEY_OPENROUTER = "sk-server-not-real";
+  const auth = { "cf-access-authenticated-user-email": "friend@example.com" };
+  const realFetch = globalThis.fetch;
+  let seen = null;
+  globalThis.fetch = async (url, opts) => {
+    seen = { url, opts };
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    // No browser key: Worker uses env.AI_KEY_OPENROUTER for the config URL.
+    let res = await worker.fetch(jsonReq("/api/ai/chat", "POST", {
+      providerId: "openrouter", baseUrl: "https://openrouter.ai/api/v1",
+      model: "openai/gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+    }, auth), e);
+    assert.equal(res.status, 200);
+    assert.equal(seen.opts.headers.authorization, "Bearer sk-server-not-real");
+
+    // Same provider but a different baseUrl: server key must not be sent.
+    seen = null;
+    res = await worker.fetch(jsonReq("/api/ai/chat", "POST", {
+      providerId: "openrouter", baseUrl: "https://example.com/v1",
+      model: "openai/gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+    }, auth), e);
+    assert.equal(res.status, 400);
+    assert.equal(seen, null);
+
+    // Provider whose secret is not configured: error names the secret.
+    res = await worker.fetch(jsonReq("/api/ai/chat", "POST", {
+      providerId: "openai", baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+    }, auth), e);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /AI_KEY_OPENAI/);
   } finally {
     globalThis.fetch = realFetch;
   }

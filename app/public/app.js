@@ -1523,8 +1523,8 @@ function aiRenderSettings() {
   document.getElementById("ai-api-key").value = "";
   const hasKey = Boolean(aiKeys()[prov?.id]);
   document.getElementById("ai-key-state").textContent = hasKey
-    ? "✓ このサービスのキーは保存済みです（このブラウザの中だけです）。"
-    : "このサービスのキーはまだ保存されていません。";
+    ? "✓ ブラウザにキーが保存済みです（予備です。通常はGitHubのSecretsのキーを使います）。"
+    : `通常はGitHubのSecrets（${prov?.secretName || "AI_KEY_…"}）のキーを使います。ここは予備です。`;
   document.getElementById("ai-prompt").value = set.prompt || AI_DEFAULT_PROMPT;
 }
 function aiCurrentChoice() {
@@ -1615,11 +1615,6 @@ async function aiSend(text) {
     document.getElementById("ai-settings").open = true;
     return;
   }
-  if (!c.apiKey) {
-    fail("APIキーがまだありません。設定でキーを保存してください。キーはこのブラウザの中だけに保存されます。");
-    document.getElementById("ai-settings").open = true;
-    return;
-  }
   const { text: ctx } = aiEpisodeContext();
   const messages = [
     { role: "system", content: ctx ? `${c.prompt}\n\n${ctx}` : c.prompt },
@@ -1635,8 +1630,8 @@ async function aiSend(text) {
   try {
     const res = await fetch("/api/ai/chat", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-ai-api-key": c.apiKey },
-      body: JSON.stringify({ baseUrl: c.baseUrl, model: c.model, messages, stream: true }),
+      headers: { "content-type": "application/json", ...(c.apiKey ? { "x-ai-api-key": c.apiKey } : {}) },
+      body: JSON.stringify({ providerId: c.providerId, baseUrl: c.baseUrl, model: c.model, messages, stream: true }),
       signal: aiState.abort.signal,
     });
     const type = res.headers.get("content-type") || "";
