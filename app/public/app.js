@@ -1500,21 +1500,27 @@ async function aiLoadModels() {
   const cfg = aiState.config;
   const sel = document.getElementById("ai-model");
   const saved = aiLoad("jld-ai-settings", {}).model;
-  sel.innerHTML = cfg.models.length
-    ? cfg.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
+  // Keep the configured default selectable even if /models omits it.
+  const models = cfg.defaultModel && !cfg.models.includes(cfg.defaultModel)
+    ? [cfg.defaultModel, ...cfg.models] : cfg.models;
+  sel.innerHTML = models.length
+    ? models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
     : `<option value="">（下にモデル名を書いてください）</option>`;
-  sel.value = cfg.models.includes(saved) ? saved
-    : (cfg.models.includes(cfg.defaultModel) ? cfg.defaultModel : (cfg.models[0] || ""));
-  document.getElementById("ai-model-custom-wrap").hidden = cfg.models.length > 0;
-  document.getElementById("ai-config-state").textContent = cfg.configured
-    ? "✓ AIサービスは設定済みです。"
-    : "AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加してください。";
+  sel.value = models.includes(saved) ? saved
+    : (models.includes(cfg.defaultModel) ? cfg.defaultModel : (models[0] || ""));
+  // Manual entry always available; a saved model outside the list goes there.
+  const custom = document.getElementById("ai-model-custom");
+  if (saved && !models.includes(saved)) custom.value = saved;
+  document.getElementById("ai-config-state").textContent = !cfg.configured
+    ? "AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加してください。"
+    : (cfg.error || "✓ AIサービスは設定済みです。");
   document.getElementById("ai-prompt").value =
     aiLoad("jld-ai-settings", {}).prompt || AI_DEFAULT_PROMPT;
 }
 function aiCurrentModel() {
-  return document.getElementById("ai-model").value ||
-    document.getElementById("ai-model-custom").value.trim();
+  // A manually typed model name wins over the dropdown.
+  return document.getElementById("ai-model-custom").value.trim() ||
+    document.getElementById("ai-model").value;
 }
 function aiEpisodeContext() {
   const ep = current?.episode;

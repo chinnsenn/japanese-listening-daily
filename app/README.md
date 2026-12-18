@@ -85,16 +85,16 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 
 顶栏「AIに聞く」打开面板，可就当期练习提问（快捷问题、流式回答、当期会话历史）。自动带入当期标题和句型框架；逐字稿仅站长本人登录时带入，且只发给配置的 AI 服务，界面有注明。内置提示词（简单完整日语 + 中文讲解、不直接给题目答案）在面板里可修改并保存到 localStorage，可一键恢复默认。
 
-**配置（GitHub Secrets，单 provider）**：仓库 Settings → Secrets and variables → Actions 加四个 secret，CI 部署时注入为 Worker secrets：
+**配置（GitHub Secrets，单 provider）**：仓库 Settings → Secrets and variables → Actions 加 secret（前两个必填，后两个可选），CI 部署时注入为 Worker secrets：
 
 | Secret | 必填 | 内容 |
 |---|---|---|
 | `AI_BASE_URL` | 是 | OpenAI 兼容 API 根，到 `/v1` 为止，如 `https://openrouter.ai/api/v1`（只允许公开 https） |
 | `AI_API_KEY` | 是 | 该服务的 API key |
-| `AI_MODELS` | 否 | 逗号分隔模型列表，如 `openai/gpt-4o-mini,anthropic/claude-sonnet-4`；前端下拉从这里来，请求模型必须在列表内 |
-| `AI_DEFAULT_MODEL` | 否 | 默认模型；不填用 `AI_MODELS` 第一个 |
+| `AI_MODELS` | 否 | 可选覆盖：逗号分隔模型列表，如 `openai/gpt-4o-mini,anthropic/claude-sonnet-4`。填了前端下拉用它且请求模型必须在列表内；不填则 Worker 带 key 自动请求上游 `GET {AI_BASE_URL}/models` 拉列表（缓存 5 分钟），拉取失败时面板报错并可手动输入模型名 |
+| `AI_DEFAULT_MODEL` | 否 | 默认模型；不填用模型列表第一个 |
 
-加完 secret 后 push 任意 `app/**` 改动（或 Actions 页手动 Run workflow）触发部署注入。base_url 和 key 永不下发前端：前端登录后调 `GET /api/ai/models` 只拿到模型列表和是否已配置，提问经 `POST /api/ai/chat` 由 Worker 带 key 转发。CF Access 只保护 `/api/login`，`/api/ai/*` 由 Worker 自己验 session cookie，未登录 401；每用户每分钟限 20 次。未配置时接口返回 503 并写明要加的 secret 名。
+加完 secret 后 push 任意 `app/**` 改动（或 Actions 页手动 Run workflow）触发部署注入。base_url 和 key 永不下发前端：前端登录后调 `GET /api/ai/models` 只拿到模型列表（`AI_MODELS` 覆盖优先，否则上游 `/models` 的 `data[].id`）和是否已配置，提问经 `POST /api/ai/chat` 由 Worker 带 key 转发。CF Access 只保护 `/api/login`，`/api/ai/*` 由 Worker 自己验 session cookie，未登录 401；每用户每分钟限 20 次。未配置时接口返回 503 并写明要加的 secret 名。
 
 ## 每日任务如何写新一期
 

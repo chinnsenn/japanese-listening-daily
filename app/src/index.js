@@ -275,6 +275,63 @@ async function recordingMeta(env, email, date) {
   } catch { return null; }
 }
 
+// ---- AI ask helpers ----
+// AI_MODELS (optional secret) overrides the list; otherwise the Worker asks
+// the upstream OpenAI-compatible GET {AI_BASE_URL}/models with the key.
+function aiOverrideModels(env) {
+  return [...new Set(String(env.AI_MODELS || "").split(",")
+    .map((x) => x.trim()).filter(Boolean))].slice(0, 500);
+}
+function aiBaseUrl(env) {
+  // Returns { base } or { message } for a clear 503.
+  if (!env.AI_BASE_URL || !env.AI_API_KEY) {
+    return { message: "AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加して、もう一度デプロイしてください。" };
+  }
+  let base;
+  try { base = new URL(String(env.AI_BASE_URL)); } catch {
+    return { message: "AI_BASE_URLの形が正しくありません。GitHubのSecretsを確認してください。" };
+  }
+  const host = base.hostname.toLowerCase();
+  const privateHost = host === "localhost" || host.endsWith(".local") ||
+    host.endsWith(".internal") || host === "169.254.169.254" ||
+    /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(host) ||
+    host === "::1" || host.startsWith("[::1");
+  if (base.protocol !== "https:" || privateHost || base.username || base.password) {
+    return { message: "AI_BASE_URLは、公開されているhttpsのURLにしてください。" };
+  }
+  return { base: base.toString().replace(/\/+$/, "") };
+}
+// In-isolate cache for the upstream model list (key never stored in it).
+let aiModelsCache = { base: "", models: [], expiresAt: 0 };
+async function aiFetchModels(env) {
+  const { base, message } = aiBaseUrl(env);
+  if (message) throw new Error(message);
+  const now = Date.now();
+  if (aiModelsCache.base === base && aiModelsCache.expiresAt > now) {
+    return aiModelsCache.models;
+  }
+  let upstream;
+  try {
+    upstream = await fetch(`${base}/models`, {
+      headers: { authorization: `Bearer ${env.AI_API_KEY}` },
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new Error("モデルリストを取れませんでした。AI_BASE_URLを確認するか、下にモデル名を書いてください。");
+  }
+  if (!upstream.ok) {
+    throw new Error(`モデルリストを取れませんでした（${upstream.status}）。AI_API_KEYを確認するか、下にモデル名を書いてください。`);
+  }
+  const data = await upstream.json().catch(() => null);
+  const models = [...new Set((Array.isArray(data?.data) ? data.data : [])
+    .map((m) => String(m?.id || "").trim()).filter(Boolean))].slice(0, 500);
+  if (!models.length) {
+    throw new Error("モデルリストが空でした。下にモデル名を書いてください。");
+  }
+  aiModelsCache = { base, models, expiresAt: now + 5 * 60_000 };
+  return models;
+}
+
 async function getEpisodeRow(env, date, email = "") {
   return env.DB.prepare(
     `SELECT e.*, p.status AS status FROM episodes e
@@ -595,38 +652,46 @@ async function handleApi(request, env, url) {
   // verifies the session cookie itself (currentUser above).
   if (path === "/api/ai/models" && method === "GET") {
     if (!email) return error("AIに聞くにはログインしてください。", 401);
-    const models = String(env.AI_MODELS || "").split(",")
-      .map((x) => x.trim()).filter(Boolean).slice(0, 50);
-    return json({
-      configured: Boolean(env.AI_BASE_URL && env.AI_API_KEY),
-      models,
-      defaultModel: String(env.AI_DEFAULT_MODEL || models[0] || ""),
-    });
+    const configured = Boolean(env.AI_BASE_URL && env.AI_API_KEY);
+    const override = aiOverrideModels(env);
+    if (!configured || override.length) {
+      return json({
+        configured,
+        models: override,
+        source: override.length ? "secret" : "none",
+        defaultModel: String(env.AI_DEFAULT_MODEL || override[0] || ""),
+      });
+    }
+    try {
+      const models = await aiFetchModels(env);
+      return json({
+        configured: true,
+        models,
+        source: "upstream",
+        defaultModel: String(env.AI_DEFAULT_MODEL || models[0] || ""),
+      });
+    } catch (e) {
+      // Still 200 so the panel can show the reason and offer manual entry.
+      return json({
+        configured: true,
+        models: [],
+        source: "upstream",
+        defaultModel: String(env.AI_DEFAULT_MODEL || ""),
+        error: e.message,
+      });
+    }
   }
   if (path === "/api/ai/chat" && method === "POST") {
     if (!email) return error("AIに聞くにはログインしてください。", 401);
     if (rateLimited(request, 20, `ai:${email}`)) {
       return error("AIへの質問が多すぎます。少し待ってから試してください。", 429);
     }
-    if (!env.AI_BASE_URL || !env.AI_API_KEY) {
-      return error("AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加して、もう一度デプロイしてください。", 503);
-    }
-    let base;
-    try { base = new URL(String(env.AI_BASE_URL)); } catch {
-      return error("AI_BASE_URLの形が正しくありません。GitHubのSecretsを確認してください。", 503);
-    }
-    const host = base.hostname.toLowerCase();
-    const privateHost = host === "localhost" || host.endsWith(".local") ||
-      host.endsWith(".internal") || host === "169.254.169.254" ||
-      /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(host) ||
-      host === "::1" || host.startsWith("[::1");
-    if (base.protocol !== "https:" || privateHost || base.username || base.password) {
-      return error("AI_BASE_URLは、公開されているhttpsのURLにしてください。", 503);
-    }
+    const { base, message } = aiBaseUrl(env);
+    if (message) return error(message, 503);
     const body = await readJson(request);
     if (!body) return error("リクエストの内容がJSONではありません。");
-    const allowed = String(env.AI_MODELS || "").split(",")
-      .map((x) => x.trim()).filter(Boolean);
+    // AI_MODELS set = allowlist. Unset = upstream /models list or manual name.
+    const allowed = aiOverrideModels(env);
     const model = String(body.model || env.AI_DEFAULT_MODEL || allowed[0] || "")
       .trim().slice(0, 200);
     if (!model) return error("モデルを選んでください。");
@@ -649,7 +714,7 @@ async function handleApi(request, env, url) {
       clean.push({ role, content });
     }
     if (total > 40000) return error("質問が長すぎます。短くしてください。");
-    const upstreamUrl = `${base.toString().replace(/\/+$/, "")}/chat/completions`;
+    const upstreamUrl = `${base}/chat/completions`;
     let upstream;
     try {
       upstream = await fetch(upstreamUrl, {

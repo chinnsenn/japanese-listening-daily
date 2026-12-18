@@ -583,3 +583,66 @@ test("ai ask: login required, secrets stay server-side, models listed", async ()
   res = await worker.fetch(req("/api/ai/models", { headers: auth }), bare);
   assert.equal((await res.json()).configured, false);
 });
+
+test("ai models: upstream /models when AI_MODELS unset, cached, failure allows manual", async () => {
+  const auth = { "cf-access-authenticated-user-email": "friend@example.com" };
+  const e = env();
+  e.AI_BASE_URL = "https://models.example.com/v1";
+  e.AI_API_KEY = "sk-upstream";
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  let seen = null;
+  globalThis.fetch = async (url, opts) => {
+    calls += 1;
+    seen = { url, opts };
+    return new Response(JSON.stringify({ data: [
+      { id: "model-a" }, { id: "model-b" }, { id: "model-a" }, { id: "" }, {},
+    ] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    let res = await worker.fetch(req("/api/ai/models", { headers: auth }), e);
+    assert.equal(res.status, 200);
+    const cfg = await res.json();
+    assert.equal(cfg.configured, true);
+    assert.equal(cfg.source, "upstream");
+    assert.deepEqual(cfg.models, ["model-a", "model-b"]);
+    assert.equal(cfg.defaultModel, "model-a");
+    assert.equal(seen.url, "https://models.example.com/v1/models");
+    assert.equal(seen.opts.headers.authorization, "Bearer sk-upstream");
+    assert.ok(!JSON.stringify(cfg).includes("sk-upstream"));
+
+    // Second call hits the in-isolate cache, not upstream.
+    res = await worker.fetch(req("/api/ai/models", { headers: auth }), e);
+    assert.deepEqual((await res.json()).models, ["model-a", "model-b"]);
+    assert.equal(calls, 1);
+
+    // AI_DEFAULT_MODEL wins as default.
+    e.AI_DEFAULT_MODEL = "model-b";
+    res = await worker.fetch(req("/api/ai/models", { headers: auth }), e);
+    assert.equal((await res.json()).defaultModel, "model-b");
+    delete e.AI_DEFAULT_MODEL;
+
+    // Chat with a manually typed model is allowed (no allowlist unset).
+    globalThis.fetch = async () => new Response(
+      JSON.stringify({ choices: [{ message: { content: "はい" } }] }),
+      { status: 200, headers: { "content-type": "application/json" } });
+    res = await worker.fetch(jsonReq("/api/ai/chat", "POST", {
+      model: "manual/model", messages: [{ role: "user", content: "hi" }],
+    }, auth), e);
+    assert.equal(res.status, 200);
+
+    // Upstream failure: clear error, empty list, manual entry still possible.
+    const e2 = env();
+    e2.AI_BASE_URL = "https://broken.example.com/v1";
+    e2.AI_API_KEY = "sk-bad";
+    globalThis.fetch = async () => new Response("nope", { status: 401 });
+    res = await worker.fetch(req("/api/ai/models", { headers: auth }), e2);
+    assert.equal(res.status, 200);
+    const bad = await res.json();
+    assert.deepEqual(bad.models, []);
+    assert.match(bad.error, /モデルリストを取れませんでした/);
+    assert.match(bad.error, /モデル名を書いて/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

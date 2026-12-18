@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=21">
+<link rel="stylesheet" href="/styles.css?v=22">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -103,7 +103,7 @@
   <details class="ai-settings" id="ai-settings">
     <summary>設定（モデル・プロンプト）</summary>
     <label class="ai-field"><span>モデル</span><select id="ai-model"></select></label>
-    <label class="ai-field" id="ai-model-custom-wrap" hidden><span>モデル名を書く</span>
+    <label class="ai-field" id="ai-model-custom-wrap"><span>またはモデル名を書く（書いた方が優先）</span>
       <input type="text" id="ai-model-custom" placeholder="例：gpt-4o-mini" autocomplete="off"></label>
     <p class="ai-key-state" id="ai-config-state" aria-live="polite"></p>
     <label class="ai-field"><span>プロンプト（AIへの最初の指示）</span>
@@ -112,7 +112,7 @@
       <button type="button" class="btn ghost" id="ai-prompt-save">プロンプトを保存する</button>
       <button type="button" class="btn ghost" id="ai-prompt-reset">最初のプロンプトに戻す</button>
     </div>
-    <p class="ai-note" lang="zh">AI 服务在 GitHub Secrets 里配置（AI_BASE_URL、AI_API_KEY、AI_MODELS、AI_DEFAULT_MODEL），key 不会下发到浏览器。这里只选模型和改提示词。</p>
+    <p class="ai-note" lang="zh">AI 服务在 GitHub Secrets 里配置（AI_BASE_URL、AI_API_KEY 必填；AI_MODELS、AI_DEFAULT_MODEL 可选），key 不会下发到浏览器。模型列表自动从上游 /models 获取，这里只选模型和改提示词。</p>
   </details>
   <div class="ai-quick" id="ai-quick">
     <button type="button" data-q="この文を説明してください。">この文を説明して</button>
@@ -129,6 +129,6 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=21"></script>
+<script src="/app.js?v=22"></script>
 </body>
 </html>
