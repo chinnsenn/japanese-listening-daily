@@ -118,3 +118,5 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
 npm run check   # node --check 所有 JS
 npm test        # mock D1 的路由/鉴权测试
 ```
+
+CI 验证：2026-12-18 首次自动部署验证。
