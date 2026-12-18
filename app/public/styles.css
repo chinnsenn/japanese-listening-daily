@@ -629,3 +629,12 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
   .ai-panel{width:100vw;border-left:0}
   .ai-open-btn{padding:7px 13px}
 }
+
+/* kubai 再審 S 級修正 */
+.ai-form .btn{min-width:76px}
+.ai-quick button:disabled{opacity:.45}
+.ai-messages{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.ai-messages::-webkit-scrollbar{width:6px}
+.ai-messages::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px}
+.ai-msg-body{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){.ai-panel{animation:none}}

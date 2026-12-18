@@ -1521,6 +1521,10 @@ function aiHistory() {
   if (!aiState.histories.has(key)) aiState.histories.set(key, []);
   return aiState.histories.get(key);
 }
+function aiNearBottom() {
+  const box = document.getElementById("ai-messages");
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+}
 function aiRenderMessages() {
   const box = document.getElementById("ai-messages");
   const hist = aiHistory();
@@ -1528,6 +1532,17 @@ function aiRenderMessages() {
     `<div class="ai-msg ${m.role}"><span class="ai-msg-who">${m.role === "user" ? "あなた" : "AI"}</span><div class="ai-msg-body">${esc(m.content).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div></div>`).join("")
     : `<p class="ai-empty">分からない文や言葉を聞いてください。上のボタンからでも大丈夫です。</p>`;
   box.scrollTop = box.scrollHeight;
+}
+function aiStreamUpdate(reply) {
+  const bodies = document.querySelectorAll("#ai-messages .ai-msg.assistant .ai-msg-body");
+  const el = bodies[bodies.length - 1];
+  if (!el) { aiRenderMessages(); return; }
+  const stick = aiNearBottom();
+  el.innerHTML = esc(reply.content).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  if (stick) {
+    const box = document.getElementById("ai-messages");
+    box.scrollTop = box.scrollHeight;
+  }
 }
 async function aiOpen() {
   document.getElementById("ai-panel").hidden = false;
@@ -1551,7 +1566,9 @@ async function aiOpen() {
     : "今日のタイトルとフレームを、設定したAIサービスにだけ送ります。";
   await aiLoadModels();
   aiRenderMessages();
-  document.getElementById("ai-input").focus();
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    document.getElementById("ai-input").focus();
+  }
 }
 function aiClose() {
   document.getElementById("ai-panel").hidden = true;
@@ -1581,6 +1598,7 @@ async function aiSend(text) {
   ];
   aiState.busy = true;
   aiState.abort = new AbortController();
+  document.querySelectorAll("#ai-quick button").forEach((b) => { b.disabled = true; });
   document.getElementById("ai-send").hidden = true;
   document.getElementById("ai-stop").hidden = false;
   const reply = { role: "assistant", content: "…" };
@@ -1616,7 +1634,7 @@ async function aiSend(text) {
           if (payload === "[DONE]") continue;
           try {
             const delta = JSON.parse(payload).choices?.[0]?.delta?.content;
-            if (delta) { reply.content += delta; aiRenderMessages(); }
+            if (delta) { reply.content += delta; aiStreamUpdate(reply); }
           } catch { /* keep-alive line */ }
         }
       }
@@ -1629,6 +1647,7 @@ async function aiSend(text) {
   } finally {
     aiState.busy = false;
     aiState.abort = null;
+    document.querySelectorAll("#ai-quick button").forEach((b) => { b.disabled = false; });
     document.getElementById("ai-send").hidden = false;
     document.getElementById("ai-stop").hidden = true;
     aiRenderMessages();
