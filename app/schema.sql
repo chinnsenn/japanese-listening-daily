@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   apply_text TEXT NOT NULL DEFAULT '',
   why_text TEXT NOT NULL DEFAULT '',
   study_notes_json TEXT NOT NULL DEFAULT '{"patterns":[],"expressions":[],"vocab":[]}',
+  focus_cards_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

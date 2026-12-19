@@ -162,6 +162,7 @@ function episodeDetail(row, email = "", env = {}) {
     questions: parseJsonField(row.questions_json, []),
     expressions: parseJsonField(row.expressions_json, []),
     studyNotes: parseJsonField(row.study_notes_json, { patterns: [], expressions: [], vocab: [] }),
+    focusCards: parseJsonField(row.focus_cards_json, []),
     retellText: row.retell_text || "",
     applyText: row.apply_text || "",
     whyText: row.why_text || "",
@@ -752,8 +753,8 @@ async function handleApi(request, env, url) {
       `INSERT INTO episodes (date, issue_no, channel, title, youtube_url, video_id,
          segment_start_sec, segment_end_sec, segment_label, transcript_url,
          transcript_locator, transcript_text, questions_json, expressions_json,
-         retell_text, apply_text, why_text, study_notes_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         retell_text, apply_text, why_text, study_notes_json, focus_cards_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(date) DO UPDATE SET
          issue_no=excluded.issue_no, channel=excluded.channel, title=excluded.title,
          youtube_url=excluded.youtube_url, video_id=excluded.video_id,
@@ -769,6 +770,8 @@ async function handleApi(request, env, url) {
          why_text=excluded.why_text,
          study_notes_json=CASE WHEN ? THEN excluded.study_notes_json
                                ELSE episodes.study_notes_json END,
+         focus_cards_json=CASE WHEN ? THEN excluded.focus_cards_json
+                               ELSE episodes.focus_cards_json END,
          updated_at=datetime('now')`,
     ).bind(
       body.date,
@@ -794,9 +797,17 @@ async function handleApi(request, env, url) {
       String(body.whyText || ""),
       JSON.stringify(body.studyNotes && typeof body.studyNotes === "object"
         ? body.studyNotes : { patterns: [], expressions: [], vocab: [] }).slice(0, 60000),
+      JSON.stringify(Array.isArray(body.focusCards)
+        ? body.focusCards.slice(0, 3)
+            .filter((c) => c && typeof c === "object")
+            .map((c) => ({ title: String(c.title || "").slice(0, 60),
+                           hint: String(c.hint || "").slice(0, 300),
+                           zh: String(c.zh || "").slice(0, 200) }))
+        : []).slice(0, 10000),
       // Bound last: placeholders for the CASEs in ON CONFLICT above.
       (body.transcriptText === undefined && body.transcriptLines === undefined) ? 0 : 1,
       body.studyNotes === undefined ? 0 : 1,
+      body.focusCards === undefined ? 0 : 1,
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);

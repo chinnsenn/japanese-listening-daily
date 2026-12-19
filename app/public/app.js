@@ -558,6 +558,20 @@ function setStatus(value) {
     b.classList.toggle("on", b.dataset.status === value));
 }
 
+// Step-01 focus cards: per-episode listening targets generated from the
+// segment's real structure (no spoilers). Falls back to the generic template.
+const GENERIC_FOCUS = [
+  { title: "誰が", hint: "誰が何をしましたか。する人と、される人は誰ですか。", zh: "谁对谁做了什么" },
+  { title: "否定", hint: "どこで「ない」「ません」と言いましたか。気持ちが変わったのはどこですか。", zh: "否定出现在哪里，态度在哪里转弯" },
+  { title: "理由と結果", hint: "なぜしましたか。結果はどうなりましたか。", zh: "原因和结果" },
+];
+function focusCardsHtml(ep) {
+  const cards = (Array.isArray(ep.focusCards) ? ep.focusCards : [])
+    .filter((c) => c && c.title && c.hint).slice(0, 3);
+  const list = cards.length === 3 ? cards : GENERIC_FOCUS;
+  return list.map((c) => `<div><p class="q jp">${esc(c.title)}</p><p class="jp">${esc(c.hint)}</p>${c.zh ? `<p class="focus-zh" lang="zh">${esc(c.zh)}</p>` : ""}</div>`).join("");
+}
+
 async function renderEpisode(date) {
   app.innerHTML = skeletonToday();
   bottombar.hidden = true;
@@ -652,11 +666,7 @@ async function renderEpisode(date) {
           <a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a>
         </div>
         <p class="caption-note"><b>先に字幕を消してください。</b>プレーヤーは最初、字幕が出ません。でも、YouTubeのアカウントの設定で字幕が出ることがあります。字幕が見えたら、CCを押して消してください。上の音声モードで画面を隠しても大丈夫です。</p>
-        <div class="listen-for">
-          <div><p class="q">誰が</p><p>誰が何をしましたか。する人と、される人は誰ですか。</p></div>
-          <div><p class="q">否定</p><p>どこで「ない」「ません」と言いましたか。気持ちが変わったのはどこですか。</p></div>
-          <div><p class="q">理由と結果</p><p>なぜしましたか。結果はどうなりましたか。</p></div>
-        </div>
+        <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました（分からない言葉は過ぎました）</label></li>
           <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。大体分かりました</label></li>
