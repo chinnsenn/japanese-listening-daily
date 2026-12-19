@@ -1549,7 +1549,8 @@ function aiResolvePrompt() {
   return saved;
 }
 const aiState = { histories: new Map(), abort: null, busy: false, config: null,
-  models: [], selectedModel: "", comboHi: -1, comboItems: [] };
+  models: [], selectedModel: "", comboHi: -1, comboItems: [],
+  modelsPromise: null, promptDirty: false };
 function aiLoad(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; }
   catch { return fallback; }
@@ -1559,6 +1560,10 @@ function aiSave(key, value) {
 }
 async function aiLoadModels() {
   if (!loggedIn) return;
+  if (!aiState.config) {
+    document.getElementById("ai-config-state").textContent = "モデルを読み込んでいます…";
+    document.getElementById("ai-model-now").textContent = "読み込んでいます…";
+  }
   try { aiState.config = await api("/api/ai/models"); }
   catch { aiState.config = { configured: false, models: [], defaultModel: "" }; }
   const cfg = aiState.config;
@@ -1575,7 +1580,10 @@ async function aiLoadModels() {
   document.getElementById("ai-config-state").textContent = !cfg.configured
     ? "AIがまだ設定されていません。GitHubのSecretsに AI_BASE_URL と AI_API_KEY を追加してください。"
     : (cfg.error || "✓ AIサービスは設定済みです。");
-  document.getElementById("ai-prompt").value = aiResolvePrompt();
+  if (!aiState.promptDirty) {
+    document.getElementById("ai-prompt").value = aiResolvePrompt();
+    document.getElementById("ai-prompt-save").disabled = true;
+  }
 }
 function aiCurrentModel() {
   // A manually typed model name wins over the picked one.
@@ -1685,9 +1693,36 @@ function aiStreamUpdate(reply) {
     box.scrollTop = box.scrollHeight;
   }
 }
+// 設定は歯車の二级入口：既定は会話だけ。開閉で会話の状態はそのまま残る
+function aiSetSettings(open, focusGear = false) {
+  const panel = document.getElementById("ai-panel");
+  panel.classList.toggle("settings-open", open);
+  document.getElementById("ai-settings").hidden = !open;
+  document.getElementById("ai-gear").setAttribute("aria-expanded", String(open));
+  if (!open) aiComboClose(true);
+  if (focusGear) document.getElementById("ai-gear").focus();
+}
+function aiSyncPanelChrome() {
+  document.getElementById("ai-login-note").hidden = loggedIn;
+  document.getElementById("ai-form").hidden = !loggedIn;
+  document.getElementById("ai-quick").hidden = !loggedIn;
+  document.getElementById("ai-gear").hidden = !loggedIn;
+  if (!loggedIn) aiSetSettings(false);
+  const ep = current?.episode;
+  document.getElementById("ai-sub").textContent = ep
+    ? `第${ep.issueNo}回「${ep.title}」について質問できます。`
+    : "日本語の質問ができます。";
+  const { hasTranscript } = aiEpisodeContext();
+  document.getElementById("ai-context-note").textContent = hasTranscript
+    ? "今日のタイトル、フレーム、スクリプトを、設定したAIサービスにだけ送ります。"
+    : "今日のタイトルとフレームを、設定したAIサービスにだけ送ります。";
+}
 async function aiOpen() {
   const panel = document.getElementById("ai-panel");
   panel.classList.remove("closing");
+  aiSetSettings(false); // 開くたび会話から
+  aiSyncPanelChrome(); // 028：既知の状態で先に描く。awaitの後で跳ねさせない
+  aiRenderMessages();
   panel.hidden = false;
   const scrim = document.getElementById("ai-scrim");
   scrim.hidden = false;
@@ -1698,21 +1733,11 @@ async function aiOpen() {
     loggedIn = me.loggedIn;
     if (me.email) userEmail = me.email;
   } catch { /* keep known state */ }
-  document.getElementById("ai-login-note").hidden = loggedIn;
-  document.getElementById("ai-form").hidden = !loggedIn;
-  document.getElementById("ai-quick").hidden = !loggedIn;
-  document.getElementById("ai-settings").hidden = !loggedIn;
-  const ep = current?.episode;
-  document.getElementById("ai-sub").textContent = ep
-    ? `第${ep.issueNo}回「${ep.title}」について質問できます。`
-    : "日本語の質問ができます。";
-  const { hasTranscript } = aiEpisodeContext();
-  document.getElementById("ai-context-note").textContent = hasTranscript
-    ? "今日のタイトル、フレーム、スクリプトを、設定したAIサービスにだけ送ります。"
-    : "今日のタイトルとフレームを、設定したAIサービスにだけ送ります。";
-  await aiLoadModels();
-  aiRenderMessages();
-  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+  aiSyncPanelChrome();
+  // 017：モデル取得で会話表示を待たせない。送信時に必要なら待つ
+  aiState.modelsPromise = aiLoadModels();
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches
+      && !panel.classList.contains("settings-open")) {
     document.getElementById("ai-input").focus();
   }
 }
@@ -1722,6 +1747,7 @@ function aiClose() {
   const scrim = document.getElementById("ai-scrim");
   const done = () => {
     panel.hidden = true; panel.classList.remove("closing");
+    aiSetSettings(false);
     scrim.hidden = true; scrim.classList.remove("on");
     document.body.classList.remove("ai-open");
     document.getElementById("ai-open-btn")?.focus(); // 閉じたら開いたボタンへ焦点を戻す（009）
@@ -1738,11 +1764,13 @@ async function aiSend(text) {
   const hist = aiHistory();
   hist.push({ role: "user", content: question });
   aiRenderMessages();
+  if (!aiCurrentModel() && aiState.modelsPromise) await aiState.modelsPromise;
   const model = aiCurrentModel();
   if (!model) {
-    hist.push({ role: "assistant", content: "モデルを選んでください。設定を開いてください。" });
-    document.getElementById("ai-settings").open = true;
+    hist.push({ role: "assistant", content: "モデルを選んでください。右上の歯車から設定を開いてください。" });
     aiRenderMessages();
+    aiSetSettings(true);
+    document.getElementById("ai-model-search").focus();
     return;
   }
   const set = aiLoad("jld-ai-settings", {});
@@ -1812,6 +1840,17 @@ async function aiSend(text) {
   }
 }
 document.getElementById("ai-open-btn").onclick = aiOpen;
+document.getElementById("ai-gear").onclick = () => {
+  const open = !document.getElementById("ai-panel").classList.contains("settings-open");
+  aiSetSettings(open);
+  if (open && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    document.getElementById("ai-model-search").focus();
+  }
+};
+document.getElementById("ai-prompt").addEventListener("input", () => {
+  aiState.promptDirty = true;
+  document.getElementById("ai-prompt-save").disabled = false;
+});
 document.getElementById("ai-close").onclick = aiClose;
 document.getElementById("ai-scrim").onclick = aiClose; // 009：外を押したら閉じる
 // モデル・コンボボックスの操作
@@ -1839,6 +1878,8 @@ document.getElementById("ai-prompt-save").onclick = () => {
   set.prompt = document.getElementById("ai-prompt").value;
   set.promptVersion = AI_DEFAULT_PROMPT_VERSION;
   aiSave("jld-ai-settings", set);
+  aiState.promptDirty = false;
+  document.getElementById("ai-prompt-save").disabled = true;
   document.getElementById("ai-prompt-note").hidden = true;
   showToast("プロンプトを保存しました");
 };
@@ -1849,19 +1890,51 @@ document.getElementById("ai-prompt-reset").onclick = () => {
   aiSave("jld-ai-settings", set);
   document.getElementById("ai-prompt-note").hidden = true;
   document.getElementById("ai-prompt").value = AI_DEFAULT_PROMPT;
+  aiState.promptDirty = false;
+  document.getElementById("ai-prompt-save").disabled = true;
   showToast("最初のプロンプトに戻しました");
 };
 document.querySelectorAll("#ai-quick button").forEach((b) => {
   b.onclick = () => aiSend(b.dataset.q);
+});
+function aiSyncComposer() {
+  const input = document.getElementById("ai-input");
+  document.getElementById("ai-send").disabled = !input.value.trim();
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
+}
+document.getElementById("ai-input").addEventListener("input", aiSyncComposer);
+document.getElementById("ai-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    document.getElementById("ai-form").requestSubmit();
+  }
 });
 document.getElementById("ai-form").onsubmit = (e) => {
   e.preventDefault();
   const input = document.getElementById("ai-input");
   const text = input.value;
   input.value = "";
+  aiSyncComposer();
   aiSend(text);
 };
 document.getElementById("ai-stop").onclick = () => aiState.abort?.abort();
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !document.getElementById("ai-panel").hidden) aiClose();
+  const panel = document.getElementById("ai-panel");
+  if (panel.hidden) return;
+  if (e.key === "Escape") {
+    // 009：一段ずつ戻る。一覧 → 設定 → パネル
+    if (!document.getElementById("ai-model-list").hidden) aiComboClose(true);
+    else if (panel.classList.contains("settings-open")) aiSetSettings(false, true);
+    else aiClose();
+  } else if (e.key === "Tab") {
+    // aria-modal：焦点をパネルの中だけ回す
+    const items = [...panel.querySelectorAll(
+      "button:not([disabled]), input, textarea, [tabindex]")]
+      .filter((el) => el.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
 });
