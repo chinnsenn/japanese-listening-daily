@@ -22,7 +22,6 @@
 }
 @supports (corner-shape: superellipse(1.25)){
   :where(*){corner-shape:superellipse(1.25)}
-  .btn,.bottombar-in,.tabbar,.views,.segmented,.progress,.progress i{corner-shape:round}
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;-webkit-tap-highlight-color:transparent}
@@ -99,7 +98,6 @@ a{color:var(--blue);text-decoration:none}
 .step-link.done .no{color:var(--good)}
 .progress{height:4px;border-radius:99px;background:var(--bg2);margin-top:22px;overflow:hidden}
 :root[data-theme="dark"] .progress{background:#2c2c2e}
-.progress i{display:block;height:100%;border-radius:99px;width:20%;background:var(--btn);
   transition:width var(--dur-md) var(--ease-in-out)}
 .progress-note{font-size:13.5px;color:var(--muted);margin-top:9px;font-variant-numeric:tabular-nums}
 /* 主区与方向动效（015/011） */
@@ -115,32 +113,15 @@ a{color:var(--blue);text-decoration:none}
 .panel h2{font-size:39px;line-height:1.12;margin:8px 0 10px;font-weight:700;letter-spacing:-.022em}
 .panel .lede{color:var(--muted);font-size:19px;line-height:1.5;margin:0 0 32px;max-width:34em}
 /* 主播放 hero 卡：大播放钮+进度，视觉中心；AB/倍速在常驻播放条 */
-.player-hero{display:flex;gap:24px;align-items:center;padding:30px 32px;
   border-radius:var(--r-lg);background:var(--bg2)}
-.hero-play{flex:none;width:76px;height:76px;border-radius:999px;background:var(--btn);
   color:#fff;font-size:24px;display:grid;place-items:center;
   box-shadow:0 10px 28px color-mix(in srgb,var(--btn) 38%,transparent);
   transition:background var(--dur-sm) var(--ease-out),transform var(--dur-sm) var(--ease-out)}
-@media (hover:hover){.hero-play:hover{background:var(--btn-hover)}}
-.hero-play:active{transform:scale(.96);opacity:1}
-.hero-main{flex:1;min-width:0}
-.hero-kicker{margin:0;color:var(--kicker);font-size:13.5px;font-weight:700;letter-spacing:.06em}
-.hero-title{margin:5px 0 14px;font-size:23px;font-weight:700;line-height:1.35;letter-spacing:-.015em;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hero-range-row{display:flex;align-items:center;gap:14px}
-.hero-range{flex:1;min-width:0;height:44px;margin:0;-webkit-appearance:none;appearance:none;
   background:transparent;cursor:pointer}
-.hero-range::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:var(--line)}
-:root[data-theme="dark"] .hero-range::-webkit-slider-runnable-track{background:#48484a}
-.hero-range::-webkit-slider-thumb{-webkit-appearance:none;width:21px;height:21px;margin-top:-7.5px;
   border-radius:999px;background:var(--btn);border:2.5px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.28)}
-.hero-range::-moz-range-track{height:6px;border-radius:99px;background:var(--line)}
-.hero-range::-moz-range-thumb{width:16px;height:16px;border-radius:999px;background:var(--btn);
   border:2.5px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.28)}
-.hero-time{flex:none;min-width:11ch;text-align:right;color:var(--muted);font-size:14px;
   font-variant-numeric:tabular-nums}
-.hero-links{display:flex;gap:22px;align-items:center;flex-wrap:wrap;margin:4px 0 0;font-size:15px}
-.hero-links .replay,.hero-links a{min-height:44px;display:inline-flex;align-items:center}
 .panel .lede-sm{font-size:16.5px;margin:24px 0 0;max-width:40em}
 .caption-note{margin:14px 0 0;padding:13px 17px;border-radius:var(--r-sm);background:var(--bg2);
   color:var(--muted);font-size:14.5px;line-height:1.6}
@@ -368,8 +349,6 @@ table.calendar td button.cell{padding:0;text-align:left;width:100%;height:100%;w
   display:flex;align-items:center;gap:15px;border-radius:999px;background:var(--dock);
   backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
   border:1px solid color-mix(in srgb,var(--line) 60%,transparent);box-shadow:var(--shadow)}
-.where{font-size:15px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.where b{color:var(--ink)}
 .bottombar .spacer{flex:1}
 .save-state{color:var(--muted);font-size:13.5px;white-space:nowrap;min-width:7.5em;text-align:right}
 .replay{font-size:15px;color:var(--blue);padding:2px 0}
@@ -389,9 +368,6 @@ table.calendar td button.cell{padding:0;text-align:left;width:100%;height:100%;w
   border-radius:var(--r-md);background:#000;animation:view-in var(--dur-md) var(--ease-out)}
 .pb-row{display:flex;align-items:center;gap:10px}
 .pb-row-title{gap:14px;min-height:36px}
-.pb-now{flex:1;min-width:0;margin:0;display:flex;gap:10px;align-items:baseline;white-space:nowrap;overflow:hidden}
-.pb-now-title{font-size:15.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis}
-.pb-now-meta{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .pb-video-toggle{flex:none;width:92px;min-height:44px;padding:0 10px;border-radius:999px;
   background:var(--bg2);border:1px solid var(--line);color:var(--blue);font-size:14px;font-weight:650}
 .pb-row-btns{gap:4px}
@@ -447,9 +423,6 @@ table.calendar td button.cell{padding:0;text-align:left;width:100%;height:100%;w
   .rail{position:static}
   .why,.budget{display:none}
   .ep-title{font-size:28px;margin:10px 0}
-  .player-hero{padding:22px 20px;gap:18px}
-  .hero-play{width:64px;height:64px;font-size:20px}
-  .hero-title{font-size:19px;white-space:normal}
   .steps{display:flex;overflow-x:auto;scrollbar-width:none}
   .steps::-webkit-scrollbar{display:none}
   .step-link{white-space:nowrap;width:auto;border-top:none;border-bottom:2px solid var(--line);
@@ -471,13 +444,11 @@ table.calendar td button.cell{padding:0;text-align:left;width:100%;height:100%;w
   .sheet h2{font-size:31px}
   table.calendar td{height:62px;padding:5px 6px}
   .day-task{display:none}
-  .where{display:none}
   .save-state{display:none}
   /* 五步 dock 在 Tab 上方，不遮挡内容（wrap 底部留白已加大） */
   .bottombar{bottom:calc(86px + env(safe-area-inset-bottom));padding:0 14px}
   .playerbar{bottom:calc(128px + env(safe-area-inset-bottom));padding:0 10px}
   .playerbar-in{padding:8px 12px 10px}
-  .pb-now-meta{display:none}
   .pb-video-toggle{width:84px;font-size:13.5px}
   .pb-time{font-size:12.5px}
   .pb-btn{min-width:40px;height:44px;padding:0 3px}
@@ -550,8 +521,6 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
   .bottombar-in{padding:5px 6px 5px 8px;gap:7px;min-height:50px}
   .dock-replay{display:grid;place-items:center;width:44px;height:44px;flex:none;
     font-size:20px;color:var(--blue);border-radius:999px}
-  .where{display:block;font-size:13.5px;min-width:0;overflow:hidden;text-overflow:ellipsis}
-  .where-total{display:none}
   .bottombar .btn{min-height:44px;padding:9px 17px;font-size:15px;flex:none}
   .wrap{padding:22px 18px 330px}
   .sheet{margin:26px auto 140px;padding:0 18px}
@@ -610,7 +579,6 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
   .panel h2,.sheet h2{font-size:28px}
   .frame-text{font-size:19.5px}
   .logo .mark{font-size:15px}
-  .where{font-size:12.5px}
   .bottombar .btn{padding:9px 13px}
   .stats span{font-size:12px}
 }
@@ -995,7 +963,6 @@ body.onboard-lock{overflow:hidden}
    023 移动端触控 / 028 固定尺寸防偏移 */
 :root{--kicker:#86868b;--accent-green:#2f9e44}
 :root[data-theme="dark"]{--kicker:#98989d;--accent-green:#30d158}
-.issue-no,.panel-kicker,.hero-kicker,.onboard-kicker{color:var(--muted);font-weight:650}
 /* 卡片退成白底+发丝边，靠间距分层，不再灰块堆叠 */
 .listen-for div,.frame,.checks label,.stats-card,.recorder,.word-entry,
 .history-item,.review-entry,.frame-quick,.empty-inline,details.study{
@@ -1017,13 +984,8 @@ body.onboard-lock{overflow:hidden}
   place-items:center;color:#fff;font-size:14px;font-weight:800}
 .step-link.done .t{color:var(--muted)}
 /* 进度点：五步一眼可见 */
-.step-dots{display:flex;gap:7px;margin-top:12px}
-.step-dots i{width:26px;height:5px;border-radius:99px;background:var(--bg2);
   border:1px solid color-mix(in srgb,var(--line) 60%,transparent);
   transition:background var(--dur-md) var(--ease-out)}
-.step-dots i.on{background:var(--btn);border-color:var(--btn)}
-.step-dots i.done{background:var(--accent-green);border-color:var(--accent-green)}
-.progress i{background:var(--accent-green)}
 /* 连续天数常驻顶栏（Duolingo 式，但中性色） */
 .streak-chip{display:inline-flex;align-items:center;gap:7px;min-height:38px;
   padding:0 15px;border-radius:999px;background:var(--bg2);color:var(--muted);
@@ -1040,13 +1002,9 @@ body.onboard-lock{overflow:hidden}
 .btn.ghost:active{box-shadow:0 1px 0 color-mix(in srgb,var(--line) 80%,transparent)}
 .btn:disabled{box-shadow:none;transform:none}
 #next-btn{min-width:118px}
-.hero-play{box-shadow:0 5px 0 color-mix(in srgb,var(--btn) 62%,#000),0 14px 30px color-mix(in srgb,var(--btn) 30%,transparent)}
-.hero-play:active{transform:translateY(3px) scale(.99)}
 /* 完成即时反馈：进度条与连续天数轻跳一次，不撒花 */
 @keyframes celebrate-pop{0%{transform:scale(1)}35%{transform:scale(1.14)}100%{transform:scale(1)}}
 body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)}
-body.celebrate .progress i{background:var(--accent-green)}
-body.celebrate .step-dots i{animation:celebrate-pop 520ms var(--ease-out-strong)}
 .finish h3::before{content:"✓ ";color:var(--accent-green)}
 @media (max-width:880px){
   .ep-grid{gap:20px}
@@ -1055,9 +1013,19 @@ body.celebrate .step-dots i{animation:celebrate-pop 520ms var(--ease-out-strong)
   .streak-chip b{font-size:15px}
   .howto-btn{font-size:12.5px;padding:10px 0}
   .step-link .no{width:24px;height:24px}
-  .step-dots{margin-top:10px}
 }
 @media (prefers-reduced-motion:reduce){
-  body.celebrate .streak-chip,body.celebrate .step-dots i{animation:none}
   .btn{transition:none}
 }
+
+/* UI去重：整期进度只在页面顶部一条细条 */
+.ep-progress-row{display:flex;align-items:center;gap:14px;margin:6px 0 30px}
+.ep-progress{flex:1;height:5px;border-radius:99px;background:var(--bg2);overflow:hidden}
+.ep-progress i{display:block;height:100%;width:20%;border-radius:99px;background:var(--accent-green);
+  transition:width var(--dur-md) var(--ease-out)}
+.ep-progress-row .progress-note{margin:0;flex:none;color:var(--muted);font-size:13px;
+  font-variant-numeric:tabular-nums}
+/* 录音区与播放条视觉区分：红色录音语义，只在复述步出现 */
+.recorder{border-left:4px solid var(--accent-red,#e5484d)}
+.recorder .section-title::before{content:"● ";color:var(--accent-red,#e5484d)}
+@media (prefers-reduced-motion:reduce){.ep-progress i{transition:none}}

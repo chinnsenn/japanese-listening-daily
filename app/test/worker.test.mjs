@@ -1466,14 +1466,14 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.match(html, /app\.js\?v=43/);
+  assert.match(html, /app\.js\?v=44/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
   assert.ok((js.match(/howHtml\(/g) || []).length >= 6, "each step folds its instructions");
   // Things骨架+Duolingo激励：連続日数常駐・ステップ点・完了フィードバック
   assert.match(js, /streak-chip/);
-  assert.match(js, /step-dots/);
+  assert.match(js, /ep-progress/); assert.doesNotMatch(js, /hero-play|step-dots/);
   assert.match(js, /celebrate/);
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.streak-chip\{/);

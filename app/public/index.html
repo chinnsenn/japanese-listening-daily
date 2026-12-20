@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=43">
+<link rel="stylesheet" href="/styles.css?v=44">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -52,10 +52,6 @@
 
 <div class="playerbar" id="playerbar" hidden><div class="playerbar-in">
   <div class="yt-stage" id="yt-stage"><div id="player"></div></div>
-  <div class="pb-row pb-row-title">
-    <p class="pb-now"><span class="pb-now-title jp" id="pb-now-title"></span><span class="pb-now-meta" id="pb-now-meta"></span></p>
-    <button type="button" class="pb-video-toggle" id="pb-video-toggle" aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
-  </div>
   <div class="pb-row pb-row-range">
     <span class="pb-time" id="pb-time">0:00 / 0:00</span>
     <div class="pb-range-wrap">
@@ -79,6 +75,7 @@
     <button type="button" class="pb-btn pb-clear" id="pb-clear-ab" aria-label="AとBを解除する" title="AとBを解除する" style="visibility:hidden">解除</button>
     <span class="pb-spacer"></span>
     <button type="button" class="pb-btn pb-rate" id="pb-rate" aria-label="再生の速さ：1倍。押すと変わります" title="押すと速さが変わります">1×</button>
+    <button type="button" class="pb-video-toggle" id="pb-video-toggle" aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
   </div>
 </div></div>
 
@@ -109,7 +106,6 @@
 
 <footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
   <button type="button" class="dock-replay" id="dock-replay" aria-label="区間のはじめから聞く">↺</button>
-  <span class="where"><b id="where-no">01</b><span class="where-total"> / 05</span> · <span id="where-name">字幕なしで聞く</span></span>
   <span class="spacer"></span>
   <span class="save-state" id="save-state"></span>
   <button type="button" class="btn ghost" id="prev-btn">戻る</button>
@@ -186,6 +182,6 @@
   </div>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=43"></script>
+<script src="/app.js?v=44"></script>
 </body>
 </html>

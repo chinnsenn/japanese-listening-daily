@@ -278,14 +278,6 @@ function pbUpdate(fromTimer = false) {
   if (time && !pbSeeking) time.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
   const btn = document.getElementById("pb-play");
   if (btn) { btn.textContent = state === 1 ? "❚❚" : "▶"; btn.setAttribute("aria-label", state === 1 ? "止める" : "再生"); }
-  // ステップ1の大きな再生カード（hero）も同じ状態に合わせる
-  const heroRange = document.getElementById("hero-range");
-  if (heroRange && !pbSeeking) { heroRange.max = dur; heroRange.value = Math.min(dur, Math.max(0, t - segStart)); }
-  const heroTime = document.getElementById("hero-time");
-  if (heroTime && !pbSeeking) heroTime.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
-  const heroBtn = document.getElementById("hero-play");
-  if (heroBtn) { heroBtn.textContent = state === 1 ? "❚❚" : "▶";
-    heroBtn.setAttribute("aria-label", state === 1 ? "止める" : "再生"); }
 }
 function startPbTimer() {
   if (!pbTimer) pbTimer = setInterval(() => pbUpdate(true), 250);
@@ -297,11 +289,6 @@ function setupPlayer(ep) {
   segStart = ep.segmentStartSec; segEnd = ep.segmentEndSec;
   abA = null; abB = null; // AB は今の回だけ。回が変わったら解除（ステップ移動では消えない）
   playerbar.hidden = false;
-  const nowTitle = document.getElementById("pb-now-title");
-  if (nowTitle) nowTitle.textContent = ep.title || "";
-  const nowMeta = document.getElementById("pb-now-meta");
-  if (nowMeta) nowMeta.textContent = [ep.channel, ep.segmentLabel ? `区間 ${ep.segmentLabel}` : ""]
-    .filter(Boolean).join("・");
   const range = document.getElementById("pb-range");
   if (range) { range.max = Math.max(1, segEnd - segStart); range.value = 0; }
   const time = document.getElementById("pb-time");
@@ -779,14 +766,9 @@ function goStep(i, dir) {
   });
   const bar = document.getElementById("prog-bar");
   if (bar) bar.style.width = `${((curStep + 1) / STEPS.length) * 100}%`;
+  document.getElementById("prog-wrap")?.setAttribute("aria-valuenow", String(curStep + 1));
   const note = document.getElementById("prog-note");
   if (note) note.textContent = `ステップ${curStep + 1} / 5`;
-  document.querySelectorAll("#step-dots i").forEach((d, j) => {
-    d.classList.toggle("on", j === curStep);
-    d.classList.toggle("done", j !== curStep && visited.has(j));
-  });
-  document.getElementById("where-no").textContent = STEPS[curStep].no;
-  document.getElementById("where-name").textContent = STEPS[curStep].name;
   document.getElementById("prev-btn").style.visibility = curStep === 0 ? "hidden" : "visible";
   document.getElementById("next-btn").textContent =
     curStep === STEPS.length - 1 ? "今日は終わり" : "次へ";
@@ -937,10 +919,14 @@ async function renderEpisode(date) {
 
   app.innerHTML = `
   <div class="wrap view-in">
+    <div class="ep-progress-row">
+      <div class="ep-progress" role="progressbar" aria-label="今日の進み具合" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1" id="prog-wrap"><i id="prog-bar"></i></div>
+      <p class="progress-note" id="prog-note">ステップ1 / 5</p>
+    </div>
     <header class="ep-hero">
       <p class="issue-no">第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
-      <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}・20分まで</p>
+      <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}・20分まで・<a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a></p>
       ${ep.whyText ? `<details class="how why-fold"><summary lang="zh">为什么选这段</summary><p class="why" lang="zh">${esc(ep.whyText)}</p></details>` : ""}
       ${loggedIn ? "" : `<p class="why">ログインすると記録が保存されます。</p>`}
     </header>
@@ -952,9 +938,6 @@ async function renderEpisode(date) {
           <span class="no">${s.no}</span><span class="t">${s.name}</span><span class="m">${s.min}</span>
         </button>`).join("")}
       </nav>
-      <div class="progress"><i id="prog-bar"></i></div>
-      <p class="progress-note" id="prog-note">ステップ1 / 5</p>
-      <div class="step-dots" id="step-dots" aria-hidden="true">${STEPS.map(() => "<i></i>").join("")}</div>
       <div id="stats-entry"></div>
       <div id="review-entry"></div>
       <details class="budget"><summary>時間の目安・合計20分まで</summary>
@@ -967,23 +950,7 @@ async function renderEpisode(date) {
       <section class="panel" data-step="0">
         <p class="panel-kicker">STEP 01・約7分</p>
         <h2>字幕なしで3回聞きます</h2>
-        <div class="player-hero">
-          <button type="button" class="hero-play" id="hero-play" aria-label="再生">▶</button>
-          <div class="hero-main">
-            <p class="hero-kicker">今日の音声・区間 ${esc(ep.segmentLabel)}</p>
-            <p class="hero-title jp">${esc(ep.title)}</p>
-            <div class="hero-range-row">
-              <input type="range" class="hero-range" id="hero-range" min="0" max="100" step="0.1" value="0" aria-label="区間の位置">
-              <span class="hero-time" id="hero-time">0:00 / ${fmtClock(ep.segmentEndSec - ep.segmentStartSec)}</span>
-            </div>
-            <p class="hero-links">
-              <button type="button" class="replay" id="replay-btn">↺ 区間のはじめから</button>
-              <button type="button" class="replay" data-video-toggle aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
-              <a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a>
-            </p>
-          </div>
-        </div>
-        <p class="lede lede-sm">字幕なしで3回。分からない言葉は過ぎてください。</p>
+        <p class="lede lede-sm">下のプレーヤーで、字幕なしで3回聞きます。分からない言葉は過ぎてください。</p>
         ${howHtml("1回目は止めないで、全体の話と文の形だけ聞きます。2回目は下の3つのカードの合図を聞きます。3回目は止まったところだけ、プレーヤーのABボタンで聞き直します。書き取りはしません。")}
         <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモ窓へ。書く間、音声は止まります。</p>
         <div class="listen-for">${focusCardsHtml(ep)}</div>
@@ -1677,7 +1644,7 @@ function bindMemoForm() {
   input.addEventListener("blur", (event) => {
     // 窓の中・再生ボタン等へ移るときは先に再開しない（クリックで二重に止まる）。
     if (event.relatedTarget?.closest?.(
-      "#memo-float, #pb-play, #hero-play, .tstamp")) return;
+      "#memo-float, #pb-play, .tstamp")) return;
     // 空のまま離れたら取消扱い（止めたままにしない）。文字があれば止めたまま。
     if (!input.value.trim()) { clearFrozen(); memoFinishTyping("cancel"); }
   });
@@ -2018,17 +1985,12 @@ function bindEpisodeEvents() {
       setStatus(b.dataset.status); scheduleSave();
     };
   });
-  const heroPlay = document.getElementById("hero-play");
-  if (heroPlay) heroPlay.onclick = togglePlay;
-  bindSeekRange(document.getElementById("hero-range"), "hero-time");
   document.querySelectorAll("[data-video-toggle]").forEach((b) => {
     b.onclick = () => setVideoShown(!videoShown);
   });
   setVideoShown(videoShown); // 新しく描いたトグルの文言を現在の状態に合わせる
   const notesEl = document.getElementById("notes");
   if (notesEl) notesEl.oninput = scheduleSave;
-  const replayBtn = document.getElementById("replay-btn");
-  if (replayBtn) replayBtn.onclick = replaySegment;
   const replayBtn2 = document.getElementById("replay-btn-2");
   if (replayBtn2) replayBtn2.onclick = replaySegment;
   const timerBtn = document.getElementById("timer-btn");
