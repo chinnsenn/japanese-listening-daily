@@ -1,3 +1,0 @@
-{
-  "_deprecated": "AI config moved to GitHub Secrets: AI_BASE_URL, AI_API_KEY, AI_MODELS, AI_DEFAULT_MODEL. See app/README.md. This file is no longer used."
-}
