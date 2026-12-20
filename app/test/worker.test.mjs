@@ -1479,6 +1479,9 @@ test("floating memo: single entry, below AI panel and context menu", () => {
   assert.ok(js.includes("queue-card") && js.includes("queue-done") &&
     js.includes("テキストを見る") && js.includes("/context"));
   assert.match(css, /\.queue-card\{/);
+  // 编辑表单默认收起：[hidden] 不被 display 覆盖；便签无黄底
+  assert.match(css, /\.memo-edit-form\[hidden\]/);
+  assert.ok(!css.includes("#fff3a6") && !css.includes("#d8b93a"));
 });
 
 test("pure: onboardShouldShow only before seen; onboarding + progressive disclosure present", () => {
@@ -1490,7 +1493,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.match(html, /app\.js\?v=47/);
+  assert.match(html, /app\.js\?v=48/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);

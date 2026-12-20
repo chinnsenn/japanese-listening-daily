@@ -1569,7 +1569,12 @@ function renderQuickChips() {
   box.querySelectorAll(".memo-edit").forEach((btn) => {
     btn.onclick = () => {
       const form = btn.closest(".memo-item")?.querySelector(".memo-edit-form");
-      if (form) { form.hidden = !form.hidden; if (!form.hidden) form.heard.focus(); }
+      if (form) {
+        const open = form.hidden;
+        box.querySelectorAll(".memo-edit-form").forEach((f) => { f.hidden = true; });
+        form.hidden = !open;
+        if (open) form.heard.focus();
+      }
     };
   });
   box.querySelectorAll(".memo-edit-form").forEach((form) => {
