@@ -472,7 +472,7 @@ async function handleApi(request, env, url) {
     const shadowing = Array.isArray(body.shadowing)
       ? [0, 1, 2].map((i) => Boolean(body.shadowing[i]))
       : [false, false, false];
-    const blindDone = Math.max(0, Math.min(2, Number(body.blindDone) || 0));
+    const blindDone = Math.max(0, Math.min(3, Number(body.blindDone) || 0));
     const score = body.score === null || body.score === undefined
       ? null
       : Math.max(0, Math.min(100, Number(body.score) || 0));

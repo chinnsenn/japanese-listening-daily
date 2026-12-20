@@ -213,11 +213,11 @@ function fmtDate(date) {
   return m ? `${m[1]}年${Number(m[2])}月${Number(m[3])}日` : String(date || "");
 }
 const STEPS = [
-  { no: "01", name: "字幕なしで聞く", min: "4分" },
+  { no: "01", name: "字幕なしで聞く", min: "7分" },
   { no: "02", name: "構造の問題", min: "4分" },
   { no: "03", name: "文のフレーム", min: "3分" },
-  { no: "04", name: "自分の言葉で言う", min: "6分" },
-  { no: "05", name: "シャドーイングとメモ", min: "3分" },
+  { no: "04", name: "自分の言葉で言う", min: "4分" },
+  { no: "05", name: "シャドーイングとメモ", min: "2分" },
 ];
 let curStep = 0;
 const visited = new Set([0]);
@@ -650,9 +650,9 @@ async function renderEpisode(date) {
 
     <main>
       <section class="panel" data-step="0">
-        <p class="panel-kicker">STEP 01・約4分</p>
-        <h2>字幕なしで2回聞きます</h2>
-        <p class="lede">止めないでください。字幕も見ないでください。分からない言葉は、そのまま過ぎてください。下の3つだけ聞き取れば大丈夫です。全部で20分までです。書き取りはしません。</p>
+        <p class="panel-kicker">STEP 01・約7分</p>
+        <h2>字幕なしで3回聞きます</h2>
+        <p class="lede">3回聞きます。毎回、聞くことが違います。1回目は止めないでください。全体の話と文の形だけ聞いてください。分からない言葉は、そのまま過ぎてください。2回目は、下の3つのカードの合図を聞いてください。3回目は、止まったところで止めても大丈夫です。ABボタンで、その部分だけ何回も聞いてください。字幕はまだ見ないでください。3回聞いても分からなかったら、そのまま問題へ進んでください。問題を見ると、話が分かることがあります。何回も聞き直さないでください。全部で20分までです。書き取りはしません。</p>
         <div class="player-wrap">
           <div class="player"><div id="player"></div></div>
           <div class="audio-veil" id="audio-veil" role="button" tabindex="0" aria-label="音声モード。押すと画面が見えます">
@@ -668,8 +668,9 @@ async function renderEpisode(date) {
         <p class="caption-note"><b>先に字幕を消してください。</b>プレーヤーは最初、字幕が出ません。でも、YouTubeのアカウントの設定で字幕が出ることがあります。字幕が見えたら、CCを押して消してください。上の音声モードで画面を隠しても大丈夫です。</p>
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
-          <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました（分からない言葉は過ぎました）</label></li>
-          <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。大体分かりました</label></li>
+          <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
+          <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
+          <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
         </ul>
         ${transcriptBlock}
       </section>
@@ -702,7 +703,7 @@ async function renderEpisode(date) {
       </section>
 
       <section class="panel" data-step="3">
-        <p class="panel-kicker">STEP 04・約6分</p>
+        <p class="panel-kicker">STEP 04・約4分</p>
         <h2>自分の言葉で言います</h2>
         <p class="lede">先に声に出して言ってください。そのあとで参考を見てください。言葉が出ないときは、形や使い方を説明して、先へ進んでください。辞書は見ないでください。</p>
         ${ep.expressions.length ? `<div class="frame-quick">
@@ -748,7 +749,7 @@ async function renderEpisode(date) {
       </section>
 
       <section class="panel" data-step="4">
-        <p class="panel-kicker">STEP 05・約3分</p>
+        <p class="panel-kicker">STEP 05・約2分</p>
         <h2>シャドーイングとメモ</h2>
         <p class="lede">大切な文を1つか2つだけ、声に出して真似してください。全部は真似しません。分からなかった言葉は、本当に止まったものだけ書いてください。3つまでです。ほかは過ぎてください。</p>
         <ul class="checks">
@@ -874,10 +875,9 @@ function renderUncertain() {
 
 function collectProgress() {
   const p = current.progress;
-  const blind1 = document.getElementById("blind-1");
-  const blind2 = document.getElementById("blind-2");
-  if (blind1 && blind2) {
-    p.blindDone = (blind1.checked ? 1 : 0) + (blind2.checked ? 1 : 0);
+  const blinds = ["blind-1", "blind-2", "blind-3"].map((id) => document.getElementById(id));
+  if (blinds.every(Boolean)) {
+    p.blindDone = blinds.filter((el) => el.checked).length;
   }
   const shadows = [...document.querySelectorAll(".shadow")];
   if (shadows.length) p.shadowing = shadows.map((el) => el.checked);
@@ -1026,7 +1026,7 @@ function bindEpisodeEvents() {
     };
   });
   document.getElementById("check-answers").onclick = () => markAnswers();
-  ["blind-1", "blind-2"].forEach((id) => {
+  ["blind-1", "blind-2", "blind-3"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.onchange = scheduleSave;
   });

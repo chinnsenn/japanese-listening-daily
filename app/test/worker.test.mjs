@@ -221,7 +221,7 @@ test("login cookie gates writes; progress and uncertain words round-trip", async
   assert.match(res.headers.get("set-cookie"), /HttpOnly/);
 
   res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT", {
-    answers: [1, 1, 0, 1], score: 4, blindDone: 2,
+    answers: [1, 1, 0, 1], score: 4, blindDone: 3,
     shadowing: [true, true, false], missedWordsText: "割り切って",
     status: "in_progress", notes: "听写待核对",
   }, { cookie }), e);
