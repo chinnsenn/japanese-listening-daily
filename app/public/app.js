@@ -117,6 +117,22 @@ function buildCheckRequest(o) {
     model: String(o.model || "").slice(0, 200),
   };
 }
+// 边听边记：记词时间戳冻结在开始打字那一刻（词是那之前听到的），
+// 夹在片段范围内取整秒；播放器没准备好（now 为空）则不带时间戳。
+function captureAtSec(now, segStart, segEnd) {
+  const t = Number(now);
+  if (!Number.isFinite(t) || !(segEnd > segStart)) return null;
+  return Math.round(Math.min(segEnd, Math.max(segStart, t)));
+}
+// 第5步合并去重：止まった言葉（missedWordsText）里与已记词重复的行不再重复显示/保存
+function dedupeMissedWords(missedWordsText, uncertainWords) {
+  const known = new Set((uncertainWords || [])
+    .map((w) => String(w?.heardText || "").trim()).filter(Boolean));
+  const seen = new Set();
+  return String(missedWordsText || "").split("\n")
+    .map((x) => x.trim()).filter(Boolean)
+    .filter((x) => !known.has(x) && !seen.has(x) && seen.add(x));
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -816,7 +832,8 @@ async function renderEpisode(date) {
   const ep = current.episode;
   const p = current.progress;
   const watch = `https://www.youtube.com/watch?v=${encodeURIComponent(ep.videoId)}&t=${ep.segmentStartSec}s`;
-  const missed = (p.missedWordsText || "").split("\n").slice(0, 3);
+  // 边听边记的词已在 uncertainWords 里；止まった言葉槽位不再重复显示同一词
+  const missed = dedupeMissedWords(p.missedWordsText, current.uncertainWords).slice(0, 3);
   while (missed.length < 3) missed.push("");
   const dis = loggedIn ? "" : "disabled";
 
@@ -881,6 +898,17 @@ async function renderEpisode(date) {
           </div>
         </div>
         <p class="lede lede-sm">3回聞きます。1回目は止めないで、全体の話と文の形だけ聞いてください。2回目は下の3つのカードの合図を聞いてください。3回目は止まったところだけ、下のプレーヤーのABボタンで聞き直してください。字幕はまだ見ないでください。分からなかったら、そのまま次へ進んでください。書き取りはしません。</p>
+        <form class="quick-word" id="quick-word-form">
+          <label class="quick-word-label" for="quick-word-input">聞きながらメモ<span class="hint" lang="zh">边听边记：听到不懂的词就打下来回车，自动带上时间，不用暂停。记下的词会出现在第5步。</span></label>
+          <div class="quick-word-row">
+            <input type="text" id="quick-word-input" class="jp" autocomplete="off"
+              placeholder="聞こえたまま書いて、Enter" ${dis}>
+            <span class="quick-word-at" id="quick-word-at" aria-live="polite"></span>
+            <button type="submit" class="btn" ${dis}>メモする</button>
+          </div>
+          ${loggedIn ? "" : `<p class="hint">ログインするとメモできます。</p>`}
+          <div class="quick-chips" id="quick-chips"></div>
+        </form>
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
@@ -1012,7 +1040,7 @@ async function renderEpisode(date) {
             <input type="text" class="missed-slot" value="${esc(w)}" placeholder="聞こえたまま書いてください" ${dis}></div>`).join("")}
         </div>
         <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
-        <p class="hint">聞こえたまま書いてください。漢字が分からなければ、ひらがなで大丈夫です。時間や前後の文も書けます。書いたら、チャットで知らせてください。解説をここに書きます。</p>
+        <p class="hint">ステップ1で聞きながらメモした言葉は、時間と一緒にここに出ます。時間を押すと、その場所からもう一度聞けます。ここでも追加できます。漢字が分からなければ、ひらがなで大丈夫です。AIに聞くボタンで意味を聞けます。チャットで知らせてくれれば、解説もここに書きます。</p>
         <div id="uncertain-list"></div>
         ${loggedIn ? `
         <form class="inline-form" id="uncertain-form">
@@ -1044,6 +1072,9 @@ async function renderEpisode(date) {
   bottombar.hidden = false;
   renderQuestions();
   renderUncertain();
+  renderQuickChips();
+  bindQuickWordForm("quick-word-form", "quick-word-input", "quick-word-at");
+  bindQuickWordForm("pb-quick-form", "pb-quick-input", "pb-quick-at");
   bindEpisodeEvents();
   setupPlayer(ep);
   goStep(0);
@@ -1235,20 +1266,30 @@ function markAnswers(save = true) {
   if (save) scheduleSave();
 }
 
+// 边听边记的时间戳按钮：押すとその場所から再生（スクリプトの tstamp と同じ仕組み）。
+// 表示は区間の中なら区間のはじめからの時間、外なら動画全体の時間。
+function wordStampHtml(w) {
+  if (typeof w.atSec !== "number") return "";
+  const inSeg = w.atSec >= segStart && w.atSec <= segEnd;
+  const label = fmtClock(inSeg ? w.atSec - segStart : w.atSec);
+  const next = inSeg ? Math.min(segEnd, w.atSec + 8) : w.atSec + 8;
+  return `<button type="button" class="tstamp word-stamp" data-t="${w.atSec}"
+    data-next="${next}" aria-label="${label}のところから聞く" title="この場所から聞く">▶ ${label}</button>`;
+}
+
 function renderUncertain() {
   const list = document.getElementById("uncertain-list");
   if (!list) return;
   // 削除待ち（取り消し猶予中）の言葉は再描画でも出さない
   const visible = current.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id));
   if (!visible.length) {
-    list.innerHTML = `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`;
-    bindEmptyActions(null);
+    list.innerHTML = `<div class="empty-inline"><span>まだ記録がありません。ステップ1で聞きながらメモすると、ここに残ります。</span></div>`;
     return;
   }
   list.innerHTML = visible.map((w) => `
-    <div class="word-entry">
+    <div class="word-entry" data-word-id="${w.id}">
       <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}</span>
-      <div class="heard jp">${esc(w.heardText)}</div>
+      <div class="heard jp">${esc(w.heardText)} ${wordStampHtml(w)}</div>
       ${w.context ? `<div class="ctx">${esc(w.context)}</div>` : ""}
       ${w.status === "已讲解" ? `
       <dl>
@@ -1257,11 +1298,169 @@ function renderUncertain() {
         <dt>違い</dt><dd lang="zh">${esc(w.difference)}</dd>
         <dt>自分の文</dt><dd class="jp">${esc(w.example)}</dd>
       </dl>` : ""}
-      ${loggedIn ? `<button type="button" class="delete-word" data-id="${w.id}">消す</button>` : ""}
+      ${loggedIn ? `<div class="word-actions">
+        <button type="button" class="word-act word-ai" data-id="${w.id}">AIに聞く</button>
+        <button type="button" class="word-act word-edit" data-id="${w.id}">直す</button>
+        <button type="button" class="delete-word" data-id="${w.id}">消す</button>
+      </div>
+      <form class="word-edit-form" hidden>
+        <input type="text" class="jp" name="heard" value="${esc(w.heardText)}" aria-label="言葉" required>
+        <input type="text" name="context" value="${esc(w.context || "")}" placeholder="前後の文（書かなくても大丈夫です）" aria-label="前後の文">
+        <div class="word-actions">
+          <button type="submit" class="btn ghost">保存する</button>
+          <button type="button" class="word-act word-edit-cancel">やめる</button>
+        </div>
+        <p class="word-error" hidden></p>
+      </form>` : ""}
     </div>`).join("");
   list.querySelectorAll(".delete-word").forEach((btn) => {
-    btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id), renderUncertain);
+    btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id),
+      () => { renderUncertain(); renderQuickChips(); });
   });
+  list.querySelectorAll(".word-ai").forEach((btn) => {
+    btn.onclick = () => {
+      const w = current.uncertainWords.find((x) => x.id === Number(btn.dataset.id));
+      if (w) askAiAboutWord(w);
+    };
+  });
+  list.querySelectorAll(".word-edit").forEach((btn) => {
+    btn.onclick = () => {
+      const form = btn.closest(".word-entry")?.querySelector(".word-edit-form");
+      if (form) { form.hidden = !form.hidden; if (!form.hidden) form.heard.focus(); }
+    };
+  });
+  list.querySelectorAll(".word-edit-form").forEach((form) => {
+    const entry = form.closest(".word-entry");
+    const id = Number(entry.dataset.wordId);
+    form.querySelector(".word-edit-cancel").onclick = () => { form.hidden = true; };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const heardText = form.heard.value.trim();
+      const context = form.context.value.trim();
+      const errEl = form.querySelector(".word-error");
+      try {
+        const saved = await api(`/api/uncertain-words/${id}`, {
+          method: "PATCH", body: JSON.stringify({ heardText, context }),
+        });
+        const w = current.uncertainWords.find((x) => x.id === id);
+        if (w) {
+          const changed = w.heardText !== saved.heardText;
+          Object.assign(w, { heardText: saved.heardText, context: saved.context,
+            atSec: saved.atSec });
+          if (changed) Object.assign(w, { status: "待讲解", reading: "",
+            meaning: "", difference: "", example: "" });
+        }
+        renderUncertain();
+        renderQuickChips();
+        showToast("直しました");
+      } catch (err) {
+        errEl.textContent = `直せませんでした：${err.message}`;
+        errEl.hidden = false;
+      }
+    };
+  });
+}
+
+// ---- 边听边记：ステップ1とプレーヤーの速メモ ----
+// 入力を始めた瞬間の再生位置を凍結する（言葉はその前に聞こえたもの）。
+// 保存しても再生は止まらない。記した言葉はステップ5の同じ一覧に出る。
+async function addQuickWord(heardText, atSec) {
+  const text = String(heardText || "").trim().slice(0, 500);
+  if (!text || !current?.episode) return false;
+  if (!loggedIn) {
+    showToast("ログインすると保存できます", {
+      actionLabel: "ログイン", onAction: () => { location.href = "/api/login"; },
+    });
+    return false;
+  }
+  try {
+    const res = await api("/api/uncertain-words", {
+      method: "POST",
+      body: JSON.stringify({ date: current.episode.date, heardText: text,
+        context: "", atSec }),
+    });
+    const existing = current.uncertainWords.find((w) => w.id === res.id);
+    if (existing) {
+      if (existing.atSec === null || existing.atSec === undefined)
+        existing.atSec = res.atSec ?? atSec;
+      showToast("すでにメモにあります");
+    } else {
+      current.uncertainWords.push({
+        id: res.id, date: current.episode.date, heardText: text, context: "",
+        atSec: res.atSec ?? atSec, status: "待讲解",
+        reading: "", meaning: "", difference: "", example: "",
+      });
+      showToast(atSec !== null && atSec !== undefined
+        ? `メモしました（${fmtClock(Math.max(0, atSec - segStart))}のところ）`
+        : "メモしました");
+    }
+    renderUncertain();
+    renderQuickChips();
+    return true;
+  } catch (err) {
+    showToast(`メモできませんでした：${err.message}`);
+    return false;
+  }
+}
+
+function renderQuickChips() {
+  const box = document.getElementById("quick-chips");
+  if (!box || !current) return;
+  const words = current.uncertainWords
+    .filter((w) => !pendingWordDeletes.has(w.id));
+  box.innerHTML = words.length
+    ? `<span class="quick-chips-label">メモした言葉（ステップ5にも出ます）</span>` +
+      words.map((w) => `<span class="quick-chip"><span class="jp">${esc(w.heardText)}</span>${wordStampHtml(w)}</span>`).join("")
+    : "";
+}
+
+function bindQuickWordForm(formId, inputId, atId) {
+  const form = document.getElementById(formId);
+  if (!form || form.dataset.bound) return;
+  form.dataset.bound = "1";
+  const input = document.getElementById(inputId);
+  const atEl = document.getElementById(atId);
+  let frozenAt = null;
+  const freeze = () => {
+    if (frozenAt === null && current?.episode)
+      frozenAt = captureAtSec(pbNow(), segStart, segEnd);
+    if (atEl) atEl.textContent = frozenAt === null ? ""
+      : fmtClock(Math.max(0, frozenAt - segStart));
+  };
+  input.addEventListener("focus", freeze);
+  input.addEventListener("input", freeze);
+  input.addEventListener("blur", () => {
+    if (!input.value.trim()) { frozenAt = null; if (atEl) atEl.textContent = ""; }
+  });
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const atSec = frozenAt ?? (current?.episode
+      ? captureAtSec(pbNow(), segStart, segEnd) : null);
+    if (await addQuickWord(input.value, atSec)) {
+      input.value = "";
+      frozenAt = null;
+      if (atEl) atEl.textContent = "";
+      input.focus(); // 続けて次の言葉をメモできる。再生はそのまま
+    }
+  };
+}
+
+async function askAiAboutWord(w) {
+  const where = typeof w.atSec === "number"
+    ? `（区間の${fmtClock(Math.max(0, w.atSec - segStart))}のところで聞きました）` : "";
+  const question = `引用：「${w.heardText}」${where}\n` +
+    (w.context ? `前後の文：「${w.context}」\n` : "") +
+    "この言葉の意味を説明してください。元の文の中でどういう意味か、似た表現との違いも教えてください。私の生活の例文も1つください。";
+  await aiOpen();
+  if (!loggedIn) return;
+  if (aiState.busy) {
+    const input = document.getElementById("ai-input");
+    input.value = question;
+    aiSyncComposer();
+    showToast("AIが答えています。終わったら送ってください");
+    return;
+  }
+  aiSend(question);
 }
 
 function collectProgress() {
@@ -1274,7 +1473,9 @@ function collectProgress() {
   if (shadows.length) p.shadowing = shadows.map((el) => el.checked);
   const slots = [...document.querySelectorAll(".missed-slot")];
   if (slots.length) {
-    p.missedWordsText = slots.map((el) => el.value.trim()).filter(Boolean)
+    // 边听边记已记的词不重复存进止まった言葉（第5步合并去重）
+    p.missedWordsText = dedupeMissedWords(
+      slots.map((el) => el.value).join("\n"), current.uncertainWords)
       .slice(0, 3).join("\n");
   }
   const statusOn = document.querySelector("[data-status].on");
@@ -1622,16 +1823,31 @@ function bindEpisodeEvents() {
       event.preventDefault();
       const heardText = document.getElementById("uncertain-heard").value.trim();
       const context = document.getElementById("uncertain-context").value.trim();
-      const { id } = await api("/api/uncertain-words", {
+      // 再生しながら追加したときだけ、今の位置も一緒に残す
+      let playing = false;
+      try { playing = ytPlayer?.getPlayerState?.() === 1; } catch {}
+      const atSec = playing
+        ? captureAtSec(pbNow(), segStart, segEnd) : null;
+      const res = await api("/api/uncertain-words", {
         method: "POST",
-        body: JSON.stringify({ date: current.episode.date, heardText, context }),
+        body: JSON.stringify({ date: current.episode.date, heardText, context, atSec }),
       });
-      current.uncertainWords.push({
-        id, date: current.episode.date, heardText, context,
-        status: "待讲解", reading: "", meaning: "", difference: "", example: "",
-      });
+      const existing = current.uncertainWords.find((w) => w.id === res.id);
+      if (existing) {
+        if (existing.atSec === null || existing.atSec === undefined)
+          existing.atSec = res.atSec ?? atSec;
+        if (!existing.context && context) existing.context = context;
+        showToast("すでにメモにあります");
+      } else {
+        current.uncertainWords.push({
+          id: res.id, date: current.episode.date, heardText, context,
+          atSec: res.atSec ?? atSec,
+          status: "待讲解", reading: "", meaning: "", difference: "", example: "",
+        });
+      }
       form.reset();
       renderUncertain();
+      renderQuickChips();
     };
   }
 }
@@ -1718,7 +1934,8 @@ function drawReviews() {
     ${data.due.map((d) => {
       const key = reviewKey(d);
       const drafts = revState.drafts.get(key) || [];
-      const words = [...(d.missedWords || []),
+      const words = [...dedupeMissedWords((d.missedWords || []).join("\n"),
+          d.uncertainWords || []),
         ...(d.uncertainWords || []).map((w) => w.heardText)];
       return `<section class="review-card${key === revState.activeKey ? " active" : ""}" data-key="${key}">
       <p class="meta">第${d.issueNo}回・${fmtDate(d.date)}・${esc(d.channel)}・復習${d.round}回目
@@ -1990,8 +2207,10 @@ async function renderWords() {
     bindEmptyActions(renderWords);
     return;
   }
+  // 边听边记的词已在下のリストにある。止まった言葉と重なる行は出さない
   const missedLines = data.missed.flatMap((m) =>
-    m.text.split("\n").map((t) => t.trim()).filter(Boolean)
+    dedupeMissedWords(m.text,
+      data.uncertainWords.filter((w) => w.date === m.date))
       .map((text) => ({ date: m.date, text })));
   app.innerHTML = `
   <div class="sheet view-in">
@@ -2004,7 +2223,7 @@ async function renderWords() {
     <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
     ${data.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id)).length ? data.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id)).map((w) => `
       <div class="word-entry">
-        <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}・${fmtDate(w.date)}</span>
+        <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}・${fmtDate(w.date)}${typeof w.atSec === "number" ? `・動画の${fmtClock(w.atSec)}のところ` : ""}</span>
         <div class="heard jp">${esc(w.heardText)}</div>
         ${w.context ? `<div class="ctx">${esc(w.context)}</div>` : ""}
         ${w.status === "已讲解" ? `
@@ -2633,25 +2852,9 @@ async function ctxAddWord() {
     showToast("練習の回を開いてから追加してください");
     return;
   }
-  const heardText = ctxSel.slice(0, 500);
-  if (current.uncertainWords.some((w) => w.heardText === heardText)) {
-    showToast("すでに「分からない言葉」にあります");
-    return;
-  }
-  try {
-    const { id } = await api("/api/uncertain-words", {
-      method: "POST",
-      body: JSON.stringify({ date: current.episode.date, heardText, context: "" }),
-    });
-    current.uncertainWords.push({
-      id, date: current.episode.date, heardText, context: "",
-      status: "待讲解", reading: "", meaning: "", difference: "", example: "",
-    });
-    renderUncertain();
-    showToast("「分からない言葉」に追加しました");
-  } catch (err) {
-    showToast(`追加できませんでした：${err.message}`);
-  }
+  // 边听边记と同じ通道：今の再生位置も一緒に残し、重複はサーバーで合并
+  await addQuickWord(ctxSel.slice(0, 500),
+    captureAtSec(pbNow(), segStart, segEnd));
 }
 async function ctxCopy() {
   try {

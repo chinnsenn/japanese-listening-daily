@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=37">
+<link rel="stylesheet" href="/styles.css?v=38">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -78,6 +78,12 @@
     <span class="pb-spacer"></span>
     <button type="button" class="pb-btn pb-rate" id="pb-rate" aria-label="再生の速さ：1倍。押すと変わります" title="押すと速さが変わります">1×</button>
   </div>
+  <form class="pb-quick" id="pb-quick-form">
+    <input type="text" id="pb-quick-input" class="jp" autocomplete="off"
+      placeholder="聞こえた言葉をメモ（Enterで保存・止めません）" aria-label="聞きながら言葉をメモ">
+    <span class="quick-word-at" id="pb-quick-at" aria-live="polite"></span>
+    <button type="submit" class="pb-quick-btn">メモ</button>
+  </form>
 </div></div>
 
 <footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
@@ -145,6 +151,6 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=37"></script>
+<script src="/app.js?v=38"></script>
 </body>
 </html>

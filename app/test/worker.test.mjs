@@ -39,6 +39,14 @@ function makeDb() {
         if (s.includes("FROM progress WHERE episode_id = ?")) {
           return progress.get(`${args[0]}:${args[1]}`) || null;
         }
+        if (s.includes("FROM uncertain_words") && s.includes("heard_text = ?")) {
+          return uncertain.find((u) => u.episode_id === args[0] &&
+            u.user_email === args[1] && u.heard_text === args[2]) || null;
+        }
+        if (s.includes("FROM uncertain_words WHERE id = ?")) {
+          return uncertain.find((u) => u.id === args[0] &&
+            u.user_email === args[1]) || null;
+        }
         throw new Error(`mock first() unhandled: ${s}`);
       },
       async all() {
@@ -177,8 +185,9 @@ function makeDb() {
           return { meta: {} };
         }
         if (s.startsWith("INSERT INTO uncertain_words")) {
-          const [episode_id, user_email, heard_text, context] = args;
+          const [episode_id, user_email, heard_text, context, at_sec] = args;
           const row = { id: nextUncertainId++, episode_id, user_email, heard_text, context,
+            at_sec: at_sec ?? null,
             status: "待讲解", reading: "", meaning: "", difference: "", example: "",
             created_at: "now" };
           uncertain.push(row);
@@ -187,6 +196,26 @@ function makeDb() {
         if (s.startsWith("DELETE FROM uncertain_words")) {
           const i = uncertain.findIndex((u) => u.id === args[0] && u.user_email === args[1]);
           if (i >= 0) uncertain.splice(i, 1);
+          return { meta: {} };
+        }
+        if (s.startsWith("UPDATE uncertain_words") && s.includes("COALESCE(at_sec")) {
+          const [at_sec, context, id, user_email] = args;
+          const row = uncertain.find((u) => u.id === id && u.user_email === user_email);
+          if (row) {
+            if (row.at_sec === null || row.at_sec === undefined) row.at_sec = at_sec;
+            if (!row.context) row.context = context;
+          }
+          return { meta: {} };
+        }
+        if (s.startsWith("UPDATE uncertain_words") && s.includes("heard_text = ?")) {
+          const [heard_text, context, at_sec, id, user_email] = args;
+          const row = uncertain.find((u) => u.id === id && u.user_email === user_email);
+          if (row) {
+            Object.assign(row, { heard_text, context, at_sec });
+            if (s.includes("status = '待讲解'"))
+              Object.assign(row, { status: "待讲解", reading: "", meaning: "",
+                difference: "", example: "" });
+          }
           return { meta: {} };
         }
         if (s.startsWith("UPDATE uncertain_words")) {
@@ -1278,4 +1307,101 @@ test("pure: buildCheckRequest trims, caps, rejects empty/bad kind", () => {
   for (const t of ["particle", "tense", "conjugation", "collocation",
                    "word_order", "meaning", "other"])
     assert.ok(AI_ERROR_LABELS[t], t);
+});
+
+test("quick capture: atSec saved, duplicates merge, edit resets explanation", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  async function loginCookie(email) {
+    const res = await worker.fetch(req("/api/login",
+      { headers: { "cf-access-authenticated-user-email": email } }), e);
+    return res.headers.get("set-cookie").split(";")[0];
+  }
+  const cookieA = await loginCookie("a@example.com");
+  const cookieB = await loginCookie("b@example.com");
+
+  // Quick capture while listening carries the playback position.
+  let res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "割り切って", atSec: 321.6 },
+    { cookie: cookieA }), e);
+  assert.equal(res.status, 201);
+  const { id, atSec } = await res.json();
+  assert.equal(atSec, 322); // rounded whole seconds
+
+  // Same word again (step 5 form / right-click): merged, not duplicated,
+  // and the first position is kept.
+  res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "割り切って", context: "前後の文", atSec: 350 },
+    { cookie: cookieA }), e);
+  assert.equal(res.status, 200);
+  const merged = await res.json();
+  assert.equal(merged.id, id);
+  assert.equal(merged.deduped, true);
+  assert.equal(merged.atSec, 322);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { cookie: cookieA } }), e);
+  let detail = await res.json();
+  assert.equal(detail.uncertainWords.length, 1);
+  assert.equal(detail.uncertainWords[0].atSec, 322);
+  assert.equal(detail.uncertainWords[0].context, "前後の文");
+
+  // A word first noted without a position gains one on re-capture.
+  res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "推薦" }, { cookie: cookieA }), e);
+  const id2 = (await res.json()).id;
+  res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "推薦", atSec: 400 }, { cookie: cookieA }), e);
+  assert.equal((await res.json()).atSec, 400);
+
+  // Garbage positions become null, never an error; old rows read as null.
+  res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "変な値", atSec: "abc" }, { cookie: cookieA }), e);
+  assert.equal((await res.json()).atSec, null);
+
+  // Admin explanation, then user edits the word: explanation is cleared.
+  await worker.fetch(jsonReq(`/api/admin/uncertain-words/${id}`, "PATCH", {
+    reading: "わりきって", meaning: "想开", difference: "", example: "割り切って考えます。",
+  }, { authorization: "Bearer test-admin" }), e);
+  res = await worker.fetch(jsonReq(`/api/uncertain-words/${id}`, "PATCH",
+    { heardText: "割り切る", context: "直した" }, { cookie: cookieA }), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { cookie: cookieA } }), e);
+  detail = await res.json();
+  const edited = detail.uncertainWords.find((w) => w.id === id);
+  assert.equal(edited.heardText, "割り切る");
+  assert.equal(edited.status, "待讲解");
+  assert.equal(edited.meaning, "");
+  assert.equal(edited.atSec, 322); // position kept when not sent
+
+  // Editing into an existing word conflicts; other users cannot edit.
+  res = await worker.fetch(jsonReq(`/api/uncertain-words/${id}`, "PATCH",
+    { heardText: "推薦" }, { cookie: cookieA }), e);
+  assert.equal(res.status, 409);
+  res = await worker.fetch(jsonReq(`/api/uncertain-words/${id2}`, "PATCH",
+    { heardText: "乗っ取り" }, { cookie: cookieB }), e);
+  assert.equal(res.status, 404);
+  res = await worker.fetch(jsonReq(`/api/uncertain-words/${id2}`, "PATCH",
+    { heardText: "乗っ取り" }), e);
+  assert.equal(res.status, 401);
+});
+
+test("pure: captureAtSec clamps to segment, dedupeMissedWords merges lists", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { captureAtSec, dedupeMissedWords } = new Function(
+    `${block}; return { captureAtSec, dedupeMissedWords };`)();
+  assert.equal(captureAtSec(321.6, 295, 410), 322);
+  assert.equal(captureAtSec(100, 295, 410), 295);  // before segment
+  assert.equal(captureAtSec(999, 295, 410), 410);  // after segment
+  assert.equal(captureAtSec(NaN, 295, 410), null); // player not ready
+  assert.equal(captureAtSec(320, 410, 295), null);
+  assert.deepEqual(
+    dedupeMissedWords("割り切って\n推薦\n割り切って\n\n 別の言葉 ",
+      [{ heardText: "推薦" }]),
+    ["割り切って", "別の言葉"]);
+  assert.deepEqual(dedupeMissedWords("", [{ heardText: "x" }]), []);
+  assert.deepEqual(dedupeMissedWords("a\nb", []), ["a", "b"]);
 });

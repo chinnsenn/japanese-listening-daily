@@ -246,6 +246,9 @@ function uncertainView(row) {
     date: row.date,
     heardText: row.heard_text,
     context: row.context || "",
+    // Playback position (seconds in the original video) captured while
+    // listening; null for words added without a position. Old rows: null.
+    atSec: row.at_sec ?? null,
     status: row.status,
     reading: row.reading || "",
     meaning: row.meaning || "",
@@ -254,6 +257,15 @@ function uncertainView(row) {
     createdAt: row.created_at,
     ...(row.user_email ? { userEmail: row.user_email } : {}),
   };
+}
+
+// Playback position for quick-captured words: whole seconds, sane range,
+// anything else becomes null (no position) rather than an error.
+function clampAtSec(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(86400, Math.round(n)));
 }
 
 
@@ -766,19 +778,78 @@ async function handleApi(request, env, url) {
     }
     const row = await getEpisodeRow(env, body.date, email);
     if (!row) return error("この日は、まだ練習がありません。", 404);
+    const heardText = String(body.heardText).trim().slice(0, 500);
+    const context = String(body.context || "").slice(0, 500);
+    const atSec = clampAtSec(body.atSec);
+    // Quick capture while listening can repeat a word already noted (step 5
+    // form, right-click menu): merge into the existing entry instead of
+    // duplicating it, filling in the position/context only when missing.
+    const existing = await env.DB.prepare(
+      `SELECT * FROM uncertain_words
+       WHERE episode_id = ? AND user_email = ? AND heard_text = ?`,
+    ).bind(row.id, email, heardText).first();
+    if (existing) {
+      await env.DB.prepare(
+        `UPDATE uncertain_words
+         SET at_sec = COALESCE(at_sec, ?),
+             context = CASE WHEN context = '' THEN ? ELSE context END,
+             updated_at = datetime('now')
+         WHERE id = ? AND user_email = ?`,
+      ).bind(atSec, context, existing.id, email).run();
+      return json({ ok: true, id: existing.id, deduped: true,
+        atSec: existing.at_sec ?? atSec });
+    }
     const result = await env.DB.prepare(
-      `INSERT INTO uncertain_words (episode_id, user_email, heard_text, context)
-       VALUES (?, ?, ?, ?)`,
-    ).bind(
-      row.id,
-      email,
-      String(body.heardText).trim().slice(0, 500),
-      String(body.context || "").slice(0, 500),
-    ).run();
-    return json({ ok: true, id: result.meta?.last_row_id ?? null }, 201);
+      `INSERT INTO uncertain_words (episode_id, user_email, heard_text, context, at_sec)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(row.id, email, heardText, context, atSec).run();
+    return json({ ok: true, id: result.meta?.last_row_id ?? null, atSec }, 201);
   }
 
   const uncertainMatch = path.match(/^\/api\/uncertain-words\/(\d+)$/);
+  if (uncertainMatch && method === "PATCH") {
+    // Edit own entry from step 5 (word/context/position). Changing the word
+    // itself invalidates any written explanation, so it goes back to
+    // 待讲解 with the explanation cleared.
+    if (!email) return error("ログインすると直せます。", 401);
+    const body = await readJson(request);
+    if (!body || !String(body.heardText || "").trim()) {
+      return error("heardTextが必要です。");
+    }
+    const id = Number(uncertainMatch[1]);
+    const existing = await env.DB.prepare(
+      "SELECT * FROM uncertain_words WHERE id = ? AND user_email = ?",
+    ).bind(id, email).first();
+    if (!existing) return error("その言葉は見つかりません。", 404);
+    const heardText = String(body.heardText).trim().slice(0, 500);
+    const context = String(body.context || "").slice(0, 500);
+    const atSec = body.atSec === undefined
+      ? (existing.at_sec ?? null) : clampAtSec(body.atSec);
+    if (heardText !== existing.heard_text) {
+      const clash = await env.DB.prepare(
+        `SELECT * FROM uncertain_words
+         WHERE episode_id = ? AND user_email = ? AND heard_text = ?`,
+      ).bind(existing.episode_id, email, heardText).first();
+      if (clash && clash.id !== id) {
+        return error("同じ言葉がすでにあります。", 409);
+      }
+      await env.DB.prepare(
+        `UPDATE uncertain_words
+         SET heard_text = ?, context = ?, at_sec = ?, status = '待讲解',
+             reading = '', meaning = '', difference = '', example = '',
+             updated_at = datetime('now')
+         WHERE id = ? AND user_email = ?`,
+      ).bind(heardText, context, atSec, id, email).run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE uncertain_words
+         SET heard_text = ?, context = ?, at_sec = ?,
+             updated_at = datetime('now')
+         WHERE id = ? AND user_email = ?`,
+      ).bind(heardText, context, atSec, id, email).run();
+    }
+    return json({ ok: true, id, heardText, context, atSec });
+  }
   if (uncertainMatch && method === "DELETE") {
     if (!email) return error("ログインすると消せます。", 401);
     await env.DB.prepare("DELETE FROM uncertain_words WHERE id = ? AND user_email = ?")

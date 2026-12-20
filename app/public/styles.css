@@ -243,6 +243,31 @@ textarea{resize:vertical}
 .word-entry dt{float:left;clear:left;width:4.5em;color:var(--muted);font-size:14px}
 .word-entry dd{margin:0 0 5px 4.5em}
 .delete-word{color:var(--muted);font-size:13.5px;padding:4px 0}
+/* 边听边记：ステップ1の速メモと、メモした言葉のチップ */
+.quick-word{margin:18px 0 4px;padding:16px 18px;border-radius:var(--r-md);background:var(--bg2)}
+.quick-word-label{display:block;font-weight:700;font-size:16px;margin-bottom:10px}
+.quick-word-label .hint{display:block;font-weight:400;font-size:14px;margin-top:2px}
+.quick-word-row{display:flex;gap:10px;align-items:center}
+.quick-word-row input{flex:1;min-width:0;min-height:48px;font-size:17px}
+.quick-word-row .btn{flex:none;min-height:48px}
+.quick-word-at{flex:none;min-width:3.2em;text-align:center;color:var(--blue);
+  font-weight:700;font-variant-numeric:tabular-nums}
+.quick-chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.quick-chips:empty{margin-top:0}
+.quick-chips-label{color:var(--muted);font-size:13.5px;width:100%}
+.quick-chip{display:inline-flex;gap:7px;align-items:center;padding:6px 8px 6px 13px;
+  border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:15px}
+.word-stamp{margin-left:8px;vertical-align:middle}
+.word-actions{display:flex;gap:16px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.word-act{color:var(--blue);font-size:14.5px;font-weight:650;padding:4px 0;min-height:44px}
+.word-edit-form{display:grid;gap:10px;margin-top:12px}
+.word-edit-form .word-actions{margin-top:0}
+/* プレーヤーの速メモ行：どのステップでも聞きながらメモできる */
+.pb-quick{display:flex;gap:8px;align-items:center;margin-top:6px}
+.pb-quick input{flex:1;min-width:0;min-height:44px;padding:8px 14px;font-size:16px;
+  border-radius:999px;background:var(--card)}
+.pb-quick-btn{flex:none;min-height:44px;padding:0 18px;border-radius:999px;
+  background:var(--btn);color:#fff;font-weight:700;font-size:15px}
 /* 删除失败原地报错（016：要修的问题留在条目上，不用一闪而过的 toast） */
 .word-error{color:var(--bad);font-size:14px;margin:8px 0 0}
 @media (hover:hover){.delete-word:hover{color:var(--bad)}}

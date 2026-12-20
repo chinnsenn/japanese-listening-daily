@@ -74,7 +74,8 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 
 - `PUT /api/progress/:date` — 保存作答、得分、盲听、跟读、没听懂的词、状态、备注。
 - `GET /api/uncertain-words` — 没听懂的词汇总（两类）。
-- `POST /api/uncertain-words` — body `{ "date", "heardText", "context" }`。
+- `POST /api/uncertain-words` — body `{ "date", "heardText", "context", "atSec" }`。边听边记：入口在第 1 步播放卡下方和常驻播放条（任何步骤可用），输入回车即存、不打断播放，`atSec` 为开始打字时冻结的播放位置（原视频秒数）；同词重复记合并到已有条目（补位置/上下文，不重复计数）。记下的词同步出现在第 5 步同一列表，带时间戳按钮可点播回听那一处；与止まった言葉（missedWordsText）合并去重显示。右键菜单「加入」走同一通道并带当前时间。migration `010-uncertain-at-sec.sql` 须先手动执行到远程 D1 再推代码。
+- `PATCH /api/uncertain-words/:id` — 编辑自己的条目（heardText/context/atSec）；改词本身会清掉已写讲解、状态回待讲解；改成已有词返回 409。第 5 步每条有 AIに聞く（带词与时间问 AI 讲解）/直す/消す。
 - `DELETE /api/uncertain-words/:id`
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。
 - `POST /api/reviews/:date/:offset/complete` — 标记该轮复习完成（两轮分别记，幂等）。

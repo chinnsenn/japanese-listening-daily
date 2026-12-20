@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS uncertain_words (
   user_email TEXT NOT NULL DEFAULT '', 
   heard_text TEXT NOT NULL,
   context TEXT NOT NULL DEFAULT '',
+  at_sec INTEGER,
   status TEXT NOT NULL DEFAULT '待讲解'
     CHECK (status IN ('待讲解', '已讲解')),
   reading TEXT NOT NULL DEFAULT '',
