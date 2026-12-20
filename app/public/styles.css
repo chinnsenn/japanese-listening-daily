@@ -216,14 +216,18 @@ textarea{resize:vertical}
 .memo-float{position:fixed;z-index:40;right:24px;top:76px;width:324px;
   max-width:calc(100vw - 16px)}
 .memo-float[hidden]{display:none}
-.memo-window{border-radius:18px;padding:0 16px 14px;
-  background:color-mix(in srgb,#fff3a6 55%,var(--card));
-  border:1px solid color-mix(in srgb,#d8b93a 45%,var(--line));
-  box-shadow:0 18px 48px rgba(0,0,0,.18)}
+.memo-window{border-radius:14px;padding:0 14px 14px;overflow:hidden;
+  background:linear-gradient(180deg,
+    color-mix(in srgb,#ffec8f 62%,var(--card)) 0 46px,
+    color-mix(in srgb,#fff6c4 46%,var(--card)) 46px);
+  border:1px solid color-mix(in srgb,#d8b93a 42%,var(--line));
+  box-shadow:0 1px 2px rgba(0,0,0,.06),0 16px 44px rgba(0,0,0,.16)}
 :root[data-theme="dark"] .memo-window{
-  background:color-mix(in srgb,#8a6d1a 34%,var(--card));
-  border-color:color-mix(in srgb,#d8b93a 40%,var(--line));
-  box-shadow:0 18px 48px rgba(0,0,0,.55)}
+  background:linear-gradient(180deg,
+    color-mix(in srgb,#8a6d1a 44%,var(--card)) 0 46px,
+    color-mix(in srgb,#8a6d1a 28%,var(--card)) 46px);
+  border-color:color-mix(in srgb,#d8b93a 38%,var(--line));
+  box-shadow:0 1px 2px rgba(0,0,0,.4),0 16px 44px rgba(0,0,0,.55)}
 .memo-float.collapsed{width:auto}
 .memo-float.collapsed .memo-window{display:none}
 .memo-pill{display:none;align-items:center;gap:7px;min-height:48px;padding:0 18px;
@@ -238,7 +242,9 @@ textarea{resize:vertical}
   display:inline-grid;place-items:center;background:var(--btn);color:#fff;
   font-size:12.5px;font-weight:750;font-variant-numeric:tabular-nums}
 .memo-count[hidden]{display:none}
-.memo-head{display:flex;align-items:center;gap:8px;min-height:48px;
+.memo-head{display:flex;align-items:center;gap:8px;min-height:46px;
+  margin:0 -14px;padding:0 8px 0 14px;
+  border-bottom:1px solid color-mix(in srgb,#d8b93a 30%,transparent);
   cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .memo-float.dragging .memo-head,.memo-float.dragging .memo-pill{cursor:grabbing}
 .memo-grip{flex:none;width:26px;height:5px;border-radius:99px;
@@ -247,7 +253,7 @@ textarea{resize:vertical}
 .memo-min{margin-left:auto;flex:none;width:44px;height:44px;display:grid;
   place-items:center;border-radius:999px;color:var(--muted)}
 @media (hover:hover){.memo-min:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}}
-.memo-hint{margin:0 0 10px;color:var(--muted);font-size:13px;line-height:1.5}
+.memo-hint{margin:10px 0;color:var(--muted);font-size:13px;line-height:1.5}
 .memo-row{display:flex;gap:8px;align-items:center}
 .memo-row input{flex:1;min-width:0;min-height:48px;font-size:16px;
   background:var(--card)}
@@ -259,21 +265,37 @@ textarea{resize:vertical}
 .memo-pointer{margin:18px 0 4px;color:var(--muted);font-size:14.5px}
 .quick-word-at{flex:none;min-width:3.2em;text-align:center;color:var(--blue);
   font-weight:700;font-variant-numeric:tabular-nums}
-.quick-chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;
-  max-height:168px;overflow-y:auto;overscroll-behavior:contain}
-.quick-chips:empty{margin-top:0}
-.quick-chips-label{color:var(--muted);font-size:13.5px;width:100%}
-.quick-chip{display:inline-flex;gap:7px;align-items:center;padding:6px 8px 6px 13px;
-  border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:15px}
-.quick-chip .tstamp{min-height:36px}
+.quick-chips{display:flex;flex-direction:column;gap:2px;margin-top:12px;
+  max-height:232px;overflow-y:auto;overscroll-behavior:contain}
+.quick-chips-label{color:var(--muted);font-size:12.5px;font-weight:650;
+  letter-spacing:.04em;margin-bottom:4px}
+.memo-empty{margin:2px 0 0;color:var(--muted);font-size:13.5px;line-height:1.6}
+.memo-item{border-radius:10px;padding:2px 6px}
+@media (hover:hover){.memo-item:hover{background:color-mix(in srgb,var(--card) 55%,transparent)}}
+.memo-item-main{display:flex;align-items:center;gap:6px;min-height:44px}
+.memo-item-word{flex:1;min-width:0;font-size:15.5px;font-weight:600;
+  overflow-wrap:anywhere;line-height:1.45}
+.memo-item .tstamp{min-height:36px;flex:none}
+.memo-item-actions{display:inline-flex;gap:2px;flex:none}
+.memo-act{min-height:36px;padding:0 8px;border-radius:8px;color:var(--muted);
+  font-size:13px;font-weight:650}
+.memo-act.memo-ai{color:var(--blue)}
+@media (hover:hover){.memo-act:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
+  .memo-act.memo-del:hover{color:#d70015}}
+.memo-edit-form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+  padding:4px 0 8px}
+.memo-edit-form input{flex:1;min-width:0;min-height:44px;font-size:16px;
+  background:var(--card)}
+.memo-edit-save{min-height:44px;flex:none}
+.memo-edit-form .word-error{width:100%;margin:0}
 @media (max-width:880px){
   /* 薬丸はプレーヤー（bottom128+高さ約140）と底栏の上に置く */
   .memo-float{right:12px;top:auto;width:min(360px,calc(100vw - 24px));
     bottom:calc(282px + env(safe-area-inset-bottom))}
   .memo-window{max-height:min(480px,calc(100dvh - 320px));overflow-y:auto;
     overscroll-behavior:contain}
-  .quick-chips{max-height:120px}
-  .quick-chip .tstamp{min-height:44px}
+  .quick-chips{max-height:196px}
+  .memo-item .tstamp,.memo-act{min-height:44px}
 }
 @media (prefers-reduced-transparency:reduce){
   .memo-window,.memo-pill{background:var(--card)}
@@ -1037,8 +1059,7 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
 /* 009 右键菜单从光标处展开（JS 按翻转方向设 origin） */
 .ctx-menu{transform-origin:var(--ctx-origin,top left)}
 /* 029 长文本不撑破：meta/历史/错题/便签 chip */
-.ep-meta,.history-item p,.corr-recent p,.quick-chip{overflow-wrap:anywhere}
-.quick-chip{max-width:100%}
+.ep-meta,.history-item p,.corr-recent p{overflow-wrap:anywhere}
 .stats-rec audio{display:block}
 /* 017 AI 批改按钮固定宽，文案变化不挤邻居 */
 .ai-check-btn{min-width:15em}

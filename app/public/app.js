@@ -659,8 +659,8 @@ function showToast(text, opts = {}) {
 // 「元に戻す」でタイマーを止めて元の場所へ戻す（解説済みの内容もそのまま残る）。
 // 本削除に失敗したら項目を戻し、その場にエラーを出す。
 const pendingWordDeletes = new Map(); // id -> { timer }
-function deleteWordWithUndo(btn, id, onCommitted) {
-  const entry = btn.closest(".word-entry");
+function deleteWordWithUndo(btn, id, onChange) {
+  const entry = btn.closest(".word-entry, .memo-item");
   if (!entry || pendingWordDeletes.has(id)) return;
   const parent = entry.parentNode;
   const next = entry.nextSibling;
@@ -675,9 +675,9 @@ function deleteWordWithUndo(btn, id, onCommitted) {
     try {
       await api(`/api/uncertain-words/${id}`, { method: "DELETE" });
       if (current) current.uncertainWords = current.uncertainWords.filter((w) => w.id !== id);
-      if (onCommitted) onCommitted();
+      if (onChange) onChange();
     } catch (err) {
-      restore();
+      if (onChange) onChange(); else restore();
       if (entry.isConnected) {
         const note = document.createElement("p");
         note.className = "word-error";
@@ -689,13 +689,14 @@ function deleteWordWithUndo(btn, id, onCommitted) {
     }
   }, 5000);
   pendingWordDeletes.set(id, { timer });
+  if (onChange) onChange(); // もう一方の一覧（メモ窓／ステップ5）からも消す
   showToast("消しました", {
     actionLabel: "元に戻す",
     duration: 5000,
     onAction: () => {
       clearTimeout(timer);
       pendingWordDeletes.delete(id);
-      restore();
+      if (onChange) onChange(); else restore();
       showToast("元に戻しました", { duration: 2000 });
     },
   });
@@ -1332,6 +1333,23 @@ function wordStampHtml(w) {
     data-next="${next}" aria-label="${label}のところから聞く" title="この場所から聞く">▶ ${label}</button>`;
 }
 
+// 言葉の編集保存（ステップ5とメモ窓で共用）。言葉自体が変わったら解説は待讲解に戻す。
+async function saveWordEdit(id, heardText, context) {
+  const saved = await api(`/api/uncertain-words/${id}`, {
+    method: "PATCH", body: JSON.stringify({ heardText, context }),
+  });
+  const w = current?.uncertainWords.find((x) => x.id === id);
+  if (w) {
+    const changed = w.heardText !== saved.heardText;
+    Object.assign(w, { heardText: saved.heardText, context: saved.context,
+      atSec: saved.atSec });
+    if (changed) Object.assign(w, { status: "待讲解", reading: "",
+      meaning: "", difference: "", example: "" });
+  }
+  renderUncertain();
+  renderQuickChips();
+}
+
 function renderUncertain() {
   const list = document.getElementById("uncertain-list");
   if (!list) return;
@@ -1394,19 +1412,7 @@ function renderUncertain() {
       const context = form.context.value.trim();
       const errEl = form.querySelector(".word-error");
       try {
-        const saved = await api(`/api/uncertain-words/${id}`, {
-          method: "PATCH", body: JSON.stringify({ heardText, context }),
-        });
-        const w = current.uncertainWords.find((x) => x.id === id);
-        if (w) {
-          const changed = w.heardText !== saved.heardText;
-          Object.assign(w, { heardText: saved.heardText, context: saved.context,
-            atSec: saved.atSec });
-          if (changed) Object.assign(w, { status: "待讲解", reading: "",
-            meaning: "", difference: "", example: "" });
-        }
-        renderUncertain();
-        renderQuickChips();
+        await saveWordEdit(id, heardText, context);
         showToast("直しました");
       } catch (err) {
         errEl.textContent = `直せませんでした：${err.message}`;
@@ -1476,10 +1482,62 @@ function renderQuickChips() {
   if (submit) submit.disabled = !loggedIn;
   if (loginNote) loginNote.hidden = loggedIn;
   if (!box) return;
+  // 便签内CRUD：点播・AIに聞く・内联編集・撤销付き削除。第5步と同一データ。
   box.innerHTML = words.length
     ? `<span class="quick-chips-label">メモした言葉（ステップ5にも出ます）</span>` +
-      words.map((w) => `<span class="quick-chip"><span class="jp">${esc(w.heardText)}</span>${wordStampHtml(w)}</span>`).join("")
-    : "";
+      words.map((w) => `
+      <div class="memo-item" data-word-id="${w.id}">
+        <div class="memo-item-main">
+          <span class="memo-item-word jp">${esc(w.heardText)}</span>
+          ${wordStampHtml(w)}
+          ${loggedIn ? `<span class="memo-item-actions">
+            <button type="button" class="memo-act memo-ai" data-id="${w.id}" aria-label="AIに聞く" title="AIに聞く">AI</button>
+            <button type="button" class="memo-act memo-edit" data-id="${w.id}" aria-label="直す" title="直す">直す</button>
+            <button type="button" class="memo-act memo-del" data-id="${w.id}" aria-label="消す" title="消す">消す</button>
+          </span>` : ""}
+        </div>
+        ${loggedIn ? `<form class="memo-edit-form" hidden>
+          <input type="text" class="jp" name="heard" value="${esc(w.heardText)}" aria-label="言葉" required>
+          <button type="submit" class="btn memo-edit-save">保存</button>
+          <button type="button" class="memo-act memo-edit-cancel">やめる</button>
+          <p class="word-error" hidden></p>
+        </form>` : ""}
+      </div>`).join("")
+    : `<p class="memo-empty">まだメモがありません。聞こえなかった言葉を書いてください。</p>`;
+  box.querySelectorAll(".memo-del").forEach((btn) => {
+    btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id),
+      () => { renderUncertain(); renderQuickChips(); });
+  });
+  box.querySelectorAll(".memo-ai").forEach((btn) => {
+    btn.onclick = () => {
+      const w = current.uncertainWords.find((x) => x.id === Number(btn.dataset.id));
+      if (w) askAiAboutWord(w);
+    };
+  });
+  box.querySelectorAll(".memo-edit").forEach((btn) => {
+    btn.onclick = () => {
+      const form = btn.closest(".memo-item")?.querySelector(".memo-edit-form");
+      if (form) { form.hidden = !form.hidden; if (!form.hidden) form.heard.focus(); }
+    };
+  });
+  box.querySelectorAll(".memo-edit-form").forEach((form) => {
+    const id = Number(form.closest(".memo-item").dataset.wordId);
+    form.querySelector(".memo-edit-cancel").onclick = () => { form.hidden = true; };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const heardText = form.heard.value.trim();
+      if (!heardText) return;
+      const w = current.uncertainWords.find((x) => x.id === id);
+      const errEl = form.querySelector(".word-error");
+      try {
+        await saveWordEdit(id, heardText, w?.context || "");
+        showToast("直しました");
+      } catch (err) {
+        errEl.textContent = `直せませんでした：${err.message}`;
+        errEl.hidden = false;
+      }
+    };
+  });
 }
 
 // ---- 浮动メモ窓の開閉・ドラッグ・位置記憶 ----

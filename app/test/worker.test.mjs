@@ -1455,6 +1455,13 @@ test("floating memo: single entry, below AI panel and context menu", () => {
   // 位置与开闭记忆、拖动阈值、Esc 收起都在
   assert.ok(js.includes("jld-memo-pos") && js.includes("jld-memo-collapsed"));
   assert.ok(js.includes("bindMemoDrag") && js.includes("setMemoCollapsed(true"));
+  // 便签内CRUD：AI/直す/消す＋内联编辑，与第5步共用 saveWordEdit/deleteWordWithUndo
+  assert.ok(js.includes("memo-item") && js.includes("memo-ai") &&
+    js.includes("memo-edit-form") && js.includes("memo-del"));
+  assert.ok(js.includes("async function saveWordEdit"));
+  assert.ok((js.match(/deleteWordWithUndo\(btn/g) || []).length >= 3);
+  assert.match(css, /\.memo-item-main\{/);
+  assert.match(css, /\.memo-empty\{/);
 });
 
 test("pure: onboardShouldShow only before seen; onboarding + progressive disclosure present", () => {
@@ -1466,7 +1473,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.match(html, /app\.js\?v=45/);
+  assert.match(html, /app\.js\?v=46/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
