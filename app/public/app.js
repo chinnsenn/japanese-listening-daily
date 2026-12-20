@@ -214,9 +214,9 @@ function fmtDate(date) {
 }
 const STEPS = [
   { no: "01", name: "字幕なしで聞く", min: "7分" },
-  { no: "02", name: "構造の問題", min: "4分" },
+  { no: "02", name: "自分の言葉で言う", min: "4分" },
   { no: "03", name: "文のフレーム", min: "3分" },
-  { no: "04", name: "自分の言葉で言う", min: "4分" },
+  { no: "04", name: "構造の問題", min: "4分" },
   { no: "05", name: "シャドーイングとメモ", min: "2分" },
 ];
 let curStep = 0;
@@ -652,7 +652,7 @@ async function renderEpisode(date) {
       <section class="panel" data-step="0">
         <p class="panel-kicker">STEP 01・約7分</p>
         <h2>字幕なしで3回聞きます</h2>
-        <p class="lede">3回聞きます。毎回、聞くことが違います。1回目は止めないでください。全体の話と文の形だけ聞いてください。分からない言葉は、そのまま過ぎてください。2回目は、下の3つのカードの合図を聞いてください。3回目は、止まったところで止めても大丈夫です。ABボタンで、その部分だけ何回も聞いてください。字幕はまだ見ないでください。3回聞いても分からなかったら、そのまま問題へ進んでください。問題を見ると、話が分かることがあります。何回も聞き直さないでください。全部で20分までです。書き取りはしません。</p>
+        <p class="lede">3回聞きます。毎回、聞くことが違います。1回目は止めないでください。全体の話と文の形だけ聞いてください。分からない言葉は、そのまま過ぎてください。2回目は、下の3つのカードの合図を聞いてください。3回目は、止まったところで止めても大丈夫です。ABボタンで、その部分だけ何回も聞いてください。字幕はまだ見ないでください。3回聞いても分からなかったら、そのまま次へ進んでください。自分の言葉で言ってみてください。問題はあとで、確かめるためにあります。何回も聞き直さないでください。全部で20分までです。書き取りはしません。</p>
         <div class="player-wrap">
           <div class="player"><div id="player"></div></div>
           <div class="audio-veil" id="audio-veil" role="button" tabindex="0" aria-label="音声モード。押すと画面が見えます">
@@ -677,37 +677,10 @@ async function renderEpisode(date) {
 
       <section class="panel" data-step="1">
         <p class="panel-kicker">STEP 02・約4分</p>
-        <h2>構造の問題</h2>
-        <p class="lede">誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。問題と選択肢は日本語です。解説は中国語です。</p>
-        <div id="questions"></div>
-        <div class="score-line">
-          <button type="button" class="btn" id="check-answers">答えを見る</button>
-          <span class="score" id="score"></span>
-        </div>
-      </section>
-
-      <section class="panel" data-step="2">
-        <p class="panel-kicker">STEP 03・約3分</p>
-        <h2>文のフレーム</h2>
-        <p class="lede">言葉を覚えるのではなく、文の形を持って帰ってください。○○に簡単な言葉を入れると、自分のことが言えます。</p>
-        ${ep.expressions.map((e, i) => `
-        <div class="frame">
-          <span class="frame-no">FRAME ${i + 1}</span>
-          <p class="frame-text jp">${frameHtml(e.text)}</p>
-          ${e.reading ? `<p class="frame-mean jp">${esc(e.reading)}</p>` : ""}
-          <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
-          ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
-          ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
-          <p class="hint">声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。</p>
-        </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
-      </section>
-
-      <section class="panel" data-step="3">
-        <p class="panel-kicker">STEP 04・約4分</p>
         <h2>自分の言葉で言います</h2>
-        <p class="lede">先に声に出して言ってください。そのあとで参考を見てください。言葉が出ないときは、形や使い方を説明して、先へ進んでください。辞書は見ないでください。</p>
-        ${ep.expressions.length ? `<div class="frame-quick">
-          <h3 class="section-title">ステップ3のフレーム（見ながら言ってください）</h3>
+        <p class="lede">問題の前に、まず自分の言葉で言ってください。聞いた話を、そのまま言い直してください。そのあとで参考を見てください。言葉が出ないときは、形や使い方を説明して、先へ進んでください。辞書は見ないでください。</p>
+        ${ep.expressions.length ? `<details class="frame-quick">
+          <summary>フレームを見る（言い終わってから開いてください）</summary>
           ${ep.expressions.map((e, i) => `
           <div class="frame-quick-item">
             <span class="frame-no">FRAME ${i + 1}</span>
@@ -715,7 +688,7 @@ async function renderEpisode(date) {
             <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
             ${e.original ? `<details class="frame-quick-orig"><summary>音声の文を見る</summary><p class="frame-orig jp">${esc(e.original)}</p></details>` : ""}
           </div>`).join("")}
-        </div>` : ""}
+        </details>` : ""}
         <div class="timer-row">
           <span class="timer" id="timer">1:00</span>
           <button type="button" class="btn ghost" id="timer-btn">60秒で話し始める</button>
@@ -738,7 +711,7 @@ async function renderEpisode(date) {
         </div>
         <ul class="prompt-list">
           <li><span class="no">1</span><span>自分の言葉で話してください。誰が何をしましたか。なぜですか。結果はどうなりましたか。</span></li>
-          <li><span class="no">2</span><span>自分のことに変えてください。ステップ3のフレームで、自分のことを言ってください。</span></li>
+          <li><span class="no">2</span><span>自分のことに変えてください。自分の生活のことで、同じようなことを言ってください。</span></li>
           <li><span class="no">3</span><span>言えない言葉は、形や使い方を説明してください。そのまま先へ進んでください。</span></li>
         </ul>
         <details>
@@ -746,6 +719,33 @@ async function renderEpisode(date) {
           <p class="jp">${esc(ep.retellText)}</p>
           <p lang="zh">${esc(ep.applyText)}</p>
         </details>
+      </section>
+
+      <section class="panel" data-step="2">
+        <p class="panel-kicker">STEP 03・約3分</p>
+        <h2>文のフレーム</h2>
+        <p class="lede">自分の言葉で言ったあとで見てください。言葉を覚えるのではなく、文の形を持って帰ってください。○○に簡単な言葉を入れると、自分のことが言えます。</p>
+        ${ep.expressions.map((e, i) => `
+        <div class="frame">
+          <span class="frame-no">FRAME ${i + 1}</span>
+          <p class="frame-text jp">${frameHtml(e.text)}</p>
+          ${e.reading ? `<p class="frame-mean jp">${esc(e.reading)}</p>` : ""}
+          <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
+          ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
+          ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
+          <p class="hint">声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。</p>
+        </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
+      </section>
+
+      <section class="panel" data-step="3">
+        <p class="panel-kicker">STEP 04・約4分</p>
+        <h2>構造の問題で確かめます</h2>
+        <p class="lede">これは確かめるための問題です。自分で言ったことと合っているか、見てください。誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。問題と選択肢は日本語です。解説は中国語です。</p>
+        <div id="questions"></div>
+        <div class="score-line">
+          <button type="button" class="btn" id="check-answers">答えを見る</button>
+          <span class="score" id="score"></span>
+        </div>
       </section>
 
       <section class="panel" data-step="4">
@@ -929,7 +929,7 @@ function replaySegment() {
 }
 
 
-// ---- 録音（ステップ4）：MediaRecorder、最新1つをアカウントに保存 ----
+// ---- 録音（ステップ2）：MediaRecorder、最新1つをアカウントに保存 ----
 let mediaRec = null, recChunks = [], recStream = null, recStartedAt = 0, recTick = null;
 function bindRecorder() {
   const btn = document.getElementById("rec-btn");
