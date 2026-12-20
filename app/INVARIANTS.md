@@ -16,6 +16,7 @@
 11. 录音每人每期只留最新一条，类型/大小受限，别人取不到。
 12. 前端资源带 ?v= 版本号且 _headers 给 immutable 缓存（发版必须 bump v，见 README）。
 13. /api/episodes/latest 返回今天或最近一期，首屏一发请求。
+14. YouTube iframe 只在 index.html 播放条内常驻一处，app.js 模板不重建 #player；默认隐藏用裁切（200×113、opacity 0 + clip-path），不用 display:none/visibility:hidden；「動画を表示」只切 class，不碰播放器对象。
 
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。

@@ -845,3 +845,28 @@ test("regression: segment end cannot seek-loop (qoe flood freeze, 2026-12-20)", 
   // Transcript sentence playback (freeUntil) suppresses end handling.
   assert.equal(pbAutoAction({ ...base, state: 1, freeUntil: 210 }), null);
 });
+
+test("player: iframe lives in the bar, hidden by clipping, expand is CSS-only", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  // The one and only #player holder is static, inside the player bar, so
+  // re-rendering a view can never destroy/rebuild the iframe mid-playback.
+  assert.equal((html.match(/id="player"/g) || []).length, 1);
+  assert.match(html, /class="yt-stage" id="yt-stage"><div id="player">/);
+  assert.ok(!js.includes('id="player"'), "app.js templates must not recreate #player");
+  assert.match(html, /id="pb-video-toggle"[^>]*aria-expanded="false"/);
+  // No audio-mode veil anymore; video is hidden by default instead.
+  assert.ok(!js.includes("音声モード") && !css.includes("audio-veil"));
+  // Hidden state must not use display:none / visibility:hidden (some
+  // browsers pause the video); it keeps a real 200x113 box, clipped away.
+  const stage = css.match(/\.yt-stage\{([^}]*)\}/)[1];
+  assert.ok(!/display\s*:\s*none/.test(stage));
+  assert.ok(!/visibility\s*:\s*hidden/.test(stage));
+  assert.match(stage, /width:200px;height:113px/);
+  assert.match(stage, /clip-path:inset\(50%\)/);
+  assert.match(css, /\.yt-stage\.on\{[^}]*aspect-ratio:16\/9/);
+  // Expanding only toggles a class; it never touches the player object.
+  const toggle = js.match(/function setVideoShown\(on\) \{([\s\S]*?)\n\}/)[1];
+  assert.ok(!/ytPlayer|seekTo|playVideo|pauseVideo/.test(toggle));
+});

@@ -17,6 +17,7 @@
 - `scripts/generate-assets.mjs` — 重新生成 `src/assets.generated.js`（只内嵌 PNG 图标的 base64：GitHub 快照推送是纯 UTF-8，CI 里没有 PNG 文件）。文本资源由 Workers Static Assets 绑定直接供，不再内嵌进 Worker（2026-12-20 瘦身，bundle 内嵌部分 248KB→59KB）。改图标后跑 `npm run assets`，不要手改生成文件。
 - `public/_headers` — 静态资源缓存：`app.js`/`styles.css` 带 `?v=NN` 版本号、immutable 长缓存；**发版改前端必须 bump index.html 里的 `?v=`**，否则浏览器拿旧缓存。
 - `INVARIANTS.md` — 隐含不变量清单，哪些已被测试钉住、哪些没有。
+- 播放器（2026-12-20）：YouTube iframe 常驻底部播放条内（index.html 静态 `#player`），默认裁切隐藏（200×113、opacity 0 + clip-path，不用 display:none 以免浏览器暂停），「動画を表示」只切 CSS class 展开、绝不重建 iframe；第 1 步是主播放 hero 卡（大播放钮+进度，与播放条同步），五步与复习共用同一播放条。
 - `seed.sql` — 第 1 期种子数据和初始进度。
 - `test/worker.test.mjs` — Node 测试，mock D1 验证路由和鉴权。
 - `wrangler.toml` — Worker、静态资源、D1 binding 和 custom domain 配置。

@@ -125,6 +125,14 @@ function pbUpdate(fromTimer = false) {
   if (time && !pbSeeking) time.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
   const btn = document.getElementById("pb-play");
   if (btn) { btn.textContent = state === 1 ? "❚❚" : "▶"; btn.setAttribute("aria-label", state === 1 ? "止める" : "再生"); }
+  // ステップ1の大きな再生カード（hero）も同じ状態に合わせる
+  const heroRange = document.getElementById("hero-range");
+  if (heroRange && !pbSeeking) { heroRange.max = dur; heroRange.value = Math.min(dur, Math.max(0, t - segStart)); }
+  const heroTime = document.getElementById("hero-time");
+  if (heroTime && !pbSeeking) heroTime.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
+  const heroBtn = document.getElementById("hero-play");
+  if (heroBtn) { heroBtn.textContent = state === 1 ? "❚❚" : "▶";
+    heroBtn.setAttribute("aria-label", state === 1 ? "止める" : "再生"); }
 }
 function startPbTimer() {
   if (!pbTimer) pbTimer = setInterval(() => pbUpdate(true), 250);
@@ -136,13 +144,21 @@ function setupPlayer(ep) {
   segStart = ep.segmentStartSec; segEnd = ep.segmentEndSec;
   abA = null; abB = null; // AB は今の回だけ。回が変わったら解除（ステップ移動では消えない）
   playerbar.hidden = false;
+  const nowTitle = document.getElementById("pb-now-title");
+  if (nowTitle) nowTitle.textContent = ep.title || "";
+  const nowMeta = document.getElementById("pb-now-meta");
+  if (nowMeta) nowMeta.textContent = [ep.channel, ep.segmentLabel ? `区間 ${ep.segmentLabel}` : ""]
+    .filter(Boolean).join("・");
   const range = document.getElementById("pb-range");
   if (range) { range.max = Math.max(1, segEnd - segStart); range.value = 0; }
   const time = document.getElementById("pb-time");
   if (time) time.textContent = `0:00 / ${fmtClock(segEnd - segStart)}`;
   renderAB();
   const init = () => {
+    // iframe は index.html の播放条内に常驻し、画面の再描画で消えない。
+    // 動画の表示/非表示は CSS の切り替えだけ（再構築しない＝再生が途切れない）。
     const holder = document.getElementById("player");
+    if (ytPlayer && !ytReady && segVideoId === ep.videoId) return; // 読み込み中は作り直さない
     if (ytPlayer && ytReady && holder && holder.tagName === "IFRAME") {
       if (segVideoId !== ep.videoId) { segVideoId = ep.videoId; ytPlayer.cueVideoById({ videoId: ep.videoId, startSeconds: segStart, endSeconds: segEnd }); }
       else { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segStart, true); } catch {} }
@@ -193,6 +209,21 @@ function skipBy(delta) {
   pbUpdate();
 }
 document.getElementById("pb-play").onclick = togglePlay;
+// 動画は既定で隠す。表示は yt-stage の class 切替だけ（iframe 再構築なし）。
+let videoShown = false;
+try { videoShown = localStorage.getItem("jld-video") === "1"; } catch {}
+function setVideoShown(on) {
+  videoShown = on;
+  document.getElementById("yt-stage")?.classList.toggle("on", on);
+  document.querySelectorAll("[data-video-toggle]").forEach((b) => {
+    b.textContent = on ? "動画を隠す" : "動画を表示";
+    b.setAttribute("aria-expanded", String(on));
+  });
+  try { localStorage.setItem("jld-video", on ? "1" : "0"); } catch {}
+}
+document.getElementById("pb-video-toggle").dataset.videoToggle = "";
+document.getElementById("pb-video-toggle").onclick = () => setVideoShown(!videoShown);
+setVideoShown(videoShown);
 document.addEventListener("click", (e) => {
   const btn = e.target.closest(".tstamp"); if (!btn || !ytPlayer || !ytReady) return;
   const t = Number(btn.dataset.t), next = Number(btn.dataset.next) || t + 15;
@@ -228,18 +259,21 @@ document.getElementById("pb-set-b").onclick = () => {
   pbSeek(abA, true); // 決めたらすぐ A から繰り返し再生
 };
 document.getElementById("pb-clear-ab").onclick = () => clearAB();
-const pbRange = document.getElementById("pb-range");
-pbRange.addEventListener("pointerdown", () => { pbSeeking = true; });
-pbRange.addEventListener("input", () => { pbSeeking = true; const time = document.getElementById("pb-time");
-  if (time) time.textContent = `${fmtClock(Number(pbRange.value))} / ${fmtClock(segEnd - segStart)}`; });
-pbRange.addEventListener("change", () => {
-  pbSeeking = false;
-  const target = segStart + Number(pbRange.value);
-  // AB の外へドラッグしたら AB を解除する（止めずにそのまま聞ける）
-  if (abActive() && (target < abA || target > abB)) clearAB();
-  pbSeek(target, false);
-  pbUpdate();
-});
+function bindSeekRange(el, timeId) {
+  if (!el) return;
+  el.addEventListener("pointerdown", () => { pbSeeking = true; });
+  el.addEventListener("input", () => { pbSeeking = true; const time = document.getElementById(timeId);
+    if (time) time.textContent = `${fmtClock(Number(el.value))} / ${fmtClock(segEnd - segStart)}`; });
+  el.addEventListener("change", () => {
+    pbSeeking = false;
+    const target = segStart + Number(el.value);
+    // AB の外へドラッグしたら AB を解除する（止めずにそのまま聞ける）
+    if (abActive() && (target < abA || target > abB)) clearAB();
+    pbSeek(target, false);
+    pbUpdate();
+  });
+}
+bindSeekRange(document.getElementById("pb-range"), "pb-time");
 // 倍速：押すたびに 0.5→0.75→1→1.25 と循環（020：現在値が常に見える）
 const PB_RATES = [0.5, 0.75, 1, 1.25];
 let pbRate = 1;
@@ -378,13 +412,13 @@ renderThemeBtn();
 
 // ---- shared UI helpers: skeleton / empty / error / toast ----
 function skeletonToday() {
-  return `<div class="wrap" aria-hidden="true"><aside>
-    <div class="skel skel-line" style="width:45%"></div><div class="skel skel-title"></div>
-    <div class="skel skel-line" style="width:70%"></div><div class="skel skel-line"></div>
-    <div class="skel skel-line" style="width:85%"></div></aside><main>
-    <div class="skel skel-line" style="width:30%"></div><div class="skel skel-title" style="width:65%"></div>
-    <div class="skel skel-player"></div><div class="skel skel-line"></div>
-    <div class="skel skel-line" style="width:80%"></div></main></div>`;
+  return `<div class="wrap" aria-hidden="true">
+    <div class="skel skel-line" style="width:22%"></div>
+    <div class="skel skel-title" style="width:62%"></div>
+    <div class="skel skel-line" style="width:38%"></div>
+    <div class="skel skel-hero"></div>
+    <div class="skel skel-line"></div>
+    <div class="skel skel-line" style="width:80%"></div></div>`;
 }
 function skeletonSheet(cards = 4) {
   return `<div class="sheet" aria-hidden="true"><div class="skel skel-title" style="width:40%"></div>${
@@ -537,7 +571,11 @@ function showView(view, arg) {
   document.querySelectorAll(".tab").forEach((t) =>
     t.classList.toggle("on", t.dataset.view === view));
   bottombar.hidden = view !== "today";
-  if (view !== "today") playerbar.hidden = true;
+  if (view !== "today" && view !== "review") {
+    // 操作できない画面では止めて隠す（iframe 自体は常驻したまま）
+    try { ytPlayer?.pauseVideo?.(); } catch {}
+    playerbar.hidden = true;
+  }
   clearInterval(timerId);
   if (view === "today") renderEpisode(arg);
   else if (view === "review") renderReviews();
@@ -666,8 +704,6 @@ async function renderEpisode(date) {
   visited.add(0);
   const ep = current.episode;
   const p = current.progress;
-  const embed = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ep.videoId)}` +
-    `?start=${ep.segmentStartSec}&end=${ep.segmentEndSec}&rel=0&cc_load_policy=0`;
   const watch = `https://www.youtube.com/watch?v=${encodeURIComponent(ep.videoId)}&t=${ep.segmentStartSec}s`;
   const missed = (p.missedWordsText || "").split("\n").slice(0, 3);
   while (missed.length < 3) missed.push("");
@@ -687,19 +723,16 @@ async function renderEpisode(date) {
 
   app.innerHTML = `
   <div class="wrap view-in">
-    <aside class="rail">
+    <header class="ep-hero">
       <p class="issue-no">第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
-      <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}</p>
+      <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}・20分まで</p>
       ${ep.whyText ? `<p class="why" lang="zh">${esc(ep.whyText)}</p>` : ""}
       ${loggedIn ? "" : `<p class="why">今は見るだけです。ログインすると、答えと記録があなたのメールアドレスに保存されます。ほかの人には見えません。</p>`}
-      <div id="review-entry"></div>
-      <div class="budget">
-        <h3>今日の時間の目安</h3>
-        ${STEPS.map((s) => `<div class="budget-row"><span>${s.name}</span><b>${s.min}</b></div>`).join("")}
-        <div class="budget-total"><span>合計・書き取りなし</span><b>20分まで</b></div>
-      </div>
-      <nav class="steps" id="step-nav">
+    </header>
+    <div class="ep-grid">
+    <aside class="rail">
+      <nav class="steps" id="step-nav" aria-label="ステップ">
         ${STEPS.map((s, i) => `
         <button type="button" class="step-link" data-i="${i}">
           <span class="no">${s.no}</span><span class="t">${s.name}</span><span class="m">${s.min}</span>
@@ -707,26 +740,35 @@ async function renderEpisode(date) {
       </nav>
       <div class="progress"><i id="prog-bar"></i></div>
       <p class="progress-note" id="prog-note">ステップ1 / 5</p>
+      <div id="review-entry"></div>
+      <div class="budget">
+        <h3>今日の時間の目安</h3>
+        ${STEPS.map((s) => `<div class="budget-row"><span>${s.name}</span><b>${s.min}</b></div>`).join("")}
+        <div class="budget-total"><span>合計・書き取りなし</span><b>20分まで</b></div>
+      </div>
     </aside>
 
     <main>
       <section class="panel" data-step="0">
         <p class="panel-kicker">STEP 01・約7分</p>
         <h2>字幕なしで3回聞きます</h2>
-        <p class="lede">3回聞きます。毎回、聞くことが違います。1回目は止めないでください。全体の話と文の形だけ聞いてください。分からない言葉は、そのまま過ぎてください。2回目は、下の3つのカードの合図を聞いてください。3回目は、止まったところで止めても大丈夫です。ABボタンで、その部分だけ何回も聞いてください。字幕はまだ見ないでください。3回聞いても分からなかったら、そのまま次へ進んでください。自分の言葉で言ってみてください。問題はあとで、確かめるためにあります。何回も聞き直さないでください。全部で20分までです。書き取りはしません。</p>
-        <div class="player-wrap">
-          <div class="player"><div id="player"></div></div>
-          <div class="audio-veil" id="audio-veil" role="button" tabindex="0" aria-label="音声モード。押すと画面が見えます">
-            <div><p class="big">音声モード</p><p>音だけ聞きます。ここを押すと画面が見えます。</p></div>
+        <div class="player-hero">
+          <button type="button" class="hero-play" id="hero-play" aria-label="再生">▶</button>
+          <div class="hero-main">
+            <p class="hero-kicker">今日の音声・区間 ${esc(ep.segmentLabel)}</p>
+            <p class="hero-title jp">${esc(ep.title)}</p>
+            <div class="hero-range-row">
+              <input type="range" class="hero-range" id="hero-range" min="0" max="100" step="0.1" value="0" aria-label="区間の位置">
+              <span class="hero-time" id="hero-time">0:00 / ${fmtClock(ep.segmentEndSec - ep.segmentStartSec)}</span>
+            </div>
+            <p class="hero-links">
+              <button type="button" class="replay" id="replay-btn">↺ 区間のはじめから</button>
+              <button type="button" class="replay" data-video-toggle aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
+              <a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a>
+            </p>
           </div>
         </div>
-        <div class="player-bar">
-          <span class="seg">区間 ${esc(ep.segmentLabel)}</span>
-          <button type="button" class="replay" id="replay-btn">↺ 区間のはじめから聞く</button>
-          <button type="button" class="replay" id="audio-mode-btn" aria-pressed="false">音声モード：オフ</button>
-          <a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a>
-        </div>
-        <p class="caption-note"><b>先に字幕を消してください。</b>プレーヤーは最初、字幕が出ません。でも、YouTubeのアカウントの設定で字幕が出ることがあります。字幕が見えたら、CCを押して消してください。上の音声モードで画面を隠しても大丈夫です。</p>
+        <p class="lede lede-sm">3回聞きます。1回目は止めないで、全体の話と文の形だけ聞いてください。2回目は下の3つのカードの合図を聞いてください。3回目は止まったところだけ、下のプレーヤーのABボタンで聞き直してください。字幕はまだ見ないでください。分からなかったら、そのまま次へ進んでください。書き取りはしません。</p>
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
@@ -851,6 +893,7 @@ async function renderEpisode(date) {
         ${studyHtml(ep)}
       </section>
     </main>
+    </div>
   </div>`;
 
   bottombar.hidden = false;
@@ -1096,20 +1139,13 @@ function bindEpisodeEvents() {
   document.querySelectorAll("[data-status]").forEach((b) => {
     b.onclick = () => { setStatus(b.dataset.status); scheduleSave(); };
   });
-  const veil = document.getElementById("audio-veil");
-  const audioBtn = document.getElementById("audio-mode-btn");
-  const setAudioMode = (on) => {
-    if (veil) veil.classList.toggle("on", on);
-    if (audioBtn) {
-      audioBtn.textContent = on ? "音声モード：オン" : "音声モード：オフ";
-      audioBtn.setAttribute("aria-pressed", String(on));
-    }
-  };
-  if (audioBtn) audioBtn.onclick = () => setAudioMode(!veil.classList.contains("on"));
-  if (veil) {
-    veil.onclick = () => setAudioMode(false);
-    veil.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") setAudioMode(false); };
-  }
+  const heroPlay = document.getElementById("hero-play");
+  if (heroPlay) heroPlay.onclick = togglePlay;
+  bindSeekRange(document.getElementById("hero-range"), "hero-time");
+  document.querySelectorAll("[data-video-toggle]").forEach((b) => {
+    b.onclick = () => setVideoShown(!videoShown);
+  });
+  setVideoShown(videoShown); // 新しく描いたトグルの文言を現在の状態に合わせる
   const notesEl = document.getElementById("notes");
   if (notesEl) notesEl.oninput = scheduleSave;
   const replayBtn = document.getElementById("replay-btn");
@@ -1210,6 +1246,7 @@ async function renderReviews() {
 function drawReviews() {
   const { data } = revState;
   if (!data.due.length) {
+    try { ytPlayer?.pauseVideo?.(); } catch {}
     playerbar.hidden = true;
     app.innerHTML = `<div class="sheet view-in"><h2>復習</h2>
       ${emptyState("復", "今日の復習はありません",
@@ -1231,8 +1268,7 @@ function drawReviews() {
     <h2>復習</h2>
     <p class="lede rev-lede">約2分です。フレームを見て、原音を聞いて、自分の文を1つ言ってください。書いても大丈夫です。</p>
     ${loggedIn ? "" : `<p class="caption-note">今は見るだけです。ログインすると、終わった記録と自分の文が保存されます。<button type="button" class="replay" data-go-login>ログイン</button></p>`}
-    <div class="player rev-player"><div id="player"></div></div>
-    <p class="meta rev-now">今の音声：第${active.issueNo}回 ${esc(active.title)}・区間 ${esc(active.segmentLabel)}</p>
+    <p class="meta rev-now">今の音声：第${active.issueNo}回 ${esc(active.title)}・区間 ${esc(active.segmentLabel)}。下のプレーヤーで聞いてください。</p>
     ${data.due.map((d) => {
       const key = reviewKey(d);
       const drafts = revState.drafts.get(key) || [];

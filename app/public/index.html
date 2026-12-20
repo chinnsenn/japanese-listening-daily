@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=31">
+<link rel="stylesheet" href="/styles.css?v=32">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -43,12 +43,17 @@
 </div></header>
 
 <main id="app" aria-live="polite">
-  <div class="wrap" aria-hidden="true"><aside><div class="skel skel-line" style="width:45%"></div><div class="skel skel-title"></div><div class="skel skel-line" style="width:70%"></div></aside><main><div class="skel skel-title" style="width:65%"></div><div class="skel skel-player"></div><div class="skel skel-line"></div><div class="skel skel-line" style="width:80%"></div></main></div>
+  <div class="wrap" aria-hidden="true"><div class="skel skel-line" style="width:22%"></div><div class="skel skel-title" style="width:62%"></div><div class="skel skel-line" style="width:38%"></div><div class="skel skel-hero"></div><div class="skel skel-line"></div><div class="skel skel-line" style="width:80%"></div></div>
 </main>
 
 <p class="note">素材はYouTubeの日本語ポッドキャストです。毎朝6時に新しい回が届きます。スクリプトの公式リンクはステップ1にあります。</p>
 
 <div class="playerbar" id="playerbar" hidden><div class="playerbar-in">
+  <div class="yt-stage" id="yt-stage"><div id="player"></div></div>
+  <div class="pb-row pb-row-title">
+    <p class="pb-now"><span class="pb-now-title jp" id="pb-now-title"></span><span class="pb-now-meta" id="pb-now-meta"></span></p>
+    <button type="button" class="pb-video-toggle" id="pb-video-toggle" aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
+  </div>
   <div class="pb-row pb-row-range">
     <span class="pb-time" id="pb-time">0:00 / 0:00</span>
     <div class="pb-range-wrap">
@@ -140,6 +145,6 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=31"></script>
+<script src="/app.js?v=32"></script>
 </body>
 </html>
