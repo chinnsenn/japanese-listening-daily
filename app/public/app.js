@@ -2,6 +2,8 @@
 
 /* pure-logic:start — DOMに触らない判定だけ。test/worker.test.mjs が抽出して検証する */
 // 焦点カード：本期の3枚が揃ったときだけ使い、欠けたら汎用カードへ戻す
+// Onboarding：見た記録がなければ出す
+function onboardShouldShow(saved) { return saved !== "1"; }
 function pickFocusCards(cards, generic) {
   const list = (Array.isArray(cards) ? cards : [])
     .filter((c) => c && c.title && c.hint).slice(0, 3);
@@ -479,6 +481,10 @@ function frameHtml(text) {
 }
 
 // 精读提取（第 5 步后折叠）：文型分级 / 常用表达 / 关键词。旧数据无此字段时不渲染。
+// 漸進的開示：説明は「やり方」に畳み、画面には今の作業だけ残す
+function howHtml(body) {
+  return `<details class="how"><summary>やり方</summary><p>${body}</p></details>`;
+}
 function studyHtml(ep) {
   const sn = ep.studyNotes || {};
   const patterns = Array.isArray(sn.patterns) ? sn.patterns : [];
@@ -771,6 +777,10 @@ function goStep(i, dir) {
   if (bar) bar.style.width = `${((curStep + 1) / STEPS.length) * 100}%`;
   const note = document.getElementById("prog-note");
   if (note) note.textContent = `ステップ${curStep + 1} / 5`;
+  document.querySelectorAll("#step-dots i").forEach((d, j) => {
+    d.classList.toggle("on", j === curStep);
+    d.classList.toggle("done", j !== curStep && visited.has(j));
+  });
   document.getElementById("where-no").textContent = STEPS[curStep].no;
   document.getElementById("where-name").textContent = STEPS[curStep].name;
   document.getElementById("prev-btn").style.visibility = curStep === 0 ? "hidden" : "visible";
@@ -806,7 +816,15 @@ document.getElementById("next-btn").onclick = () => {
     }
     if (loggedIn && current) setStatus("done");
     scheduleSave();
-    if (loggedIn) showToast("✓ 今日の練習が終わりました");
+    if (loggedIn) {
+      document.body.classList.remove("celebrate");
+      void document.body.offsetWidth;
+      document.body.classList.add("celebrate");
+      const chip = document.getElementById("streak-chip");
+      if (chip && !chip.hidden) chip.classList.add("today-done");
+      showToast("✓ 今日の練習が終わりました");
+      setTimeout(() => document.body.classList.remove("celebrate"), 1600);
+    }
     return;
   }
   goStep(curStep + 1, "next");
@@ -874,7 +892,7 @@ async function renderEpisode(date) {
   }
   if (!data) {
     hideMemoFloat();
-    app.innerHTML = emptyState("◎", "まだ練習がありません", "毎朝6時に新しい回が届きます。明日また来てください。",
+    app.innerHTML = emptyState("◎", "まだ練習がありません", "毎毎朝6時に新しい回が届きます。明日また来てください。",
       `<button type="button" class="btn ghost" data-go-today>更新する</button>`);
     bindEmptyActions(null);
     return;
@@ -903,14 +921,14 @@ async function renderEpisode(date) {
 
   const transcriptBlock = `
     <details>
-      <summary>スクリプトで確認する（聞き終わってから開いてください）</summary>
+      <summary>スクリプト（聞き終わってから）</summary>
       ${!ep.transcriptText ? `<p>${loggedIn
         ? "このアカウントではスクリプトは表示されません。スクリプトは站長のメールアドレスでログインしたときだけ見えます。"
         : "ログインするとスクリプトが見えます（站長のメールアドレスだけです）。"}</p>` : ""}
-      ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色いところが今日の区間です。時間を押すと、その文から再生します。もう一度押すと止まります。<label class="tfollow"><input type="checkbox" id="t-follow" ${localStorage.getItem("jld-t-follow")==="0"?"":"checked"}> 今の文についていく</label></p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
+      ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色が今日の区間。時間を押すと再生、もう一度で止まります。<label class="tfollow"><input type="checkbox" id="t-follow" ${localStorage.getItem("jld-t-follow")==="0"?"":"checked"}> 今の文についていく</label></p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
         : ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
       ${ep.transcriptLocator ? `<p>${esc(ep.transcriptLocator)}</p>` : ""}
-      ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ確認してください。全部書き写さなくて大丈夫です。</p>` : ""}
+      ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ見てください。</p>` : ""}
     </details>`;
 
   app.innerHTML = `
@@ -919,8 +937,8 @@ async function renderEpisode(date) {
       <p class="issue-no">第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
       <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}・20分まで</p>
-      ${ep.whyText ? `<p class="why" lang="zh">${esc(ep.whyText)}</p>` : ""}
-      ${loggedIn ? "" : `<p class="why">今は見るだけです。ログインすると、答えと記録があなたのメールアドレスに保存されます。ほかの人には見えません。</p>`}
+      ${ep.whyText ? `<details class="how why-fold"><summary lang="zh">为什么选这段</summary><p class="why" lang="zh">${esc(ep.whyText)}</p></details>` : ""}
+      ${loggedIn ? "" : `<p class="why">ログインすると記録が保存されます。</p>`}
     </header>
     <div class="ep-grid">
     <aside class="rail">
@@ -932,13 +950,13 @@ async function renderEpisode(date) {
       </nav>
       <div class="progress"><i id="prog-bar"></i></div>
       <p class="progress-note" id="prog-note">ステップ1 / 5</p>
+      <div class="step-dots" id="step-dots" aria-hidden="true">${STEPS.map(() => "<i></i>").join("")}</div>
       <div id="stats-entry"></div>
       <div id="review-entry"></div>
-      <div class="budget">
-        <h3>今日の時間の目安</h3>
+      <details class="budget"><summary>時間の目安・合計20分まで</summary>
         ${STEPS.map((s) => `<div class="budget-row"><span>${s.name}</span><b>${s.min}</b></div>`).join("")}
         <div class="budget-total"><span>合計・書き取りなし</span><b>20分まで</b></div>
-      </div>
+      </details>
     </aside>
 
     <main>
@@ -961,8 +979,9 @@ async function renderEpisode(date) {
             </p>
           </div>
         </div>
-        <p class="lede lede-sm">3回聞きます。1回目は止めないで、全体の話と文の形だけ聞いてください。2回目は下の3つのカードの合図を聞いてください。3回目は止まったところだけ、下のプレーヤーのABボタンで聞き直してください。字幕はまだ見ないでください。分からなかったら、そのまま次へ進んでください。書き取りはしません。</p>
-        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉は、画面のメモ窓に書いてください。書く間、音声は止まります。</p>
+        <p class="lede lede-sm">字幕なしで3回。分からない言葉は過ぎてください。</p>
+        ${howHtml("1回目は止めないで、全体の話と文の形だけ聞きます。2回目は下の3つのカードの合図を聞きます。3回目は止まったところだけ、プレーヤーのABボタンで聞き直します。書き取りはしません。")}
+        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモ窓へ。書く間、音声は止まります。</p>
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
@@ -976,7 +995,7 @@ async function renderEpisode(date) {
               .map(([v, label]) => `<button type="button" data-rate="${v}"
                 class="${p.firstListenPct === v ? "on" : ""}" ${dis}>${label}</button>`).join("")}
           </div>
-          <p class="hint">正直に付けてください。左の記録に線として残ります。数字が上がるかどうかだけ見てください。</p>
+          
         </div>
         ${transcriptBlock}
       </section>
@@ -984,7 +1003,8 @@ async function renderEpisode(date) {
       <section class="panel" data-step="1">
         <p class="panel-kicker">STEP 02・約4分</p>
         <h2>自分の言葉で言います</h2>
-        <p class="lede">問題の前に、まず自分の言葉で言ってください。聞いた話を、そのまま言い直してください。そのあとで参考を見てください。言葉が出ないときは、形や使い方を説明して、先へ進んでください。辞書は見ないでください。</p>
+        <p class="lede">聞いた話を、自分の言葉で言ってください。</p>
+        ${howHtml("問題の前に言います。言葉が出ないときは、形や使い方を説明して先へ進みます。辞書は見ません。参考は言い終わってから開きます。")}
         ${ep.expressions.length ? `<details class="frame-quick">
           <summary>フレームを見る（言い終わってから開いてください）</summary>
           ${ep.expressions.map((e, i) => `
@@ -1002,8 +1022,9 @@ async function renderEpisode(date) {
         </div>
 
         <div class="recorder" id="recorder">
-          <h3 class="section-title">自分の声を録音します</h3>
-          <p class="hint">ここが声に出す関門です。15秒以上録音すると、この回を完了にできます。録音はこの回に1つだけ残ります。新しい録音で上書きされます。${loggedIn ? "" : "ログインすると、録音があなたの記録に保存されます。今はこの画面で聞くだけです。"}</p>
+          <h3 class="section-title">録音します</h3>
+          <p class="hint">15秒以上でこの回を完了にできます。${loggedIn ? "" : "ログインすると保存されます。"}</p>
+          ${howHtml("録音はこの回に1つだけ残り、新しい録音で上書きされます。文字起こしをAIにチェックしてもらえます。間違いは記録に残ります。")}
           <p class="rec-gate" id="rec-gate" aria-live="polite"></p>
           <div class="rec-row">
             <button type="button" class="btn" id="rec-btn">● 録音を始める</button>
@@ -1026,18 +1047,17 @@ async function renderEpisode(date) {
                 .map(([v, label]) => `<button type="button" data-self-rate="${v}">${label}</button>`).join("")}
             </div>
           </div>
-          <p class="hint">録音の文字起こしをAIにチェックしてもらえます。間違いは記録に残ります。</p>
           ${aiCheckHtml("ai-check-retell")}
           <p class="rec-skip-row">
             <button type="button" class="replay" id="rec-skip">今日はスキップ</button>
-            <span class="hint">スキップした回数は記録に残ります。</span>
+            <span class="hint">回数は記録に残ります</span>
           </p>
         </div>
         <ul class="prompt-list">
           ${pickRetellPrompts(ep.stepPrompts).map((x, i) => `<li><span class="no">${i + 1}</span><span><span class="jp">${esc(x.jp)}</span>${x.zh ? `<br><span class="hint" lang="zh">${esc(x.zh)}</span>` : ""}</span></li>`).join("")}
           ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<li><span class="no">＋</span><span><span class="jp">${esc(ep.stepPrompts.apply.jp)}</span>${ep.stepPrompts.apply.zh ? `<br><span class="hint" lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</span></li>` : ""}
         </ul>
-        <label class="field-label" for="apply-sentence">自分の文を書いてください（声に出したあとで大丈夫です）</label>
+        <label class="field-label" for="apply-sentence">自分の文</label>
         <textarea class="free-sentence jp" id="apply-sentence" rows="2"
           placeholder="自分のことの文を書いてください">${esc(freeDraftLoad(ep.date, "apply", 0))}</textarea>
         ${aiCheckHtml("ai-check-apply")}
@@ -1051,7 +1071,8 @@ async function renderEpisode(date) {
       <section class="panel" data-step="2">
         <p class="panel-kicker">STEP 03・約3分</p>
         <h2>文のフレーム</h2>
-        <p class="lede">自分の言葉で言ったあとで見てください。言葉を覚えるのではなく、文の形を持って帰ってください。○○に簡単な言葉を入れると、自分のことが言えます。</p>
+        <p class="lede">文の形を持って帰ってください。</p>
+        ${howHtml("言葉ではなく形を覚えます。○○に簡単な言葉を入れると、自分のことが言えます。")}
         ${ep.expressions.map((e, i) => `
         <div class="frame">
           <span class="frame-no">FRAME ${i + 1}</span>
@@ -1061,7 +1082,7 @@ async function renderEpisode(date) {
           ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
           ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
           <p class="hint">${esc((ep.stepPrompts && Array.isArray(ep.stepPrompts.frameTasks) && ep.stepPrompts.frameTasks[i]) || "声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。")}</p>
-          <label class="field-label" for="frame-sentence-${i}">自分の文を書いてください</label>
+          <label class="field-label" for="frame-sentence-${i}">自分の文</label>
           <input type="text" class="free-sentence jp" id="frame-sentence-${i}" data-i="${i}"
             value="${esc(freeDraftLoad(ep.date, "frame", i))}"
             placeholder="このフレームで自分のことを言ってください">
@@ -1072,7 +1093,8 @@ async function renderEpisode(date) {
       <section class="panel" data-step="3">
         <p class="panel-kicker">STEP 04・約4分</p>
         <h2>構造の問題で確かめます</h2>
-        <p class="lede">これは確かめるための問題です。自分で言ったことと合っているか、見てください。誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。問題と選択肢は日本語です。解説は中国語です。</p>
+        <p class="lede">自分で言ったことと合っているか、確かめます。</p>
+        ${howHtml("誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。解説は中国語です。")}
         <div id="questions"></div>
         <div class="score-line">
           <button type="button" class="btn" id="check-answers">答えを見る</button>
@@ -1083,8 +1105,9 @@ async function renderEpisode(date) {
       <section class="panel" data-step="4">
         <p class="panel-kicker">STEP 05・約2分</p>
         <h2>シャドーイングとメモ</h2>
-        <p class="lede">大切な文を1つか2つだけ、声に出して真似してください。全部は真似しません。分からなかった言葉は、本当に止まったものだけ書いてください。3つまでです。ほかは過ぎてください。</p>
-        <p class="hint">今日の文です。時間を押すと、その文から再生します。聞いて、すぐに声に出して真似してください。</p>
+        <p class="lede">大切な文だけ真似します。止まった言葉は3つまで。</p>
+        ${howHtml("全部は真似しません。分からなかった言葉は、本当に止まったものだけ書きます。ほかは過ぎてください。")}
+        <p class="hint">時間を押すと再生します。聞いて、すぐに真似してください。</p>
         <ul class="checks">${shadowLinesHtml(ep, p, dis)}
         </ul>
         <h3 class="section-title">止まった言葉（3つまで）</h3>
@@ -1094,7 +1117,8 @@ async function renderEpisode(date) {
             <input type="text" class="missed-slot" value="${esc(w)}" placeholder="聞こえたまま書いてください" ${dis}></div>`).join("")}
         </div>
         <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
-        <p class="hint">メモ窓で聞きながらメモした言葉は、時間と一緒にここに出ます。時間を押すと、その場所からもう一度聞けます。ここでも追加できます。漢字が分からなければ、ひらがなで大丈夫です。AIに聞くボタンで意味を聞けます。チャットで知らせてくれれば、解説もここに書きます。</p>
+        <p class="hint">メモした言葉はここに出ます。時間を押すと、その場所から聞けます。</p>
+        ${howHtml("ここでも追加できます。漢字が分からなければ、ひらがなで大丈夫です。AIに聞くボタンで意味を聞けます。")}
         <div id="uncertain-list"></div>
         ${loggedIn ? `
         <form class="inline-form" id="uncertain-form">
@@ -1113,10 +1137,7 @@ async function renderEpisode(date) {
               placeholder="例：かかった時間、止まったところ" ${dis}></div>
         </div>
         <div class="save-feedback" id="save-feedback" aria-live="polite"></div>
-        <div class="finish">
-          <h3>今日はここまでです。</h3>
-          <p>フレームを持って帰ってください。2分書き取るより役に立ちます。明日の朝6時に次の回が届きます。</p>
-        </div>
+        <div class="finish"><h3>今日はここまでです。</h3><p>次の回は明日の朝6時です。</p></div>
         ${studyHtml(ep)}
       </section>
     </main>
@@ -1184,6 +1205,12 @@ async function loadStatsEntry() {
   try { data = await api(`/api/stats?today=${todayStr()}`); } catch { return; }
   if (!slot.isConnected) return;
   const st = data.streak || {};
+  const chip = document.getElementById("streak-chip");
+  if (chip) {
+    chip.hidden = false;
+    chip.innerHTML = `<b>${st.current || 0}日</b><span>${st.todayDone ? "今日も済み" : "続いています"}</span>`;
+    chip.classList.toggle("today-done", Boolean(st.todayDone));
+  }
   slot.innerHTML = `<section class="stats-card" aria-label="記録">
     <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
     <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
@@ -2157,7 +2184,7 @@ function drawReviews() {
   app.innerHTML = `
   <div class="sheet view-in">
     <h2>復習</h2>
-    <p class="lede rev-lede">約2分です。フレームを見て、原音を聞いて、自分の文を1つ言ってください。書いても大丈夫です。</p>
+    <p class="lede rev-lede">フレームを見て、自分の文を1つ言ってください。</p>
     ${loggedIn ? "" : `<p class="caption-note">今は見るだけです。ログインすると、終わった記録と自分の文が保存されます。<button type="button" class="replay" data-go-login>ログイン</button></p>`}
     <p class="meta rev-now">今の音声：第${active.issueNo}回 ${esc(active.title)}・区間 ${esc(active.segmentLabel)}。下のプレーヤーで聞いてください。</p>
     ${data.due.map((d) => {
@@ -2344,7 +2371,7 @@ async function renderCalendar(monthArg) {
       <tr>${["日", "月", "火", "水", "木", "金", "土"].map((d) => `<th>${d}</th>`).join("")}</tr>
       <tr>${cells}</tr>
     </table>
-    <div id="cal-detail"><p class="hint">日を押すと詳しく見られます。未来の日は、朝6時に新しい回が届きます。</p></div>
+    <div id="cal-detail"><p class="hint">日を押すと詳しく見られます。未来の日は、毎朝6時に新しい回が届きます。</p></div>
   </div>`;
 
   document.getElementById("cal-prev").onclick = () => renderCalendar(fmt(prev));
@@ -3105,3 +3132,59 @@ function ctxAction(kind) {
   else if (kind === "add") ctxAddWord();
   else ctxAsk(kind);
 }
+
+// ---- Onboarding：初めての人へ、6枚だけ。スキップ可、使い方ボタンで再表示 ----
+const ONBOARD_STEPS = [
+  { title: "毎日1回、20分まで", body: "毎朝6時に新しい回が届きます。5つのステップを順番に進みます。", zh: "每天一期，五步走完，20分钟封顶。" },
+  { title: "01 字幕なしで3回聞く", body: "1回目は止めない。2回目はカードの合図。3回目は止まったところだけ。", zh: "盲听三遍：大意、焦点卡、查漏。不逐句听写。" },
+  { title: "02 自分の言葉で言う", body: "問題の前に、声に出して言います。15秒以上録音すると完了にできます。", zh: "先复述后做题。录音满15秒才算过关，可跳过但记次数。" },
+  { title: "03 フレーム、04 問題", body: "文の形を持って帰ります。問題は、自分で言ったことを確かめるためです。", zh: "句型框架带走；题目只是检验，不是训练。" },
+  { title: "05 真似とメモ", body: "大切な文だけ真似します。聞こえなかった言葉はメモ窓に書きます。書く間、音声は止まります。", zh: "跟读关键句；边听边记在悬浮便签，打字自动暂停。" },
+  { title: "AIと記録", body: "書いた文と録音はAIにチェックしてもらえます。間違いと連続日数は記録に残ります。", zh: "造句和录音可提交AI批改，错题和连续天数都在记录卡。" },
+];
+let onboardIdx = 0;
+function onboardRender() {
+  const st = ONBOARD_STEPS[onboardIdx];
+  document.getElementById("onboard-kicker").textContent = `使い方 ${onboardIdx + 1} / ${ONBOARD_STEPS.length}`;
+  document.getElementById("onboard-title").textContent = st.title;
+  document.getElementById("onboard-body").textContent = st.body;
+  document.getElementById("onboard-zh").textContent = st.zh;
+  document.getElementById("onboard-dots").innerHTML =
+    ONBOARD_STEPS.map((_, i) => `<i class="${i === onboardIdx ? "on" : ""}"></i>`).join("");
+  document.getElementById("onboard-back").style.visibility = onboardIdx === 0 ? "hidden" : "visible";
+  document.getElementById("onboard-next").textContent =
+    onboardIdx === ONBOARD_STEPS.length - 1 ? "始める" : "次へ";
+}
+function onboardOpen() {
+  onboardIdx = 0;
+  document.getElementById("onboard-scrim").hidden = false;
+  document.getElementById("onboard").hidden = false;
+  document.body.classList.add("onboard-lock");
+  onboardRender();
+  document.getElementById("onboard-next").focus();
+}
+function onboardClose() {
+  document.getElementById("onboard-scrim").hidden = true;
+  document.getElementById("onboard").hidden = true;
+  document.body.classList.remove("onboard-lock");
+  try { localStorage.setItem("jld-onboarded-v1", "1"); } catch {}
+}
+document.getElementById("onboard-next").onclick = () => {
+  if (onboardIdx >= ONBOARD_STEPS.length - 1) onboardClose();
+  else { onboardIdx++; onboardRender(); }
+};
+document.getElementById("onboard-back").onclick = () => {
+  if (onboardIdx > 0) { onboardIdx--; onboardRender(); }
+};
+document.getElementById("onboard-skip").onclick = onboardClose;
+document.getElementById("onboard-scrim").onclick = onboardClose;
+document.getElementById("howto-btn").onclick = onboardOpen;
+document.addEventListener("keydown", (e) => {
+  if (document.getElementById("onboard").hidden) return;
+  if (e.key === "Escape") onboardClose();
+  if (e.key === "ArrowRight") document.getElementById("onboard-next").click();
+  if (e.key === "ArrowLeft") document.getElementById("onboard-back").click();
+});
+try {
+  if (onboardShouldShow(localStorage.getItem("jld-onboarded-v1"))) onboardOpen();
+} catch {}

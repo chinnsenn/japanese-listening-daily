@@ -945,3 +945,119 @@ textarea.free-sentence{resize:vertical;line-height:1.7}
 .corr-recent p{margin:0;line-height:1.65;font-size:14.5px}
 .corr-orig{color:var(--muted)}
 .corr-fix{font-weight:650}
+
+/* 漸進的開示（2026-12-20 重構）：今の作業だけ大きく、説明は畳む */
+.panel h2{font-size:32px;margin:6px 0 8px}
+.panel .lede{font-size:17px;margin:0 0 14px}
+.panel .lede-sm{margin:18px 0 0}
+details.how{margin:0 0 18px;padding:0;background:none;border-radius:0}
+details.how summary{cursor:pointer;color:var(--blue);font-size:14.5px;min-height:44px;
+  display:flex;align-items:center;list-style:none}
+details.how summary::-webkit-details-marker{display:none}
+details.how summary::after{content:"›";margin-left:6px;transition:transform var(--dur-sm) var(--ease-out)}
+details.how[open] summary::after{transform:rotate(90deg)}
+details.how p{margin:2px 0 6px;font-size:15px;max-width:36em}
+details.why-fold{margin:6px 0 0}
+details.budget{margin-top:18px}
+details.budget summary{cursor:pointer;font-weight:650;font-size:15px;min-height:44px;display:flex;align-items:center}
+.step-link.done{opacity:.55}
+.step-link.on{opacity:1}
+.howto-btn{font-size:14px;color:var(--blue);padding:10px 2px;min-height:44px;white-space:nowrap}
+/* Onboarding（009 浮層：遮罩+焦点は次へ、Esc/スキップで閉じる） */
+body.onboard-lock{overflow:hidden}
+.onboard-scrim{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.42)}
+.onboard{position:fixed;z-index:71;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(440px,calc(100vw - 32px));background:var(--card);color:var(--ink);
+  border-radius:var(--r-lg);box-shadow:var(--shadow);padding:28px 28px 20px;
+  animation:details-in var(--dur-md) var(--ease-out)}
+.onboard-kicker{color:var(--kicker);font-size:13px;font-weight:650;letter-spacing:.06em;margin:0}
+.onboard-title{font-size:26px;line-height:1.2;margin:8px 0 10px}
+.onboard-body{font-size:16.5px;line-height:1.6;margin:0;min-height:3.2em}
+.onboard-zh{color:var(--muted);font-size:14.5px;margin:10px 0 0}
+.onboard-dots{display:flex;gap:7px;margin:22px 0 6px}
+.onboard-dots i{width:7px;height:7px;border-radius:50%;background:var(--line)}
+.onboard-dots i.on{background:var(--btn)}
+.onboard-row{display:flex;align-items:center;gap:10px;margin-top:10px}
+.onboard-row .spacer{flex:1}
+.onboard-row .btn{min-height:44px}
+@media (max-width:880px){
+  .panel h2{font-size:27px}
+  .onboard{top:auto;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    width:calc(100vw - 24px);padding:24px 22px 16px}
+  .howto-btn{font-size:13.5px;padding:10px 0}
+}
+@media (prefers-reduced-motion:reduce){.onboard{animation:none}details.how summary::after{transition:none}}
+
+/* Things 骨架 + Duolingo 激励（2026-12-20 用户选定）：
+   95% 中性色、颜色只表语义、层级靠间距；激励只留连续天数常驻、
+   完成即时反馈、大圆角主按钮。不做吉祥物、不高饱和铺满。
+   kubai: 001 拟物按钮底边 / 011 ease-out / 015 完成态连续性 /
+   023 移动端触控 / 028 固定尺寸防偏移 */
+:root{--kicker:#86868b;--accent-green:#2f9e44}
+:root[data-theme="dark"]{--kicker:#98989d;--accent-green:#30d158}
+.issue-no,.panel-kicker,.hero-kicker,.onboard-kicker{color:var(--muted);font-weight:650}
+/* 卡片退成白底+发丝边，靠间距分层，不再灰块堆叠 */
+.listen-for div,.frame,.checks label,.stats-card,.recorder,.word-entry,
+.history-item,.review-entry,.frame-quick,.empty-inline,details.study{
+  background:var(--card);border:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.frame-orig,.ai-check-result,.rec-score{background:var(--bg2)}
+.ep-hero{margin-bottom:52px}
+.ep-grid{gap:64px}
+.panel .lede{margin-bottom:18px}
+.q{margin-bottom:40px}
+.frame{margin-bottom:18px}
+/* 步骤：Things 式圆圈。当前=蓝环，完成=绿底白勾并弱化 */
+.step-link .no{width:26px;height:26px;border-radius:999px;flex:none;
+  display:grid;place-items:center;border:1.8px solid var(--line);
+  font-size:12.5px;color:var(--muted);position:relative;
+  transition:background var(--dur-sm) var(--ease-out),border-color var(--dur-sm) var(--ease-out)}
+.step-link.on .no{border-color:var(--btn);color:var(--btn);background:color-mix(in srgb,var(--btn) 10%,transparent)}
+.step-link.done .no{background:var(--accent-green);border-color:var(--accent-green);color:transparent}
+.step-link.done .no::after{content:"✓";position:absolute;inset:0;display:grid;
+  place-items:center;color:#fff;font-size:14px;font-weight:800}
+.step-link.done .t{color:var(--muted)}
+/* 进度点：五步一眼可见 */
+.step-dots{display:flex;gap:7px;margin-top:12px}
+.step-dots i{width:26px;height:5px;border-radius:99px;background:var(--bg2);
+  border:1px solid color-mix(in srgb,var(--line) 60%,transparent);
+  transition:background var(--dur-md) var(--ease-out)}
+.step-dots i.on{background:var(--btn);border-color:var(--btn)}
+.step-dots i.done{background:var(--accent-green);border-color:var(--accent-green)}
+.progress i{background:var(--accent-green)}
+/* 连续天数常驻顶栏（Duolingo 式，但中性色） */
+.streak-chip{display:inline-flex;align-items:center;gap:7px;min-height:38px;
+  padding:0 15px;border-radius:999px;background:var(--bg2);color:var(--muted);
+  font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.streak-chip[hidden]{display:none}
+.streak-chip b{color:var(--ink);font-size:16px;font-weight:800}
+.streak-chip.today-done b{color:var(--accent-green)}
+/* 主按钮：大圆角+克制底边，按下沉下去 */
+.btn{border-radius:16px;padding:13px 30px;font-weight:700;
+  box-shadow:0 3px 0 color-mix(in srgb,var(--btn) 62%,#000);
+  transition:background var(--dur-sm) var(--ease-out),transform 90ms var(--ease-out),box-shadow 90ms var(--ease-out)}
+.btn:active{transform:translateY(2px);box-shadow:0 1px 0 color-mix(in srgb,var(--btn) 62%,#000);opacity:1}
+.btn.ghost{box-shadow:0 3px 0 color-mix(in srgb,var(--line) 80%,transparent)}
+.btn.ghost:active{box-shadow:0 1px 0 color-mix(in srgb,var(--line) 80%,transparent)}
+.btn:disabled{box-shadow:none;transform:none}
+#next-btn{min-width:118px}
+.hero-play{box-shadow:0 5px 0 color-mix(in srgb,var(--btn) 62%,#000),0 14px 30px color-mix(in srgb,var(--btn) 30%,transparent)}
+.hero-play:active{transform:translateY(3px) scale(.99)}
+/* 完成即时反馈：进度条与连续天数轻跳一次，不撒花 */
+@keyframes celebrate-pop{0%{transform:scale(1)}35%{transform:scale(1.14)}100%{transform:scale(1)}}
+body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)}
+body.celebrate .progress i{background:var(--accent-green)}
+body.celebrate .step-dots i{animation:celebrate-pop 520ms var(--ease-out-strong)}
+.finish h3::before{content:"✓ ";color:var(--accent-green)}
+@media (max-width:880px){
+  .ep-grid{gap:20px}
+  .streak-chip{min-height:36px;padding:0 11px;font-size:12.5px}
+  .streak-chip span{display:none}
+  .streak-chip b{font-size:15px}
+  .howto-btn{font-size:12.5px;padding:10px 0}
+  .step-link .no{width:24px;height:24px}
+  .step-dots{margin-top:10px}
+}
+@media (prefers-reduced-motion:reduce){
+  body.celebrate .streak-chip,body.celebrate .step-dots i{animation:none}
+  .btn{transition:none}
+}

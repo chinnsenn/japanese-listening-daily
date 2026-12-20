@@ -797,7 +797,7 @@ function pureLogic() {
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  return new Function(`${block}; return { pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction, scoreRetell, frameKeywords, retellGateOk };`)();
+  return new Function(`${block}; return { onboardShouldShow, pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction, scoreRetell, frameKeywords, retellGateOk };`)();
 }
 
 test("regression: AB loop rejects B before A, moving A past B clears B", () => {
@@ -1453,4 +1453,27 @@ test("floating memo: single entry, below AI panel and context menu", () => {
   // 位置与开闭记忆、拖动阈值、Esc 收起都在
   assert.ok(js.includes("jld-memo-pos") && js.includes("jld-memo-collapsed"));
   assert.ok(js.includes("bindMemoDrag") && js.includes("setMemoCollapsed(true"));
+});
+
+test("pure: onboardShouldShow only before seen; onboarding + progressive disclosure present", () => {
+  const { onboardShouldShow } = pureLogic();
+  assert.equal(onboardShouldShow(null), true);
+  assert.equal(onboardShouldShow(""), true);
+  assert.equal(onboardShouldShow("1"), false);
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="onboard"/);
+  assert.match(html, /id="howto-btn"/);
+  assert.match(html, /id="streak-chip"/);
+  assert.match(html, /app\.js\?v=42/);
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  assert.match(js, /jld-onboarded-v1/);
+  assert.match(js, /function howHtml/);
+  assert.ok((js.match(/howHtml\(/g) || []).length >= 6, "each step folds its instructions");
+  // Things骨架+Duolingo激励：連続日数常駐・ステップ点・完了フィードバック
+  assert.match(js, /streak-chip/);
+  assert.match(js, /step-dots/);
+  assert.match(js, /celebrate/);
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.streak-chip\{/);
+  assert.match(css, /\.step-link\.done \.no::after/);
 });
