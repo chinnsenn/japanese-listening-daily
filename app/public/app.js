@@ -2478,7 +2478,9 @@ function aiSyncComposer() {
 }
 document.getElementById("ai-input").addEventListener("input", aiSyncComposer);
 document.getElementById("ai-input").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+  // Shift+Enter / Cmd+Enter / Ctrl+Enter で送信。Enterだけは改行のまま
+  if (e.key === "Enter" && !e.isComposing &&
+      (e.shiftKey || e.metaKey || e.ctrlKey)) {
     e.preventDefault();
     document.getElementById("ai-form").requestSubmit();
   }
