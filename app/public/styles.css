@@ -96,9 +96,6 @@ a{color:var(--blue);text-decoration:none}
 .step-link.on .no{color:var(--blue)}
 .step-link.done{color:var(--ink)}
 .step-link.done .no{color:var(--good)}
-.progress{height:4px;border-radius:99px;background:var(--bg2);margin-top:22px;overflow:hidden}
-:root[data-theme="dark"] .progress{background:#2c2c2e}
-  transition:width var(--dur-md) var(--ease-in-out)}
 .progress-note{font-size:13.5px;color:var(--muted);margin-top:9px;font-variant-numeric:tabular-nums}
 /* 主区与方向动效（015/011） */
 .panel{display:none;min-width:0}
@@ -112,16 +109,6 @@ a{color:var(--blue);text-decoration:none}
 .panel-kicker{color:var(--kicker);letter-spacing:.06em;font-size:14px;font-weight:650;margin:0}
 .panel h2{font-size:39px;line-height:1.12;margin:8px 0 10px;font-weight:700;letter-spacing:-.022em}
 .panel .lede{color:var(--muted);font-size:19px;line-height:1.5;margin:0 0 32px;max-width:34em}
-/* 主播放 hero 卡：大播放钮+进度，视觉中心；AB/倍速在常驻播放条 */
-  border-radius:var(--r-lg);background:var(--bg2)}
-  color:#fff;font-size:24px;display:grid;place-items:center;
-  box-shadow:0 10px 28px color-mix(in srgb,var(--btn) 38%,transparent);
-  transition:background var(--dur-sm) var(--ease-out),transform var(--dur-sm) var(--ease-out)}
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  background:transparent;cursor:pointer}
-  border-radius:999px;background:var(--btn);border:2.5px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.28)}
-  border:2.5px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.28)}
-  font-variant-numeric:tabular-nums}
 .panel .lede-sm{font-size:16.5px;margin:24px 0 0;max-width:40em}
 .caption-note{margin:14px 0 0;padding:13px 17px;border-radius:var(--r-sm);background:var(--bg2);
   color:var(--muted);font-size:14.5px;line-height:1.6}
@@ -367,7 +354,6 @@ table.calendar td button.cell{padding:0;text-align:left;width:100%;height:100%;w
   max-height:38dvh;margin:2px auto 10px;opacity:1;clip-path:none;pointer-events:auto;
   border-radius:var(--r-md);background:#000;animation:view-in var(--dur-md) var(--ease-out)}
 .pb-row{display:flex;align-items:center;gap:10px}
-.pb-row-title{gap:14px;min-height:36px}
 .pb-video-toggle{flex:none;width:92px;min-height:44px;padding:0 10px;border-radius:999px;
   background:var(--bg2);border:1px solid var(--line);color:var(--blue);font-size:14px;font-weight:650}
 .pb-row-btns{gap:4px}
@@ -535,7 +521,6 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
   .steps.fade-l.fade-r{-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
     mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
   .step-link{min-height:48px;padding:12px 16px 12px 2px;scroll-snap-align:center}
-  .progress{margin-top:14px}
   /* 触控区 ≥44px */
   .btn{min-height:48px}
   .replay{min-height:44px;padding:10px 2px}
@@ -983,9 +968,6 @@ body.onboard-lock{overflow:hidden}
 .step-link.done .no::after{content:"✓";position:absolute;inset:0;display:grid;
   place-items:center;color:#fff;font-size:14px;font-weight:800}
 .step-link.done .t{color:var(--muted)}
-/* 进度点：五步一眼可见 */
-  border:1px solid color-mix(in srgb,var(--line) 60%,transparent);
-  transition:background var(--dur-md) var(--ease-out)}
 /* 连续天数常驻顶栏（Duolingo 式，但中性色） */
 .streak-chip{display:inline-flex;align-items:center;gap:7px;min-height:38px;
   padding:0 15px;border-radius:999px;background:var(--bg2);color:var(--muted);
@@ -1029,3 +1011,38 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
 .recorder{border-left:4px solid var(--accent-red,#e5484d)}
 .recorder .section-title::before{content:"● ";color:var(--accent-red,#e5484d)}
 @media (prefers-reduced-motion:reduce){.ep-progress i{transition:none}}
+
+/* kubai 全站审（2026-12-20 v45）：009/015/016/017/020/022/023/026/027/028/029/032 */
+.topbar-in{min-width:0}
+.views,.segmented{flex:none}
+.auth{min-width:0}
+@media (max-width:1180px){.topbar .segmented{display:none}.theme-toggle{display:grid;place-items:center;width:44px;height:44px;flex:none;font-size:19px;color:var(--muted);border-radius:999px}}
+@media (max-width:480px){.howto-btn{display:none}.ai-open-btn{padding:7px 11px}.logo .mark{font-size:15px}}
+/* 017/028 记录卡与复习入口加载占位，数据回来不跳 */
+.slot-skel{min-height:118px;margin-top:24px;border-radius:var(--r-md)}
+.slot-skel-sm{min-height:86px}
+/* 020 选择控件：选中态除圆点外整行有底色 */
+.checks label:has(input:checked){background:color-mix(in srgb,var(--btn) 9%,var(--card));border-color:color-mix(in srgb,var(--btn) 45%,var(--line))}
+.opt:has(input:checked){background:color-mix(in srgb,var(--btn) 7%,var(--card))}
+.segmented button[aria-pressed="true"]{background:var(--card);color:var(--ink);font-weight:650;box-shadow:0 1px 5px rgba(0,0,0,.14)}
+:root[data-theme="dark"] .segmented button[aria-pressed="true"]{background:#48484a}
+/* 032 细滚动条：便签 chips / 逐字稿 / AI 设置统一 */
+.quick-chips,.transcript{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.quick-chips::-webkit-scrollbar{width:6px}
+.quick-chips::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px}
+/* 027 便签展开入场 + 药丸计数跳动 */
+.memo-window{animation:memo-in 240ms var(--ease-out-strong);transform-origin:top right}
+@keyframes memo-in{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+@media (max-width:880px){.memo-window{transform-origin:bottom right}}
+/* 009 右键菜单从光标处展开（JS 按翻转方向设 origin） */
+.ctx-menu{transform-origin:var(--ctx-origin,top left)}
+/* 029 长文本不撑破：meta/历史/错题/便签 chip */
+.ep-meta,.history-item p,.corr-recent p,.quick-chip{overflow-wrap:anywhere}
+.quick-chip{max-width:100%}
+.stats-rec audio{display:block}
+/* 017 AI 批改按钮固定宽，文案变化不挤邻居 */
+.ai-check-btn{min-width:15em}
+/* Onboarding 圆点当前拉长 */
+.onboard-dots i{transition:width var(--dur-md) var(--ease-out-strong),background var(--dur-md) var(--ease-out)}
+.onboard-dots i.on{width:20px;border-radius:99px}
+@media (prefers-reduced-motion:reduce){.memo-window{animation:none}.onboard-dots i{transition:none}}

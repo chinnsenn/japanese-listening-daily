@@ -539,8 +539,11 @@ function todayStr() {
 
 // ---- theme ----
 function renderThemeBtn() {
-  document.querySelectorAll("[data-theme-choice]").forEach((b) =>
-    b.classList.toggle("on", b.dataset.themeChoice === document.documentElement.dataset.theme));
+  document.querySelectorAll("[data-theme-choice]").forEach((b) => {
+    const on = b.dataset.themeChoice === document.documentElement.dataset.theme;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
 }
 document.querySelectorAll("[data-theme-choice]").forEach((b) => {
   b.onclick = () => {
@@ -564,9 +567,8 @@ function skeletonToday() {
     <div class="skel skel-line" style="width:22%"></div>
     <div class="skel skel-title" style="width:62%"></div>
     <div class="skel skel-line" style="width:38%"></div>
-    <div class="skel skel-hero"></div>
-    <div class="skel skel-line"></div>
-    <div class="skel skel-line" style="width:80%"></div></div>`;
+    <div class="skel skel-line" style="width:80%"></div>
+    <div class="skel skel-card"></div></div>`;
 }
 function skeletonSheet(cards = 4) {
   return `<div class="sheet" aria-hidden="true"><div class="skel skel-title" style="width:40%"></div>${
@@ -818,8 +820,10 @@ document.getElementById("next-btn").onclick = () => {
 
 function setStatus(value) {
   if (current) current.progress.status = value;
-  document.querySelectorAll("[data-status]").forEach((b) =>
-    b.classList.toggle("on", b.dataset.status === value));
+  document.querySelectorAll("[data-status]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.status === value);
+    b.setAttribute("aria-pressed", String(b.dataset.status === value));
+  });
 }
 
 // Step-01 focus cards: per-episode listening targets generated from the
@@ -878,7 +882,7 @@ async function renderEpisode(date) {
   }
   if (!data) {
     hideMemoFloat();
-    app.innerHTML = emptyState("◎", "まだ練習がありません", "毎毎朝6時に新しい回が届きます。明日また来てください。",
+    app.innerHTML = emptyState("◎", "まだ練習がありません", "毎朝6時に新しい回が届きます。明日また来てください。",
       `<button type="button" class="btn ghost" data-go-today>更新する</button>`);
     bindEmptyActions(null);
     return;
@@ -938,8 +942,8 @@ async function renderEpisode(date) {
           <span class="no">${s.no}</span><span class="t">${s.name}</span><span class="m">${s.min}</span>
         </button>`).join("")}
       </nav>
-      <div id="stats-entry"></div>
-      <div id="review-entry"></div>
+      <div id="stats-entry">${loggedIn ? `<div class="skel slot-skel" aria-hidden="true"></div>` : ""}</div>
+      <div id="review-entry"><div class="skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
       <details class="budget"><summary>時間の目安・合計20分まで</summary>
         ${STEPS.map((s) => `<div class="budget-row"><span>${s.name}</span><b>${s.min}</b></div>`).join("")}
         <div class="budget-total"><span>合計・書き取りなし</span><b>20分まで</b></div>
@@ -964,7 +968,7 @@ async function renderEpisode(date) {
           <div class="segmented self-rate-seg" role="group" aria-label="1回目の理解">
             ${[[10, "ほとんど分からない"], [30, "少し"], [50, "半分くらい"], [70, "だいたい"], [90, "ほぼ全部"]]
               .map(([v, label]) => `<button type="button" data-rate="${v}"
-                class="${p.firstListenPct === v ? "on" : ""}" ${dis}>${label}</button>`).join("")}
+                class="${p.firstListenPct === v ? "on" : ""}" aria-pressed="${p.firstListenPct === v}" ${dis}>${label}</button>`).join("")}
           </div>
           
         </div>
@@ -1015,7 +1019,7 @@ async function renderEpisode(date) {
             <p class="hint" lang="zh">这个浏览器没有语音转写，按时长和自评打分。刚才说得怎么样？</p>
             <div class="segmented" role="group" aria-label="自分の評価">
               ${[[30, "少しだけ言えました"], [60, "半分くらい言えました"], [90, "だいたい言えました"]]
-                .map(([v, label]) => `<button type="button" data-self-rate="${v}">${label}</button>`).join("")}
+                .map(([v, label]) => `<button type="button" data-self-rate="${v}" aria-pressed="false">${label}</button>`).join("")}
             </div>
           </div>
           ${aiCheckHtml("ai-check-retell")}
@@ -1101,7 +1105,7 @@ async function renderEpisode(date) {
           <div><span class="field-label">状態</span>
             <span class="segmented status-seg" role="group" aria-label="終わったかどうか">
               ${Object.entries(STATUS_LABEL).map(([v, label]) =>
-                `<button type="button" data-status="${v}" class="${p.status === v ? "on" : ""}" ${dis}>${label.replace(/^[○●✓] /, "")}</button>`).join("")}
+                `<button type="button" data-status="${v}" class="${p.status === v ? "on" : ""}" aria-pressed="${p.status === v}" ${dis}>${label.replace(/^[○●✓] /, "")}</button>`).join("")}
             </span></div>
           <div><span class="field-label">メモ</span>
             <input type="text" id="notes" value="${esc(p.notes)}"
@@ -1173,7 +1177,7 @@ async function loadStatsEntry() {
   const slot = document.getElementById("stats-entry");
   if (!slot || !loggedIn) return;
   let data;
-  try { data = await api(`/api/stats?today=${todayStr()}`); } catch { return; }
+  try { data = await api(`/api/stats?today=${todayStr()}`); } catch { slot.innerHTML = ""; return; }
   if (!slot.isConnected) return;
   const st = data.streak || {};
   const chip = document.getElementById("streak-chip");
@@ -1967,8 +1971,10 @@ function bindEpisodeEvents() {
   document.querySelectorAll("[data-rate]").forEach((b) => {
     b.onclick = () => {
       current.progress.firstListenPct = Number(b.dataset.rate);
-      document.querySelectorAll("[data-rate]").forEach((x) =>
-        x.classList.toggle("on", x === b));
+      document.querySelectorAll("[data-rate]").forEach((x) => {
+        x.classList.toggle("on", x === b);
+        x.setAttribute("aria-pressed", String(x === b));
+      });
       scheduleSave();
       setTimeout(loadStatsEntry, 900); // 保存が終わってから線を引き直す
     };
@@ -2082,7 +2088,7 @@ async function loadReviewEntry() {
   const slot = document.getElementById("review-entry");
   if (!slot) return;
   let data;
-  try { data = await api(`/api/reviews?today=${todayStr()}`); } catch { return; }
+  try { data = await api(`/api/reviews?today=${todayStr()}`); } catch { slot.innerHTML = ""; return; }
   if (!slot.isConnected) return;
   if (data.due.length) {
     const late = data.due.filter((d) => d.overdueDays > 0).length;
@@ -3000,6 +3006,8 @@ function ctxOpen(x, y) {
     ? Math.max(pad, y - h) : Math.max(pad, y);
   ctxMenu.style.left = `${left}px`;
   ctxMenu.style.top = `${top}px`;
+  ctxMenu.style.setProperty("--ctx-origin",
+    `${top < y ? "bottom" : "top"} ${left < x ? "right" : "left"}`);
   ctxItems()[0]?.focus();
 }
 document.addEventListener("contextmenu", (e) => {
@@ -3121,7 +3129,9 @@ function onboardRender() {
   document.getElementById("onboard-next").textContent =
     onboardIdx === ONBOARD_STEPS.length - 1 ? "始める" : "次へ";
 }
+let onboardReturnFocus = null;
 function onboardOpen() {
+  onboardReturnFocus = document.activeElement;
   onboardIdx = 0;
   document.getElementById("onboard-scrim").hidden = false;
   document.getElementById("onboard").hidden = false;
@@ -3134,6 +3144,7 @@ function onboardClose() {
   document.getElementById("onboard").hidden = true;
   document.body.classList.remove("onboard-lock");
   try { localStorage.setItem("jld-onboarded-v1", "1"); } catch {}
+  onboardReturnFocus?.focus?.();
 }
 document.getElementById("onboard-next").onclick = () => {
   if (onboardIdx >= ONBOARD_STEPS.length - 1) onboardClose();
@@ -3148,6 +3159,15 @@ document.getElementById("howto-btn").onclick = onboardOpen;
 document.addEventListener("keydown", (e) => {
   if (document.getElementById("onboard").hidden) return;
   if (e.key === "Escape") onboardClose();
+  if (e.key === "Tab") {
+    const items = [...document.getElementById("onboard").querySelectorAll("button")]
+      .filter((el) => el.offsetParent !== null && el.style.visibility !== "hidden");
+    if (items.length) {
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  }
   if (e.key === "ArrowRight") document.getElementById("onboard-next").click();
   if (e.key === "ArrowLeft") document.getElementById("onboard-back").click();
 });
