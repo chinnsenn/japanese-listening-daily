@@ -1938,3 +1938,160 @@ document.addEventListener("keydown", (e) => {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 });
+
+// ---- 右クリックメニュー：練習の内容で言葉を選んで、AIに聞く ----
+// 内容区（#app：スクリプト・問題・フレーム・詳しい解説など）で選択があるときだけ
+// ネイティブメニューを置き換える。入力欄の中と、タッチの長押しはそのまま。
+const ctxMenu = document.createElement("div");
+ctxMenu.className = "ctx-menu";
+ctxMenu.id = "ctx-menu";
+ctxMenu.setAttribute("role", "menu");
+ctxMenu.setAttribute("aria-label", "選んだ言葉のメニュー");
+ctxMenu.hidden = true;
+ctxMenu.innerHTML = `
+  <p class="ctx-quote jp" id="ctx-quote"></p>
+  <button type="button" role="menuitem" tabindex="-1" data-ctx="explain"></button>
+  <button type="button" role="menuitem" tabindex="-1" data-ctx="examples"></button>
+  <button type="button" role="menuitem" tabindex="-1" data-ctx="diff"></button>
+  <div class="ctx-sep" role="separator"></div>
+  <button type="button" role="menuitem" tabindex="-1" data-ctx="copy">コピー</button>
+  <button type="button" role="menuitem" tabindex="-1" data-ctx="add"></button>`;
+document.body.appendChild(ctxMenu);
+let ctxSel = "";
+let ctxLastPointer = "";
+document.addEventListener("pointerdown", (e) => { ctxLastPointer = e.pointerType || ""; }, true);
+
+function ctxClose() { ctxMenu.hidden = true; }
+function ctxItems() { return [...ctxMenu.querySelectorAll("[data-ctx]")]; }
+function ctxSyncLabels() {
+  const need = loggedIn ? "" : '<span class="ctx-need">ログインが必要</span>';
+  const label = {
+    explain: `AIに聞く：意味を説明${need}`,
+    examples: `AIに聞く：例文を作る${need}`,
+    diff: `AIに聞く：似た表現との違い${need}`,
+    add: `「分からない言葉」へ追加${need}`,
+  };
+  ctxItems().forEach((b) => { if (label[b.dataset.ctx]) b.innerHTML = label[b.dataset.ctx]; });
+  document.getElementById("ctx-quote").textContent = `「${ctxSel}」`;
+}
+function ctxOpen(x, y) {
+  ctxSyncLabels();
+  ctxMenu.hidden = false;
+  const w = ctxMenu.offsetWidth, h = ctxMenu.offsetHeight, pad = 8;
+  // 画面の端では内側へ寄せる。下に入らなければカーソルの上に出す。
+  const left = Math.max(pad, Math.min(x, window.innerWidth - w - pad));
+  const top = y + h + pad > window.innerHeight
+    ? Math.max(pad, y - h) : Math.max(pad, y);
+  ctxMenu.style.left = `${left}px`;
+  ctxMenu.style.top = `${top}px`;
+  ctxItems()[0]?.focus();
+}
+document.addEventListener("contextmenu", (e) => {
+  if (ctxMenu.contains(e.target)) { e.preventDefault(); return; }
+  // タッチの長押しはネイティブメニューのまま（モバイルで邪魔しない）
+  if (e.pointerType === "touch" || ctxLastPointer === "touch") return;
+  const t = e.target;
+  if (t.closest?.("input, textarea, select, [contenteditable]")) return; // 入力欄はネイティブ
+  if (!t.closest?.("#app")) return; // 練習の内容区だけ
+  const sel = window.getSelection();
+  const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
+  if (!text || !document.getElementById("app").contains(sel.anchorNode)) return;
+  e.preventDefault();
+  ctxSel = text.slice(0, 1000);
+  let { clientX: x, clientY: y } = e;
+  if (!x && !y) { // キーボードのメニューキー：選択範囲の場所に出す
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    x = r.left; y = r.bottom + 4;
+  }
+  ctxOpen(x, y);
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!ctxMenu.hidden && !ctxMenu.contains(e.target)) ctxClose();
+}, true);
+window.addEventListener("scroll", () => { if (!ctxMenu.hidden) ctxClose(); }, true);
+window.addEventListener("resize", ctxClose);
+window.addEventListener("blur", ctxClose);
+ctxMenu.addEventListener("mousedown", (e) => e.preventDefault()); // 選択を消さない
+ctxMenu.addEventListener("keydown", (e) => {
+  const items = ctxItems();
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "Escape") { e.preventDefault(); ctxClose(); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  else if (e.key === "Home") { e.preventDefault(); items[0].focus(); }
+  else if (e.key === "End") { e.preventDefault(); items[items.length - 1].focus(); }
+  else if (e.key === "Tab") ctxClose();
+});
+ctxItems().forEach((b) => {
+  b.addEventListener("pointerenter", () => b.focus());
+  b.onclick = () => ctxAction(b.dataset.ctx);
+});
+const CTX_QUESTIONS = {
+  explain: (s) => `引用：「${s}」\nこの引用の意味を説明してください。元の文の中でどういう意味かも教えてください。`,
+  examples: (s) => `引用：「${s}」\nこの表現を使って、簡単で完全な例文を3つ作ってください。私の生活の例も1つ入れてください。`,
+  diff: (s) => `引用：「${s}」\nこの表現と似た表現の違いを説明してください。`,
+};
+async function ctxAsk(kind) {
+  const question = CTX_QUESTIONS[kind](ctxSel);
+  await aiOpen(); // 文脈（回・フレーム・スクリプトの権限）は通常のAIと同じ
+  if (!loggedIn) return; // ログイン案内が出ている
+  if (aiState.busy) { // 答えている途中は質問を入力欄に残す
+    const input = document.getElementById("ai-input");
+    input.value = question;
+    aiSyncComposer();
+    showToast("AIが答えています。終わったら送ってください");
+    return;
+  }
+  aiSend(question);
+}
+async function ctxAddWord() {
+  if (!loggedIn) {
+    showToast("ログインすると保存できます", {
+      actionLabel: "ログイン", onAction: () => { location.href = "/api/login"; },
+    });
+    return;
+  }
+  if (currentView !== "today" || !current?.episode) {
+    showToast("練習の回を開いてから追加してください");
+    return;
+  }
+  const heardText = ctxSel.slice(0, 500);
+  if (current.uncertainWords.some((w) => w.heardText === heardText)) {
+    showToast("すでに「分からない言葉」にあります");
+    return;
+  }
+  try {
+    const { id } = await api("/api/uncertain-words", {
+      method: "POST",
+      body: JSON.stringify({ date: current.episode.date, heardText, context: "" }),
+    });
+    current.uncertainWords.push({
+      id, date: current.episode.date, heardText, context: "",
+      status: "待讲解", reading: "", meaning: "", difference: "", example: "",
+    });
+    renderUncertain();
+    showToast("「分からない言葉」に追加しました");
+  } catch (err) {
+    showToast(`追加できませんでした：${err.message}`);
+  }
+}
+async function ctxCopy() {
+  try {
+    await navigator.clipboard.writeText(ctxSel);
+  } catch { // clipboard APIが使えない環境の控え
+    const ta = document.createElement("textarea");
+    ta.value = ctxSel;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  showToast("コピーしました");
+}
+function ctxAction(kind) {
+  ctxClose();
+  if (kind === "copy") ctxCopy();
+  else if (kind === "add") ctxAddWord();
+  else ctxAsk(kind);
+}
