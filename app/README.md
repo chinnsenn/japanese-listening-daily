@@ -11,6 +11,7 @@
 - `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
 - `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
 - `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`、`reviews`；后三表带 `user_email`，progress 主键为 `(episode_id, user_email)`，reviews 主键为 `(episode_id, user_email, offset_days)`。
+- `migrations/007-retell-gate.sql` — progress 加 `retell_score`/`retell_transcript`/`retell_done`/`retell_skipped`（2026-12-20 声に出す関門）：第 2 步录音满 15 秒或点「今日はスキップ」才能标记整期完成（前端拦截 + 服务端把无关卡的 done 降级 in_progress）；录音时并行跑浏览器 SpeechRecognition（ja-JP）转写，本地评分＝框架关键词覆盖 50＋时长 30（45 秒满分）＋转写字数 20（120 字满分），反馈中文指出缺哪个框架；无转写时降级时长 60＋自评 40。转写只存本人 progress，不进公开/stats 接口。记录卡加复述分数曲线与跳过次数（只呈现数字）。手动执行到远程 D1 后再推代码。
 - `migrations/006-first-listen-pct.sql` — progress 加 `first_listen_pct`（第 1 遍理解自评 0–100，可空；2026-12-20 手动执行到远程 D1）。首页左栏「記録」卡显示连续天数（按 progress 在 JST 的活动日期算：当天没练不算断、隔天没练才断，另显历史最长与总天数）、自评折线、录音列表对比；数据走 `GET /api/stats`，按邮箱隔离，未登录 401。
 - `migrations/004-reviews.sql` — 复习队列表（2026-12-18 已手动执行到远程 D1）。
 - `migrations/001-multi-user.sql` — 单人版升多用户的一次性迁移（已执行，旧记录归站长邮箱）。
@@ -134,13 +135,19 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
       { "text": "○○の経験がなかったので、最初は○○で働きました", "reading": "读音", "meaning": "中文说明：框架意思和套用方法",
         "original": "音频中的原句（短引，可公开）", "examples": ["新句子1", "新句子2（套本人生活）", "新句子3"] }
     ],
+    "stepPrompts": {
+      "retell": [{ "jp": "复述角度（日语，只给角度和要素类型，不给结论）", "zh": "中文小字" }],
+      "apply": { "jp": "套用任务（结合本期框架和他的生活）", "zh": "中文小字" },
+      "frameTasks": ["每个框架一条具体造句任务（与 expressions 等长）"],
+      "shadow": [{ "text": "跟读关键原句（短引）", "note": "中文说明为什么跟这句" }]
+    },
     "retellText": "日语复述参考",
     "applyText": "套用到自己身上的日语句子",
     "whyText": "为什么选这一期"
   }'
 ```
 
-约定：素材只用 YouTube、90 秒到 3 分钟片段、出题日语讲解中文、界面全日语（脚手架中文除外）、结构优先五步流程、整期 20 分钟封顶不听写。逐字稿带时间戳分句写 `transcriptLines`（[{t:句首秒,text}]，整期或片段前后约1分钟，页面片段内高亮、片段外弱化、点时间戳 seek 播放/再点暂停、当前句跟随高亮）、只进私有字段（仅站长邮箱登录可见）；GitHub 和通知里只放官方链接和定位，不放全文。逐字稿须与片段起止同步（改边界必须同步改文本），并按语义格式化：分段空行、一句一行、去时间戳和重复行、保留原话。第 1 步三张听力焦点卡写 `focusCards`（恰好 3 张 {title,hint,zh}）：基于本期片段真实结构生成，只指结构信号（如分类、否定、转折、因果的信号词），绝不透露内容结论、人物结果或题目答案；title/hint 日语简单完整句，zh 中文小字。缺省时页面回退通用模板，管理员重写不带 focusCards 时保留已有卡。每个句型框架必须带 `original`（音频原句短引）和 `examples`（3 个新句子，简单完整日语，至少 1 个套本人生活：便利店打工/求职面试/在日生活）。`transcriptText` 缺省时保留库里已有文本，传空字符串则清空。
+约定：素材只用 YouTube、90 秒到 3 分钟片段、出题日语讲解中文、界面全日语（脚手架中文除外）、结构优先五步流程、整期 20 分钟封顶不听写。逐字稿带时间戳分句写 `transcriptLines`（[{t:句首秒,text}]，整期或片段前后约1分钟，页面片段内高亮、片段外弱化、点时间戳 seek 播放/再点暂停、当前句跟随高亮）、只进私有字段（仅站长邮箱登录可见）；GitHub 和通知里只放官方链接和定位，不放全文。逐字稿须与片段起止同步（改边界必须同步改文本），并按语义格式化：分段空行、一句一行、去时间戳和重复行、保留原话。第 1 步三张听力焦点卡写 `focusCards`（恰好 3 张 {title,hint,zh}）：基于本期片段真实结构生成，只指结构信号（如分类、否定、转折、因果的信号词），绝不透露内容结论、人物结果或题目答案；title/hint 日语简单完整句，zh 中文小字。缺省时页面回退通用模板，管理员重写不带 focusCards 时保留已有卡。每个句型框架必须带 `original`（音频原句短引）和 `examples`（3 个新句子，简单完整日语，至少 1 个套本人生活：便利店打工/求职面试/在日生活）。`transcriptText` 缺省时保留库里已有文本，传空字符串则清空。每步题目/提示都按本期实际内容构建（2026-12-20 用户定）：`stepPrompts.retell` 2–3 条复述角度——复述步在做题前，只给角度和必须包含的要素类型，绝不给结论/答案；`apply` 结合本期框架与他的生活（便利店/求职/在日生活）出具体套用任务；`frameTasks` 与 expressions 等长，每条是该框架的具体造句任务；`shadow` 指定本期 1–2 句关键原句（短引），时间戳由服务端从私有逐字稿推导、页面可点播。缺省时页面回退通用提示，管理员重写不带 stepPrompts 时保留已有。
 
 ## 本地验证
 

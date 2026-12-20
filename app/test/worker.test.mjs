@@ -82,6 +82,16 @@ function makeDb() {
             .map((p) => jst(p.updated_at)).filter(Boolean));
           return { results: [...days].map((d) => ({ d })) };
         }
+        if (s.includes("p.retell_score IS NOT NULL")) {
+          return { results: [...progress.values()]
+            .filter((p) => p.user_email === args[0] &&
+              (p.retell_score !== null && p.retell_score !== undefined || p.retell_skipped))
+            .map((p) => { const ep = episodes.find((e) => e.id === p.episode_id);
+              return { date: ep.date, issue_no: ep.issue_no,
+                retell_score: p.retell_score ?? null,
+                retell_skipped: p.retell_skipped || 0 }; })
+            .sort((a, b) => a.date.localeCompare(b.date)) };
+        }
         if (s.includes("p.first_listen_pct IS NOT NULL")) {
           return { results: [...progress.values()]
             .filter((p) => p.user_email === args[0] &&
@@ -110,30 +120,36 @@ function makeDb() {
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
             retell_text, apply_text, why_text, study_notes_json, focus_cards_json,
-            has_transcript, has_study, has_focus] = args;
+            step_prompts_json, has_transcript, has_study, has_focus, has_step_prompts] = args;
           const existing = episodes.find((e) => e.date === date);
           const row = { date, issue_no, channel, title, youtube_url, video_id,
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
-            retell_text, apply_text, why_text, study_notes_json, focus_cards_json };
+            retell_text, apply_text, why_text, study_notes_json, focus_cards_json, step_prompts_json };
           if (existing) {
             const keep = existing.transcript_text;
             const keepStudy = existing.study_notes_json;
             const keepFocus = existing.focus_cards_json;
+            const keepStepPrompts = existing.step_prompts_json;
             Object.assign(existing, row);
             if (!has_transcript) existing.transcript_text = keep;
             if (!has_study) existing.study_notes_json = keepStudy;
             if (!has_focus) existing.focus_cards_json = keepFocus;
+            if (!has_step_prompts) existing.step_prompts_json = keepStepPrompts;
           }
           else episodes.push({ id: nextEpisodeId++, ...row });
           return { meta: {} };
         }
         if (s.startsWith("INSERT INTO progress")) {
           const [episode_id, user_email, answers_json, score, blind_done, shadowing_json,
-            missed_words_text, status, notes, first_listen_pct] = args;
+            missed_words_text, status, notes, first_listen_pct,
+            retell_score, retell_transcript, retell_done, retell_skipped] = args;
           progress.set(`${episode_id}:${user_email}`, { episode_id, user_email,
             answers_json, score, blind_done, shadowing_json, missed_words_text,
             status, notes, first_listen_pct: first_listen_pct ?? null,
+            retell_score: retell_score ?? null,
+            retell_transcript: retell_transcript || "",
+            retell_done: retell_done || 0, retell_skipped: retell_skipped || 0,
             updated_at: "now" });
           return { meta: {} };
         }
@@ -327,7 +343,7 @@ test("two users are isolated by email; anonymous stays read-only", async () => {
   assert.deepEqual(await res.json(), { loggedIn: true, email: "a@example.com" });
 
   await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
-    { score: 4, status: "done", missedWordsText: "A的词", notes: "A" },
+    { score: 4, status: "done", retellDone: true, missedWordsText: "A的词", notes: "A" },
     { cookie: cookieA }), e);
   await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
     { score: 1, status: "in_progress", missedWordsText: "B的词", notes: "B" },
@@ -721,7 +737,7 @@ function pureLogic() {
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  return new Function(`${block}; return { pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction };`)();
+  return new Function(`${block}; return { pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction, scoreRetell, frameKeywords, retellGateOk };`)();
 }
 
 test("regression: AB loop rejects B before A, moving A past B clears B", () => {
@@ -984,4 +1000,126 @@ test("stats: streak, first-listen rating, recordings; per-email isolated", async
   res = await worker.fetch(req("/api/episodes/2026-12-19",
     { headers: { cookie: cookieB } }), e);
   assert.equal((await res.json()).progress.firstListenPct, null);
+});
+
+test("retell scoring: coverage, duration, length, fallback, clamping", () => {
+  const { scoreRetell, frameKeywords, retellGateOk } = pureLogic();
+  const frames = [
+    { text: "○○のためだけじゃなく、○○も欲しいです。" },
+    { text: "せっかく○○するんだから、○○したいです。" },
+    { text: "自分にとって○○がよく分かりませんでした。" },
+  ];
+  assert.ok(frameKeywords(frames[0].text).includes("ためだけじゃなく"));
+  // Both first frames used, 45s, long transcript: near full marks.
+  const good = scoreRetell({ frames, durationSec: 45,
+    transcript: "仕事はお金のためだけじゃなく、自分の成長も欲しいです。" +
+      "せっかく日本に住んでいるんだから、日本語で話したいです。" +
+      "毎日少しずつ練習して、面接でも自分の言葉で話せるようになりたいです。" +
+      "コンビニのアルバイトでも、お客さんと話すことが増えました。" });
+  assert.equal(good.mode, "asr");
+  assert.deepEqual(good.missing, [2]);
+  assert.ok(good.score >= 75 && good.score <= 100, String(good.score));
+  // Nothing recognisable, short: low but not negative.
+  const bad = scoreRetell({ frames, durationSec: 3, transcript: "あのう、えっと" });
+  assert.deepEqual(bad.missing, [0, 1, 2]);
+  assert.ok(bad.score >= 0 && bad.score < 20, String(bad.score));
+  // Duration clamps at 45s for points and 180s overall; score clamps 0-100.
+  const long = scoreRetell({ frames, durationSec: 9999,
+    transcript: "ためだけじゃなく欲しいせっかくするんだからしたい自分にとってよく分かりません" .repeat(4) });
+  assert.equal(long.durationSec, 180);
+  assert.ok(long.score <= 100);
+  assert.equal(scoreRetell({ frames, durationSec: -5, transcript: "" }).durationSec, 0);
+  // Fallback: no transcript -> duration + self-rating; no self-rating -> null.
+  const fb = scoreRetell({ frames, durationSec: 45, transcript: "", selfRate: 60 });
+  assert.equal(fb.mode, "fallback");
+  assert.equal(fb.score, 60 + 24);
+  assert.equal(scoreRetell({ frames, durationSec: 45, transcript: "" }).score, null);
+  assert.equal(scoreRetell({ frames, durationSec: 45, transcript: "",
+    selfRate: 500 }).score, 100); // self-rate clamped
+  // Gate: spoken or skipped or legacy >=15s recording only.
+  assert.equal(retellGateOk({}, 0), false);
+  assert.equal(retellGateOk({ retellDone: true }, 0), true);
+  assert.equal(retellGateOk({ retellSkipped: true }, 0), true);
+  assert.equal(retellGateOk({}, 15), true);
+  assert.equal(retellGateOk({}, 14), false);
+  assert.equal(retellGateOk(null, 99), false);
+});
+
+test("speaking gate: done needs retell or skip; transcript stays private", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  const login = async (email) => {
+    const res = await worker.fetch(req("/api/login",
+      { headers: { "cf-access-authenticated-user-email": email } }), e);
+    return res.headers.get("set-cookie").split(";")[0];
+  };
+  const cookieA = await login("a@example.com");
+  const cookieB = await login("b@example.com");
+  const put = (body, cookie) => worker.fetch(
+    jsonReq("/api/progress/2026-12-17", "PUT", body, { cookie }), e);
+  const statusOf = async (cookie) => {
+    const res = await worker.fetch(req("/api/episodes/2026-12-17",
+      { headers: cookie ? { cookie } : {} }), e);
+    return res.json();
+  };
+  // Done without speaking or skipping is downgraded server-side.
+  await put({ status: "done" }, cookieA);
+  assert.equal((await statusOf(cookieA)).episode.status, "in_progress");
+  // Skip opens the gate and is counted, without punishment copy in payload.
+  await put({ status: "done", retellSkipped: true }, cookieA);
+  assert.equal((await statusOf(cookieA)).episode.status, "done");
+  // Speaking opens the gate; score clamped; transcript round-trips to owner only.
+  await put({ status: "done", retellDone: true, retellScore: 140,
+    retellTranscript: "自分の言葉で話しました" }, cookieB);
+  const detailB = await statusOf(cookieB);
+  assert.equal(detailB.episode.status, "done");
+  assert.equal(detailB.progress.retellScore, 100);
+  assert.equal(detailB.progress.retellTranscript, "自分の言葉で話しました");
+  const detailA = await statusOf(cookieA);
+  assert.ok(!JSON.stringify(detailA).includes("自分の言葉で話しました"));
+  const anon = await statusOf(null);
+  assert.ok(!JSON.stringify(anon).includes("自分の言葉で話しました"));
+  for (const r of e.DB._state.progress.values()) r.updated_at = "2026-12-19 01:00:00";
+  // Stats: scores + skip count, per-email, no transcript anywhere.
+  let res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieA } }), e);
+  let data = await res.json();
+  assert.equal(data.skipCount, 1);
+  assert.deepEqual(data.retellScores, []);
+  assert.ok(!JSON.stringify(data).includes("自分の言葉"));
+  res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieB } }), e);
+  data = await res.json();
+  assert.equal(data.skipCount, 0);
+  assert.deepEqual(data.retellScores.map((r) => [r.issueNo, r.score]), [[1, 100]]);
+});
+
+test("stepPrompts round-trip, shadow timestamp derived, survive rewrite", async () => {
+  const e = env();
+  const stepPrompts = {
+    retell: [{ jp: "なぜ気持ちが変わったか言ってください。", zh: "说说为什么心情变了" }],
+    apply: { jp: "自分の仕事のことで言ってください。", zh: "套到自己的工作" },
+    frameTasks: ["○○に自分の仕事を入れて言ってください。"],
+    shadow: [{ text: "最初はカフェで働きました。", note: "关键句" }],
+  };
+  const body = { ...episodeBody, stepPrompts,
+    transcriptLines: [{ t: 300, text: "最初はカフェで働きました。" },
+                      { t: 308, text: "次の文です。" }] };
+  let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST", body,
+    { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req(`/api/episodes/${episodeBody.date}`), e);
+  let data = await res.json();
+  assert.equal(data.episode.stepPrompts.retell[0].jp, stepPrompts.retell[0].jp);
+  assert.equal(data.episode.stepPrompts.shadow[0].t, 300);
+  assert.equal(data.episode.stepPrompts.shadow[0].next, 308);
+  // rewrite without stepPrompts keeps existing (and transcript)
+  res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody }, { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req(`/api/episodes/${episodeBody.date}`), e);
+  data = await res.json();
+  assert.equal(data.episode.stepPrompts.apply.zh, "套到自己的工作");
+  assert.equal(data.episode.stepPrompts.shadow[0].t, 300);
 });

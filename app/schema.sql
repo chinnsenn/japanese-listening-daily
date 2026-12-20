@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   why_text TEXT NOT NULL DEFAULT '',
   study_notes_json TEXT NOT NULL DEFAULT '{"patterns":[],"expressions":[],"vocab":[]}',
   focus_cards_json TEXT NOT NULL DEFAULT '[]',
+  step_prompts_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -37,6 +38,10 @@ CREATE TABLE IF NOT EXISTS progress (
     CHECK (status IN ('not_started', 'in_progress', 'done')),
   notes TEXT NOT NULL DEFAULT '',
   first_listen_pct INTEGER,
+  retell_score INTEGER,
+  retell_transcript TEXT NOT NULL DEFAULT '',
+  retell_done INTEGER NOT NULL DEFAULT 0,
+  retell_skipped INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (episode_id, user_email)
 );

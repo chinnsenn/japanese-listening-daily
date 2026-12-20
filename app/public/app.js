@@ -43,6 +43,57 @@ function pbAutoAction(o) {
   }
   return null;
 }
+
+// ---- 声に出す関門と採点（ステップ2）----
+// 関門：15秒以上の録音か「今日はスキップ」でだけ、この回を完了にできる
+function retellGateOk(progress, recordingDurationSec) {
+  if (!progress) return false;
+  return Boolean(progress.retellDone || progress.retellSkipped ||
+    (Number(recordingDurationSec) || 0) >= 15);
+}
+function normJa(x) {
+  return String(x || "").replace(/[\s、。！？!?「」『』・…ー,.;:：；]/g, "");
+}
+// フレーム文「○○のためだけじゃなく、○○も欲しいです」から照合用の核を取り出す
+function frameKeywords(text) {
+  return String(text || "").split(/○+/)
+    .map((c) => normJa(c)
+      .replace(/^[はがをにのへともで]+/, "")
+      .replace(/(です|ます|でした|ました|だ)$/, ""))
+    .filter((c) => c.length >= 2);
+}
+// 採点：文字起こしがあれば フレーム網羅50＋長さ30（45秒で満点）＋字数20（120字で満点）。
+// なければ 長さ60＋自己評価40（selfRate 0-100、未入力なら score は null で保留）。
+function scoreRetell(o) {
+  const dur = Math.max(0, Math.min(180, Number(o.durationSec) || 0));
+  const frames = Array.isArray(o.frames) ? o.frames : [];
+  const transcript = normJa(o.transcript);
+  const clamp100 = (n) => Math.max(0, Math.min(100, Math.round(n)));
+  if (transcript.length >= 5) {
+    const hits = frames.map((f) => {
+      const keys = frameKeywords(f && f.text);
+      if (!keys.length) return false;
+      const hitKeys = keys.filter((k) => transcript.includes(k));
+      return hitKeys.some((k) => k.length >= 3) || hitKeys.length >= 2 ||
+        hitKeys.length === keys.length;
+    });
+    const hitCount = hits.filter(Boolean).length;
+    const coverage = frames.length ? hitCount / frames.length : null;
+    const coveragePts = frames.length ? 50 * coverage : 25;
+    const durationPts = 30 * Math.min(dur / 45, 1);
+    const lengthPts = 20 * Math.min(transcript.length / 120, 1);
+    return { mode: "asr", score: clamp100(coveragePts + durationPts + lengthPts),
+      coverage, hits, missing: hits.map((h, i) => h ? -1 : i).filter((i) => i >= 0),
+      chars: transcript.length, durationSec: dur };
+  }
+  const durationPts = 60 * Math.min(dur / 45, 1);
+  const hasSelf = o.selfRate !== null && o.selfRate !== undefined;
+  const selfPts = hasSelf ? 40 * Math.max(0, Math.min(100, Number(o.selfRate) || 0)) / 100 : null;
+  return { mode: "fallback",
+    score: hasSelf ? clamp100(durationPts + selfPts) : null,
+    coverage: null, hits: frames.map(() => false),
+    missing: frames.map((_, i) => i), chars: transcript.length, durationSec: dur };
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -587,6 +638,7 @@ function showView(view, arg) {
 function defaultProgress() {
   return {
     answers: [], score: null, blindDone: 0, firstListenPct: null,
+    retellScore: null, retellTranscript: "", retellDone: false, retellSkipped: false,
     shadowing: [false, false, false], missedWordsText: "",
     status: "not_started", notes: "",
   };
@@ -644,7 +696,13 @@ document.getElementById("dock-replay").onclick = () => { if (current) replaySegm
 document.getElementById("prev-btn").onclick = () => goStep(curStep - 1, "prev");
 document.getElementById("next-btn").onclick = () => {
   if (curStep === STEPS.length - 1) {
-    // Finish: explicitly completing always marks done, whatever the prior status.
+    // 声に出す関門：15秒以上の録音かスキップがないと完了にできない
+    if (loggedIn && current &&
+        !retellGateOk(current.progress, current.recording?.durationSec)) {
+      showToast("先にステップ2で15秒以上声に出してください（スキップもできます）");
+      goStep(1, "prev");
+      return;
+    }
     if (loggedIn && current) setStatus("done");
     scheduleSave();
     if (loggedIn) showToast("✓ 今日の練習が終わりました");
@@ -669,6 +727,36 @@ const GENERIC_FOCUS = [
 function focusCardsHtml(ep) {
   const list = pickFocusCards(ep.focusCards, GENERIC_FOCUS);
   return list.map((c) => `<div><p class="q jp">${esc(c.title)}</p><p class="jp">${esc(c.hint)}</p>${c.zh ? `<p class="focus-zh" lang="zh">${esc(c.zh)}</p>` : ""}</div>`).join("");
+}
+
+const GENERIC_RETELL = [
+  { jp: "自分の言葉で話してください。誰が何をしましたか。なぜですか。結果はどうなりましたか。", zh: "" },
+  { jp: "自分のことに変えてください。自分の生活のことで、同じようなことを言ってください。", zh: "" },
+  { jp: "言えない言葉は、形や使い方を説明してください。そのまま先へ進んでください。", zh: "" },
+];
+function pickRetellPrompts(sp) {
+  const list = sp && Array.isArray(sp.retell) ? sp.retell.filter((x) => x && x.jp) : [];
+  return list.length ? list : GENERIC_RETELL;
+}
+function shadowLinesHtml(ep, p, dis) {
+  const lines = ep.stepPrompts && Array.isArray(ep.stepPrompts.shadow)
+    ? ep.stepPrompts.shadow.filter((l) => l && l.text) : [];
+  if (!lines.length) {
+    return ["大切な文1を言い終わりました", "大切な文2を言い終わりました（できれば）",
+      "スクリプトを見ないでもう一度言いました（できれば）"].map((label, i) => `
+          <li><label><input type="checkbox" class="shadow" data-i="${i}"
+            ${p.shadowing[i] ? "checked" : ""} ${dis}> ${label}</label></li>`).join("");
+  }
+  const items = lines.map((l, i) => `
+          <li><label><input type="checkbox" class="shadow" data-i="${i}"
+            ${p.shadowing[i] ? "checked" : ""} ${dis}>
+            <span class="jp">${esc(l.text)}</span></label>
+            ${typeof l.t === "number" ? `<button type="button" class="tstamp" data-t="${l.t}" data-next="${l.next || l.t + 15}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button>` : ""}
+            ${l.note ? `<span class="hint" lang="zh">${esc(l.note)}</span>` : ""}</li>`);
+  items.push(`
+          <li><label><input type="checkbox" class="shadow" data-i="${lines.length}"
+            ${p.shadowing[lines.length] ? "checked" : ""} ${dis}> スクリプトを見ないでもう一度言いました（できれば）</label></li>`);
+  return items.join("");
 }
 
 async function renderEpisode(date) {
@@ -810,7 +898,8 @@ async function renderEpisode(date) {
 
         <div class="recorder" id="recorder">
           <h3 class="section-title">自分の声を録音します</h3>
-          <p class="hint">録音して、原音と聞き比べてください。録音はこの回に1つだけ残ります。新しい録音で上書きされます。${loggedIn ? "" : "ログインすると、録音があなたの記録に保存されます。今はこの画面で聞くだけです。"}</p>
+          <p class="hint">ここが声に出す関門です。15秒以上録音すると、この回を完了にできます。録音はこの回に1つだけ残ります。新しい録音で上書きされます。${loggedIn ? "" : "ログインすると、録音があなたの記録に保存されます。今はこの画面で聞くだけです。"}</p>
+          <p class="rec-gate" id="rec-gate" aria-live="polite"></p>
           <div class="rec-row">
             <button type="button" class="btn" id="rec-btn">● 録音を始める</button>
             <span class="rec-time" id="rec-time" aria-live="polite"></span>
@@ -821,11 +910,25 @@ async function renderEpisode(date) {
             <audio id="rec-audio" controls preload="none"></audio>
             <span class="meta" id="rec-meta"></span>
           </div>
+          <div class="rec-score" id="rec-score" hidden>
+            <p class="rec-score-head"><b id="rec-score-num"></b><span lang="zh" id="rec-score-feedback"></span></p>
+            <p class="rec-transcript jp" id="rec-transcript"></p>
+          </div>
+          <div class="rec-self" id="rec-self" hidden>
+            <p class="hint" lang="zh">这个浏览器没有语音转写，按时长和自评打分。刚才说得怎么样？</p>
+            <div class="segmented" role="group" aria-label="自分の評価">
+              ${[[30, "少しだけ言えました"], [60, "半分くらい言えました"], [90, "だいたい言えました"]]
+                .map(([v, label]) => `<button type="button" data-self-rate="${v}">${label}</button>`).join("")}
+            </div>
+          </div>
+          <p class="rec-skip-row">
+            <button type="button" class="replay" id="rec-skip">今日はスキップ</button>
+            <span class="hint">スキップした回数は記録に残ります。</span>
+          </p>
         </div>
         <ul class="prompt-list">
-          <li><span class="no">1</span><span>自分の言葉で話してください。誰が何をしましたか。なぜですか。結果はどうなりましたか。</span></li>
-          <li><span class="no">2</span><span>自分のことに変えてください。自分の生活のことで、同じようなことを言ってください。</span></li>
-          <li><span class="no">3</span><span>言えない言葉は、形や使い方を説明してください。そのまま先へ進んでください。</span></li>
+          ${pickRetellPrompts(ep.stepPrompts).map((x, i) => `<li><span class="no">${i + 1}</span><span><span class="jp">${esc(x.jp)}</span>${x.zh ? `<br><span class="hint" lang="zh">${esc(x.zh)}</span>` : ""}</span></li>`).join("")}
+          ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<li><span class="no">＋</span><span><span class="jp">${esc(ep.stepPrompts.apply.jp)}</span>${ep.stepPrompts.apply.zh ? `<br><span class="hint" lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</span></li>` : ""}
         </ul>
         <details>
           <summary>参考（自分で言い終わってから開いてください）</summary>
@@ -846,7 +949,7 @@ async function renderEpisode(date) {
           <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
           ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
           ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
-          <p class="hint">声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。</p>
+          <p class="hint">${esc((ep.stepPrompts && Array.isArray(ep.stepPrompts.frameTasks) && ep.stepPrompts.frameTasks[i]) || "声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。")}</p>
         </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
       </section>
 
@@ -865,10 +968,8 @@ async function renderEpisode(date) {
         <p class="panel-kicker">STEP 05・約2分</p>
         <h2>シャドーイングとメモ</h2>
         <p class="lede">大切な文を1つか2つだけ、声に出して真似してください。全部は真似しません。分からなかった言葉は、本当に止まったものだけ書いてください。3つまでです。ほかは過ぎてください。</p>
-        <ul class="checks">
-          ${["大切な文1を言い終わりました", "大切な文2を言い終わりました（できれば）", "スクリプトを見ないでもう一度言いました（できれば）"].map((label, i) => `
-          <li><label><input type="checkbox" class="shadow" data-i="${i}"
-            ${p.shadowing[i] ? "checked" : ""} ${dis}> ${label}</label></li>`).join("")}
+        <p class="hint">今日の文です。時間を押すと、その文から再生します。聞いて、すぐに声に出して真似してください。</p>
+        <ul class="checks">${shadowLinesHtml(ep, p, dis)}
         </ul>
         <h3 class="section-title">止まった言葉（3つまで）</h3>
         <div class="word-slots">
@@ -918,9 +1019,9 @@ async function renderEpisode(date) {
 }
 
 // ---- 記録：連続日数・1回目の自己評価の線・録音の一覧 ----
-function ratingChartHtml(ratings) {
+function ratingChartHtml(ratings, label = "1回目の理解", emptyText) {
   if (!ratings.length)
-    return `<p class="stats-sub">1回目の自己評価を付けると、ここに線が出ます。</p>`;
+    return `<p class="stats-sub">${emptyText || "1回目の自己評価を付けると、ここに線が出ます。"}</p>`;
   const W = 248, H = 84, pad = 8;
   const x = (i) => ratings.length === 1 ? W / 2
     : pad + (i * (W - pad * 2)) / (ratings.length - 1);
@@ -928,12 +1029,12 @@ function ratingChartHtml(ratings) {
   const pts = ratings.map((r, i) => `${x(i).toFixed(1)},${y(r.pct).toFixed(1)}`).join(" ");
   const last = ratings[ratings.length - 1];
   return `<svg class="stats-chart" viewBox="0 0 ${W} ${H}" role="img"
-      aria-label="1回目の理解の自己評価。最新は第${last.issueNo}回で${last.pct}%です">
+      aria-label="${label}。最新は第${last.issueNo}回で${last.pct}%です">
     <line x1="${pad}" y1="${y(50)}" x2="${W - pad}" y2="${y(50)}" class="stats-grid"/>
     ${ratings.length > 1 ? `<polyline points="${pts}" class="stats-line"/>` : ""}
     ${ratings.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(r.pct).toFixed(1)}" r="3.5" class="stats-dot"><title>第${r.issueNo}回 ${r.pct}%</title></circle>`).join("")}
   </svg>
-  <p class="stats-sub">1回目の理解・最新 第${last.issueNo}回 ${last.pct}%</p>`;
+  <p class="stats-sub">${label}・最新 第${last.issueNo}回 ${last.pct}%</p>`;
 }
 
 async function loadStatsEntry() {
@@ -947,6 +1048,9 @@ async function loadStatsEntry() {
     <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
     <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
     ${ratingChartHtml(data.ratings || [])}
+    ${ratingChartHtml((data.retellScores || []).map((r) => ({ ...r, pct: r.score })),
+      "声に出した点数", "声に出して録音すると、ここに点数の線が出ます。")}
+    ${data.skipCount ? `<p class="stats-sub">声に出すのをスキップした回：${data.skipCount}回</p>` : ""}
     ${(data.recordings || []).length ? `<h3 class="stats-rec-title">録音を聞き比べる</h3>
       ${[...data.recordings].reverse().map((r) => `<div class="stats-rec">
         <p class="stats-rec-meta">${r.issueNo ? `第${r.issueNo}回・` : ""}${fmtDate(r.date)}${r.durationSec ? `・${fmtClock(r.durationSec)}` : ""}</p>
@@ -1093,6 +1197,76 @@ function bindRecorder() {
   const playBox = document.getElementById("rec-play");
   const audio = document.getElementById("rec-audio");
   const meta = document.getElementById("rec-meta");
+  const gateEl = document.getElementById("rec-gate");
+  const scoreBox = document.getElementById("rec-score");
+  const selfBox = document.getElementById("rec-self");
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null, heardFinal = "", heardInterim = "", pendingFallback = null;
+
+  const gateText = () => {
+    const p = current.progress;
+    if (p.retellDone || (current.recording?.durationSec || 0) >= 15)
+      return "✓ 声に出しました。この回を完了にできます。";
+    if (p.retellSkipped) return "今日はスキップとして記録しました。この回を完了にできます。";
+    return "まだ声に出していません。15秒以上録音するか、下の「今日はスキップ」を押してください。";
+  };
+  const renderGate = () => { if (gateEl) gateEl.textContent = gateText(); };
+  const feedbackZh = (result) => {
+    const frames = current.episode.expressions || [];
+    if (result.mode === "fallback")
+      return "没有语音转写，按时长和自评打分。";
+    if (!frames.length) return `说了 ${result.chars} 字。`;
+    if (!result.missing.length)
+      return `本期 ${frames.length} 个框架都用上了，说了 ${result.chars} 字。`;
+    const names = result.missing.map((i) =>
+      `框架${i + 1}「${frames[i].text}」`).join("、");
+    return `还差 ${names}，下次试着用上。说了 ${result.chars} 字。`;
+  };
+  const showScore = (result, transcript) => {
+    if (result.score === null) { scoreBox.hidden = true; return; }
+    document.getElementById("rec-score-num").textContent = `${result.score}点`;
+    document.getElementById("rec-score-feedback").textContent = feedbackZh(result);
+    const tEl = document.getElementById("rec-transcript");
+    tEl.textContent = transcript ? `聞き取り：${transcript}` : "";
+    scoreBox.hidden = false;
+  };
+  const applyResult = (result, transcript) => {
+    current.progress.retellTranscript = transcript || "";
+    if (result.score !== null) current.progress.retellScore = result.score;
+    if (result.durationSec >= 15) current.progress.retellDone = true;
+    showScore(result, transcript);
+    renderGate();
+    if (loggedIn) { scheduleSave(); setTimeout(loadStatsEntry, 900); }
+  };
+  // 既存の点数・文字起こし（本人の progress だけに入っている）を表示する
+  if (current.progress.retellScore !== null &&
+      current.progress.retellScore !== undefined) {
+    const frames = current.episode.expressions || [];
+    const again = scoreRetell({ transcript: current.progress.retellTranscript,
+      durationSec: current.recording?.durationSec || 0, frames });
+    showScore({ ...again, score: current.progress.retellScore },
+      current.progress.retellTranscript);
+  }
+  renderGate();
+  document.getElementById("rec-skip").onclick = () => {
+    if (!current.progress.retellSkipped) {
+      current.progress.retellSkipped = true;
+      if (loggedIn) { scheduleSave(); setTimeout(loadStatsEntry, 900); }
+    }
+    renderGate();
+    showToast("今日はスキップとして記録しました");
+  };
+  selfBox.querySelectorAll("[data-self-rate]").forEach((b) => {
+    b.onclick = () => {
+      if (!pendingFallback) return;
+      const result = scoreRetell({ ...pendingFallback,
+        selfRate: Number(b.dataset.selfRate) });
+      selfBox.hidden = true;
+      applyResult(result, pendingFallback.transcript);
+      pendingFallback = null;
+    };
+  });
+
   const showSaved = () => {
     const r = current?.recording;
     if (!r) return;
@@ -1103,6 +1277,26 @@ function bindRecorder() {
   showSaved();
   document.getElementById("rec-orig-btn").onclick = () => replaySegment();
   const stopTracks = () => { recStream?.getTracks().forEach((t) => t.stop()); recStream = null; };
+  const startRecognition = () => {
+    heardFinal = ""; heardInterim = "";
+    if (!SR) return;
+    try {
+      recognition = new SR();
+      recognition.lang = "ja-JP";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.onresult = (e) => {
+        heardInterim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const text = e.results[i][0]?.transcript || "";
+          if (e.results[i].isFinal) heardFinal += text;
+          else heardInterim += text;
+        }
+      };
+      recognition.onerror = () => {}; // 使えなければ自己評価へ落とす
+      recognition.start();
+    } catch { recognition = null; }
+  };
   btn.onclick = async () => {
     if (mediaRec && mediaRec.state === "recording") { mediaRec.stop(); return; }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -1132,11 +1326,32 @@ function bindRecorder() {
       audio.src = URL.createObjectURL(blob);
       meta.textContent = `${fmtClock(duration)}・今の録音`;
       playBox.hidden = false;
+      // 文字起こしの最後の結果が届くまで少し待つ
+      try { recognition?.stop(); } catch {}
+      await new Promise((r) => setTimeout(r, 600));
+      const transcript = (heardFinal + heardInterim).trim();
+      recognition = null;
+      const frames = current.episode.expressions || [];
+      const result = scoreRetell({ transcript, durationSec: duration, frames });
+      if (result.mode === "fallback" && result.score === null) {
+        pendingFallback = { transcript, durationSec: duration, frames };
+        selfBox.hidden = false;
+        if (duration >= 15) {
+          current.progress.retellDone = true;
+          renderGate();
+          if (loggedIn) scheduleSave();
+        }
+      } else {
+        selfBox.hidden = true;
+        applyResult(result, transcript);
+      }
+      if (duration < 15)
+        msg.textContent = `あと${15 - duration}秒です。15秒以上話すと、この回を完了にできます。`;
       if (!loggedIn) {
         msg.textContent = "ログインすると、この録音が保存されて復習のときも聞けます。";
         return;
       }
-      msg.textContent = "保存しています…";
+      if (duration >= 15) msg.textContent = "保存しています…";
       try {
         const res = await fetch(
           `/api/recordings/${current.episode.date}?duration=${duration}`,
@@ -1145,16 +1360,18 @@ function bindRecorder() {
         if (!res.ok) throw new Error(data.error || `保存できませんでした（${res.status}）`);
         current.recording = data.recording;
         meta.textContent = `${fmtClock(duration)}・保存済み`;
-        msg.textContent = "✓ 保存しました。復習のときも聞けます。";
+        if (duration >= 15) msg.textContent = "✓ 保存しました。復習のときも聞けます。";
+        renderGate();
       } catch (err) {
         msg.textContent = `保存できませんでした：${err.message}。録音はこの画面で聞けます。`;
       }
     };
     mediaRec.start();
+    startRecognition();
     recStartedAt = Date.now();
     btn.textContent = "■ 止める";
     btn.classList.add("recording");
-    msg.textContent = "録音しています。自分の言葉で話してください。";
+    msg.textContent = "録音しています。自分の言葉で話してください。15秒以上話してください。";
     const tick = () => {
       const sec = Math.floor((Date.now() - recStartedAt) / 1000);
       timeEl.textContent = fmtClock(sec);
@@ -1164,6 +1381,7 @@ function bindRecorder() {
     recTick = setInterval(tick, 500);
   };
 }
+
 
 function bindEpisodeEvents() {
   const stepsEl = document.querySelector(".steps");
@@ -1196,7 +1414,15 @@ function bindEpisodeEvents() {
   });
   document.querySelectorAll(".missed-slot").forEach((el) => { el.oninput = scheduleSave; });
   document.querySelectorAll("[data-status]").forEach((b) => {
-    b.onclick = () => { setStatus(b.dataset.status); scheduleSave(); };
+    b.onclick = () => {
+      if (b.dataset.status === "done" &&
+          !retellGateOk(current.progress, current.recording?.durationSec)) {
+        showToast("先にステップ2で15秒以上声に出してください（スキップもできます）");
+        goStep(1, "prev");
+        return;
+      }
+      setStatus(b.dataset.status); scheduleSave();
+    };
   });
   const heroPlay = document.getElementById("hero-play");
   if (heroPlay) heroPlay.onclick = togglePlay;

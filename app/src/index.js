@@ -150,6 +150,43 @@ function episodeSummary(row) {
   };
 }
 
+// Per-step prompts built from this episode's actual content. Shadowing
+// lines get their timestamp derived server-side from the private
+// transcript (only the timestamp leaves, same rule as review originals).
+function stepPromptsView(row) {
+  const sp = parseJsonField(row.step_prompts_json, {});
+  if (!sp || typeof sp !== "object" || Array.isArray(sp)) return {};
+  const out = { ...sp };
+  if (Array.isArray(sp.shadow)) {
+    out.shadow = sp.shadow.map((l) => {
+      if (!l || typeof l.text !== "string") return l;
+      if (typeof l.t === "number") return l;
+      const timing = originalTiming(row, { original: l.text });
+      return typeof timing.originalT === "number"
+        ? { ...l, t: timing.originalT, next: timing.originalNext } : l;
+    });
+  }
+  return out;
+}
+
+function sanitizeStepPrompts(body) {
+  const sp = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  const prompt = (x) => x && typeof x === "object"
+    ? { jp: String(x.jp || "").slice(0, 300), zh: String(x.zh || "").slice(0, 200) } : null;
+  return {
+    retell: (Array.isArray(sp.retell) ? sp.retell.slice(0, 3) : []).map(prompt).filter((x) => x && x.jp),
+    apply: prompt(sp.apply),
+    frameTasks: (Array.isArray(sp.frameTasks) ? sp.frameTasks.slice(0, 4) : [])
+      .map((x) => String(x || "").slice(0, 300)),
+    shadow: (Array.isArray(sp.shadow) ? sp.shadow.slice(0, 2) : [])
+      .filter((x) => x && typeof x.text === "string" && x.text)
+      .map((x) => ({ text: String(x.text).slice(0, 300),
+                     note: String(x.note || "").slice(0, 200),
+                     ...(typeof x.t === "number" ? { t: x.t } : {}),
+                     ...(typeof x.next === "number" ? { next: x.next } : {}) })),
+  };
+}
+
 function episodeDetail(row, email = "", env = {}) {
   const detail = {
     ...episodeSummary(row),
@@ -159,6 +196,7 @@ function episodeDetail(row, email = "", env = {}) {
     expressions: parseJsonField(row.expressions_json, []),
     studyNotes: parseJsonField(row.study_notes_json, { patterns: [], expressions: [], vocab: [] }),
     focusCards: parseJsonField(row.focus_cards_json, []),
+    stepPrompts: stepPromptsView(row),
     retellText: row.retell_text || "",
     applyText: row.apply_text || "",
     whyText: row.why_text || "",
@@ -190,6 +228,12 @@ function progressView(row) {
     shadowing: parseJsonField(row.shadowing_json, [false, false, false]),
     missedWordsText: row.missed_words_text || "",
     firstListenPct: row.first_listen_pct ?? null,
+    retellScore: row.retell_score ?? null,
+    // Transcript of the user's own retelling: only ever returned inside
+    // their own progress (per-email), never in public/stats payloads.
+    retellTranscript: row.retell_transcript || "",
+    retellDone: Boolean(row.retell_done),
+    retellSkipped: Boolean(row.retell_skipped),
     status: row.status,
     notes: row.notes || "",
     updatedAt: row.updated_at,
@@ -490,6 +534,14 @@ async function handleApi(request, env, url) {
        WHERE p.user_email = ? AND p.first_listen_pct IS NOT NULL
        ORDER BY e.date ASC`,
     ).bind(email).all();
+    const { results: retell } = await env.DB.prepare(
+      `SELECT e.date AS date, e.issue_no AS issue_no,
+              p.retell_score AS retell_score, p.retell_skipped AS retell_skipped
+       FROM progress p JOIN episodes e ON e.id = p.episode_id
+       WHERE p.user_email = ?
+         AND (p.retell_score IS NOT NULL OR p.retell_skipped = 1)
+       ORDER BY e.date ASC`,
+    ).bind(email).all();
     const { results: eps } = await env.DB.prepare(
       "SELECT date, issue_no, title FROM episodes ORDER BY date ASC").all();
     const epByDate = new Map(eps.map((e) => [e.date, e]));
@@ -520,6 +572,10 @@ async function handleApi(request, env, url) {
       streak: computeStreak(active.map((r) => r.d), today),
       ratings: ratings.map((r) => ({ date: r.date, issueNo: r.issue_no,
         pct: r.first_listen_pct })),
+      retellScores: retell.filter((r) => r.retell_score !== null &&
+          r.retell_score !== undefined)
+        .map((r) => ({ date: r.date, issueNo: r.issue_no, score: r.retell_score })),
+      skipCount: retell.filter((r) => r.retell_skipped).length,
       recordings,
     });
   }
@@ -565,15 +621,30 @@ async function handleApi(request, env, url) {
         body.firstListenPct === undefined
       ? null
       : Math.max(0, Math.min(100, Math.round(Number(body.firstListenPct) || 0)));
+    const retellScore = body.retellScore === null ||
+        body.retellScore === undefined
+      ? null
+      : Math.max(0, Math.min(100, Math.round(Number(body.retellScore) || 0)));
+    const retellDone = body.retellDone ? 1 : 0;
+    const retellSkipped = body.retellSkipped ? 1 : 0;
+    // Speaking gate: an episode cannot be marked done until the user has
+    // spoken (>=15s recording) or explicitly skipped for the day.
+    const gatedStatus = status === "done" && !retellDone && !retellSkipped
+      ? "in_progress" : status;
     await env.DB.prepare(
       `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
-         shadowing_json, missed_words_text, status, notes, first_listen_pct, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         shadowing_json, missed_words_text, status, notes, first_listen_pct,
+         retell_score, retell_transcript, retell_done, retell_skipped, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(episode_id, user_email) DO UPDATE SET
          answers_json=excluded.answers_json, score=excluded.score,
          blind_done=excluded.blind_done, shadowing_json=excluded.shadowing_json,
          missed_words_text=excluded.missed_words_text, status=excluded.status,
          notes=excluded.notes, first_listen_pct=excluded.first_listen_pct,
+         retell_score=excluded.retell_score,
+         retell_transcript=excluded.retell_transcript,
+         retell_done=excluded.retell_done,
+         retell_skipped=excluded.retell_skipped,
          updated_at=datetime('now')`,
     ).bind(
       row.id,
@@ -583,9 +654,13 @@ async function handleApi(request, env, url) {
       blindDone,
       JSON.stringify(shadowing),
       String(body.missedWordsText || "").slice(0, 2000),
-      status,
+      gatedStatus,
       String(body.notes || "").slice(0, 2000),
       firstListenPct,
+      retellScore,
+      String(body.retellTranscript || "").slice(0, 4000),
+      retellDone,
+      retellSkipped,
     ).run();
     return json({ ok: true });
   }
@@ -844,8 +919,8 @@ async function handleApi(request, env, url) {
       `INSERT INTO episodes (date, issue_no, channel, title, youtube_url, video_id,
          segment_start_sec, segment_end_sec, segment_label, transcript_url,
          transcript_locator, transcript_text, questions_json, expressions_json,
-         retell_text, apply_text, why_text, study_notes_json, focus_cards_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         retell_text, apply_text, why_text, study_notes_json, focus_cards_json, step_prompts_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(date) DO UPDATE SET
          issue_no=excluded.issue_no, channel=excluded.channel, title=excluded.title,
          youtube_url=excluded.youtube_url, video_id=excluded.video_id,
@@ -863,6 +938,8 @@ async function handleApi(request, env, url) {
                                ELSE episodes.study_notes_json END,
          focus_cards_json=CASE WHEN ? THEN excluded.focus_cards_json
                                ELSE episodes.focus_cards_json END,
+         step_prompts_json=CASE WHEN ? THEN excluded.step_prompts_json
+                               ELSE episodes.step_prompts_json END,
          updated_at=datetime('now')`,
     ).bind(
       body.date,
@@ -895,10 +972,12 @@ async function handleApi(request, env, url) {
                            hint: String(c.hint || "").slice(0, 300),
                            zh: String(c.zh || "").slice(0, 200) }))
         : []).slice(0, 10000),
+      JSON.stringify(sanitizeStepPrompts(body.stepPrompts)).slice(0, 10000),
       // Bound last: placeholders for the CASEs in ON CONFLICT above.
       (body.transcriptText === undefined && body.transcriptLines === undefined) ? 0 : 1,
       body.studyNotes === undefined ? 0 : 1,
       body.focusCards === undefined ? 0 : 1,
+      body.stepPrompts === undefined ? 0 : 1,
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);

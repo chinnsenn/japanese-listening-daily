@@ -835,3 +835,13 @@ body.ai-open{overflow:hidden}
 .self-rate-q{margin:0 0 10px;font-weight:650}
 .self-rate-seg{display:flex;flex-wrap:wrap;border-radius:var(--r-md)}
 .self-rate-seg button{min-height:44px;padding:8px 14px;font-size:14.5px}
+.rec-gate{margin:10px 0 0;font-size:14.5px;font-weight:650;color:var(--ink)}
+.rec-score{margin-top:14px;padding:14px 16px;border-radius:var(--r-sm);background:var(--card)}
+.rec-score-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:0}
+.rec-score-head b{font-size:30px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.rec-score-head span{color:var(--muted);font-size:14.5px;line-height:1.55}
+.rec-transcript{margin:8px 0 0;color:var(--muted);font-size:14.5px;line-height:1.7}
+.rec-transcript:empty{display:none}
+.rec-self{margin-top:14px}
+.rec-self .segmented{flex-wrap:wrap}
+.rec-skip-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 0}

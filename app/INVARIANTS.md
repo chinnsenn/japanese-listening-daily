@@ -20,10 +20,14 @@
 
 15. /api/stats 按邮箱隔离（连续天数/自评/录音只出本人，未登录 401）；连续天数按 progress 的 JST 活动日期算，当天未练不算断、漏一整天才归零，历史最长保留；firstListenPct 夹在 0–100，旧记录为 null。
 
+16. 声に出す関門：progress status=done 必须 retell_done 或 retell_skipped，否则服务端降级 in_progress；retellScore 夹 0–100；复述转写只在本人的 progress 里返回，公开详情与 /api/stats 永不带转写；stats 的复述分数/跳过次数按邮箱隔离。评分纯函数 scoreRetell（覆盖/时长/字数/降级自评/夹取）在 app.js 标记区，测试抽出验证。
+
+17. stepPrompts（每步内容化提示）管理员重写不带时保留已有；shadow 跟读句时间戳由服务端从私有逐字稿推导，只出时间戳不出逐字稿；复述角度不剧透是内容约定（见未钉住）。
+
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。
 - OWNER_EMAIL / SESSION_SECRET / ADMIN_TOKEN / AI_* 是 Worker secret，不在仓库；OWNER_EMAIL 写在 wrangler.toml vars 里保 CI 部署不丢。
 - 限流是单 isolate 内存计数，冷启动清零，只挡突发（代码注释已说明）。
-- 逐字稿与片段起止同步、焦点卡不剧透、题目基于真实文本：内容约定，靠每日任务自查，代码无法验证。
+- 逐字稿与片段起止同步、焦点卡与复述角度不剧透、每步题目/提示基于真实文本（stepPrompts）：内容约定，靠每日任务自查，代码无法验证。
 - PNG 图标内嵌 base64 是因为 GitHub 快照推送纯 UTF-8；若以后改用 git 直推，可删内嵌改走 Static Assets。
 - APP_PASSWORD 密码登录（POST /api/login）前端无入口，是 Access 故障时的备用通道，保留勿删。
