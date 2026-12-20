@@ -15,7 +15,14 @@ function makeDb() {
   let nextCorrectionId = 1;
 
   function withStatus(row, email = "") {
-    return { ...row, status: progress.get(`${row.id}:${email}`)?.status || null };
+    const p = progress.get(`${row.id}:${email}`);
+    return { ...row, status: p?.status || null,
+      p_blind_done: p?.blind_done ?? null, p_score: p?.score ?? null,
+      p_first_listen_pct: p?.first_listen_pct ?? null,
+      p_retell_score: p?.retell_score ?? null,
+      p_retell_done: p?.retell_done ?? null,
+      p_retell_skipped: p?.retell_skipped ?? null,
+      p_shadowing_json: p?.shadowing_json ?? null };
   }
 
   function prepare(sql) {
@@ -98,6 +105,17 @@ function makeDb() {
             .map((p) => jst(p.updated_at)).filter(Boolean));
           return { results: [...days].map((d) => ({ d })) };
         }
+        if (s.includes("questions_json AS questions_json")) {
+          return { results: [...progress.values()]
+            .filter((p) => p.user_email === args[0] &&
+              (p.retell_score !== null && p.retell_score !== undefined ||
+               p.score !== null && p.score !== undefined))
+            .map((p) => { const ep = episodes.find((e) => e.id === p.episode_id);
+              return { date: ep.date, issue_no: ep.issue_no,
+                questions_json: ep.questions_json, score: p.score ?? null,
+                retell_score: p.retell_score ?? null }; })
+            .sort((a, b) => a.date.localeCompare(b.date)) };
+        }
         if (s.includes("p.retell_score IS NOT NULL")) {
           return { results: [...progress.values()]
             .filter((p) => p.user_email === args[0] &&
@@ -120,6 +138,14 @@ function makeDb() {
         if (s.startsWith("SELECT date, issue_no, title FROM episodes")) {
           return { results: [...episodes].sort((a, b) => a.date.localeCompare(b.date))
             .map((e) => ({ date: e.date, issue_no: e.issue_no, title: e.title })) };
+        }
+        if (s.includes("GROUP BY c.episode_id")) {
+          const byEp = new Map();
+          for (const c of corrections.filter((c) => c.user_email === args[0])) {
+            const ep = episodes.find((e) => e.id === c.episode_id);
+            byEp.set(ep.date, (byEp.get(ep.date) || 0) + 1);
+          }
+          return { results: [...byEp].map(([date, n]) => ({ date, n })) };
         }
         if (s.includes("FROM ai_corrections c")) {
           return { results: corrections.filter((c) => c.user_email === args[0])
@@ -415,7 +441,7 @@ test("two users are isolated by email; anonymous stays read-only", async () => {
   assert.deepEqual(await res.json(), { loggedIn: true, email: "a@example.com" });
 
   await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
-    { score: 4, status: "done", retellDone: true, missedWordsText: "A的词", notes: "A" },
+    { score: 4, blindDone: 3, shadowing: [true, false, false], retellDone: true, missedWordsText: "A的词", notes: "A" },
     { cookie: cookieA }), e);
   await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
     { score: 1, status: "in_progress", missedWordsText: "B的词", notes: "B" },
@@ -1135,14 +1161,18 @@ test("speaking gate: done needs retell or skip; transcript stays private", async
       { headers: cookie ? { cookie } : {} }), e);
     return res.json();
   };
-  // Done without speaking or skipping is downgraded server-side.
+  // Manual status is retired: claiming done does nothing by itself.
   await put({ status: "done" }, cookieA);
-  assert.equal((await statusOf(cookieA)).episode.status, "in_progress");
-  // Skip opens the gate and is counted, without punishment copy in payload.
+  assert.equal((await statusOf(cookieA)).episode.status, "not_started");
+  // Skip alone is not completion either: the five steps decide.
   await put({ status: "done", retellSkipped: true }, cookieA);
+  assert.equal((await statusOf(cookieA)).episode.status, "in_progress");
+  await put({ blindDone: 3, score: 3, shadowing: [true, false, false],
+    retellSkipped: true }, cookieA);
   assert.equal((await statusOf(cookieA)).episode.status, "done");
-  // Speaking opens the gate; score clamped; transcript round-trips to owner only.
-  await put({ status: "done", retellDone: true, retellScore: 140,
+  // Speaking + all steps; score clamped; transcript round-trips to owner only.
+  await put({ blindDone: 3, score: 4, shadowing: [true, false, false],
+    retellDone: true, retellScore: 140,
     retellTranscript: "自分の言葉で話しました" }, cookieB);
   const detailB = await statusOf(cookieB);
   assert.equal(detailB.episode.status, "done");
@@ -1493,7 +1523,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.match(html, /app\.js\?v=48/);
+  assert.match(html, /app\.js\?v=49/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1552,4 +1582,97 @@ test("step5 queue: context lines owner-only, status mark per-user", async () => 
   assert.equal(res.status, 200);
   res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: owner }), e);
   assert.equal((await res.json()).uncertainWords[0].status, "已讲解");
+});
+
+test("structure: nav 3, transcript after step4, one production place, stats after done", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  // 1. Nav is today/review/records in both bars.
+  assert.equal((html.match(/data-view=/g) || []).length, 6);
+  assert.match(html, /data-view="records"/);
+  assert.doesNotMatch(html, /data-view="(calendar|history|words)"/);
+  assert.match(js, /recordsNavHtml/);
+  // 4. Transcript block renders in step 4 panel, not step 1.
+  const step1 = js.split('data-step="0"')[1].split('data-step="1"')[0];
+  const step4 = js.split('data-step="3"')[1].split('data-step="4"')[0];
+  assert.doesNotMatch(step1, /transcriptBlock/);
+  assert.match(step4, /transcriptBlock/);
+  // 3. Apply-sentence production merged into step 3 frames.
+  assert.doesNotMatch(js, /apply-sentence|ai-check-apply/);
+  // 2. Stats card hidden until done; 5. no manual status buttons.
+  assert.match(js, /slot\.hidden = !done/);
+  assert.doesNotMatch(js, /data-status/);
+  // 7. Mobile step buttons merge into playerbar, dock hidden.
+  assert.match(js, /mergeStepButtons/);
+  assert.match(css, /body\.view-today \.pb-step-btn/);
+});
+
+test("deriveStatus + computeDayScore pure logic", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { deriveStatus, computeDayScore } = new Function(
+    `${block}; return { deriveStatus, computeDayScore };`)();
+  assert.equal(deriveStatus(null), "not_started");
+  assert.equal(deriveStatus({}), "not_started");
+  assert.equal(deriveStatus({ blindDone: 1 }), "in_progress");
+  const full = { blindDone: 3, retellDone: true, score: 3,
+    shadowing: [true, false, false] };
+  assert.equal(deriveStatus(full), "done");
+  assert.equal(deriveStatus({ ...full, retellDone: false,
+    retellSkipped: true }), "done");
+  assert.equal(deriveStatus({ ...full, shadowing: [false] }), "in_progress");
+  assert.equal(deriveStatus({ ...full, score: null }), "in_progress");
+  // Legacy done with gate passed stays done even if criteria incomplete.
+  assert.equal(deriveStatus({ status: "done", retellSkipped: true }), "done");
+  assert.equal(deriveStatus({ status: "done" }), "not_started");
+  // Day score: 50/30/20, AI error -20 each, missing parts renormalized.
+  assert.equal(computeDayScore({}), null);
+  assert.equal(computeDayScore({ retellScore: 80 }), 80);
+  assert.equal(computeDayScore({ retellScore: 80, questionScore: 3,
+    questionTotal: 4 }), Math.round((50 * 80 + 30 * 75) / 80));
+  assert.equal(computeDayScore({ retellScore: 80, questionScore: 4,
+    questionTotal: 4, aiErrorCount: 2 }),
+    Math.round((50 * 80 + 30 * 100 + 20 * 60) / 100));
+  assert.equal(computeDayScore({ aiErrorCount: 9 }), 0);
+});
+
+test("stats dayScores: weighted, AI errors counted, per-email", async () => {
+  const e = env();
+  const body = { ...episodeBody,
+    questions: [1, 2, 3, 4].map((i) => ({ question: `q${i}`,
+      options: ["a", "b"], answer: 0, explanation: "" })) };
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", body,
+    { authorization: "Bearer test-admin" }), e);
+  const login = async (email) => {
+    const res = await worker.fetch(req("/api/login",
+      { headers: { "cf-access-authenticated-user-email": email } }), e);
+    return res.headers.get("set-cookie").split(";")[0];
+  };
+  const cookieA = await login("a@example.com");
+  const cookieB = await login("b@example.com");
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { blindDone: 3, score: 3, shadowing: [true], retellDone: true,
+      retellScore: 80 }, { cookie: cookieA }), e);
+  for (const r of e.DB._state.progress.values())
+    r.updated_at = "2026-12-19 01:00:00";
+  // Two AI errors for A via direct correction rows in mock state.
+  e.DB._state.corrections.push(
+    { id: 1, episode_id: 1, user_email: "a@example.com", kind: "frame",
+      original_text: "x", error_type: "particle", error_original: "x",
+      corrected_text: "y", explanation: "", created_at: "now" },
+    { id: 2, episode_id: 1, user_email: "a@example.com", kind: "frame",
+      original_text: "z", error_type: "tense", error_original: "z",
+      corrected_text: "y", explanation: "", created_at: "now" });
+  let res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieA } }), e);
+  let data = await res.json();
+    // (50*80 + 30*75 + 20*60) / 100 = 74.5 -> 75? Math.round(74.5)=75? 7450/100=74.5
+  assert.deepEqual(data.dayScores.map((r) => [r.issueNo, r.score]),
+    [[1, Math.round((50 * 80 + 30 * 75 + 20 * 60) / 100)]]);
+  res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieB } }), e);
+  data = await res.json();
+  assert.deepEqual(data.dayScores, []);
 });

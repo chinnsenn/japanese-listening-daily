@@ -1100,3 +1100,23 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
 @media (prefers-reduced-motion:reduce){.queue-bar i{transition:none}}
 
 .stats-rec-fold summary{cursor:pointer;font-weight:650;padding:8px 0}
+
+/* ---- 2026-12-20 構造改動：記録ページ／手机步进并入播放条 ---- */
+.records-nav{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 26px}
+.records-nav button{min-height:44px;padding:9px 16px;border-radius:999px;
+  color:var(--muted);font-size:15px;font-weight:600;background:var(--bg2);
+  border:1px solid transparent}
+.records-nav button.on{color:var(--ink);background:var(--bg);
+  border-color:var(--line)}
+@media (hover:hover){.records-nav button:hover{color:var(--ink)}}
+#stats-entry[hidden]{display:none}
+@media (max-width:880px){
+  /* 步进并入播放条：dock 整条隐藏，播放条下移补位 */
+  .bottombar{display:none}
+  .playerbar{bottom:calc(70px + env(safe-area-inset-bottom))}
+  body.bars-folded .playerbar{bottom:calc(64px + env(safe-area-inset-bottom))}
+  .pb-step-btn{display:none}
+  body.view-today .pb-step-btn{display:inline-flex;align-items:center;
+    min-height:44px;padding:8px 13px;font-size:14.5px;flex:none}
+  .pb-row-btns{flex-wrap:wrap;row-gap:2px}
+}

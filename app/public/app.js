@@ -175,6 +175,42 @@ function memoDefaultCollapsed(saved, isMobile) {
   if (saved === "0") return false;
   return Boolean(isMobile);
 }
+
+// ---- 完了の自動判定と今日の点数（2026-12-20 構造改動）----
+// 手動の状態ボタンは廃止。完了＝聞いた（盲听1回以上）＋声に出した関門
+// ＋問題を確かめた＋シャドーイング1つ以上。旧データで完了済み（関門通過）
+// の回は、そのまま完了として残す。
+function deriveStatus(p) {
+  if (!p) return "not_started";
+  const gate = Boolean(p.retellDone || p.retellSkipped);
+  if (p.status === "done" && gate) return "done";
+  const shadow = Array.isArray(p.shadowing) && p.shadowing.some(Boolean);
+  if (gate && (p.blindDone || 0) >= 1 && p.score !== null &&
+      p.score !== undefined && shadow) return "done";
+  const active = (p.blindDone || 0) > 0 || gate ||
+    (p.score !== null && p.score !== undefined) ||
+    (p.firstListenPct !== null && p.firstListenPct !== undefined) ||
+    (p.retellScore !== null && p.retellScore !== undefined) || shadow ||
+    (Array.isArray(p.answers) && p.answers.some((a) => a !== null && a !== undefined));
+  return active ? "in_progress" : "not_started";
+}
+// 今日の点数：声に出した点数50＋構造の問題30＋AIチェック20。
+// AIは間違い1件で20点引く（0点まで）。まだ無い部分は除いて、
+// 残りの重みで割り直す。全部なければ null。
+function computeDayScore(o) {
+  const parts = [];
+  if (o && o.retellScore !== null && o.retellScore !== undefined)
+    parts.push([50, Math.max(0, Math.min(100, Number(o.retellScore) || 0))]);
+  if (o && o.questionScore !== null && o.questionScore !== undefined &&
+      Number(o.questionTotal) > 0)
+    parts.push([30, Math.max(0, Math.min(100,
+      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100))]);
+  if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
+    parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
+  if (!parts.length) return null;
+  const w = parts.reduce((a, x) => a + x[0], 0);
+  return Math.round(parts.reduce((a, x) => a + x[0] * x[1], 0) / w);
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -717,8 +753,35 @@ document.querySelectorAll(".tab").forEach((tab) => {
   tab.onclick = () => showView(tab.dataset.view);
 });
 
+// 記録ページ：カレンダー／これまでの回／言葉は同じ記録の3つの見方。
+// ナビは 今日・復習・記録 の3つだけ（2026-12-20 構造改動）。
+let recordsSection = "calendar";
+function recordsNavHtml(active) {
+  const items = [["calendar", "カレンダー"], ["history", "これまでの回"],
+    ["words", "聞き取れなかった言葉"]];
+  return `<nav class="records-nav" aria-label="記録の切り替え">${items.map(([v, label]) =>
+    `<button type="button" data-records="${v}" class="${v === active ? "on" : ""}"
+      aria-pressed="${v === active}">${label}</button>`).join("")}</nav>`;
+}
+function bindRecordsNav() {
+  app.querySelectorAll("[data-records]").forEach((b) => {
+    b.onclick = () => renderRecords(b.dataset.records);
+  });
+}
+function renderRecords(section, arg) {
+  recordsSection = ["calendar", "history", "words"].includes(section)
+    ? section : "calendar";
+  if (recordsSection === "calendar") renderCalendar(arg, true);
+  else if (recordsSection === "history") renderHistory(true);
+  else renderWords(true);
+}
 function showView(view, arg) {
+  // 旧ビュー名は記録ページの該当セクションへ寄せる
+  if (["calendar", "history", "words"].includes(view)) {
+    arg = view; view = "records";
+  }
   currentView = view;
+  document.body.classList.toggle("view-today", view === "today");
   document.querySelectorAll(".tab").forEach((t) =>
     t.classList.toggle("on", t.dataset.view === view));
   bottombar.hidden = view !== "today";
@@ -731,9 +794,7 @@ function showView(view, arg) {
   clearInterval(timerId);
   if (view === "today") renderEpisode(arg);
   else if (view === "review") renderReviews();
-  else if (view === "calendar") renderCalendar(arg);
-  else if (view === "history") renderHistory();
-  else if (view === "words") renderWords();
+  else if (view === "records") renderRecords(arg);
 }
 
 function defaultProgress() {
@@ -792,19 +853,45 @@ function updateStepsFade() {
   steps.classList.toggle("fade-l", steps.scrollLeft > 8);
   steps.classList.toggle("fade-r", steps.scrollLeft < steps.scrollWidth - steps.clientWidth - 8);
 }
+// 手机端：步进按钮并入播放条一行，底部 dock 整条隐藏（2026-12-20）。
+// 桌面端按钮回 dock。只搬 DOM 节点，不重建播放器。
+(function mergeStepButtons() {
+  const mq = window.matchMedia("(max-width: 880px)");
+  const prev = document.getElementById("prev-btn");
+  const next = document.getElementById("next-btn");
+  const row = document.querySelector(".pb-row-btns");
+  const dockIn = document.querySelector(".bottombar-in");
+  if (!prev || !next || !row || !dockIn) return;
+  prev.classList.add("pb-step-btn"); next.classList.add("pb-step-btn");
+  const place = () => {
+    if (mq.matches) { row.append(prev, next); }
+    else { dockIn.append(prev, next); }
+  };
+  place();
+  mq.addEventListener?.("change", place);
+})();
 document.getElementById("dock-replay").onclick = () => { if (current) replaySegment(); };
 document.getElementById("prev-btn").onclick = () => goStep(curStep - 1, "prev");
 document.getElementById("next-btn").onclick = () => {
   if (curStep === STEPS.length - 1) {
-    // 声に出す関門：15秒以上の録音かスキップがないと完了にできない
-    if (loggedIn && current &&
-        !retellGateOk(current.progress, current.recording?.durationSec)) {
-      showToast("先にステップ2で15秒以上声に出してください（スキップもできます）");
-      goStep(1, "prev");
-      return;
+    // 完了は自動判定：聞いた＋声に出した関門＋問題＋シャドーイング。
+    // 足りないステップへ戻す（手動の状態ボタンは廃止）。
+    if (loggedIn && current) {
+      collectProgress();
+      const p = current.progress;
+      const missing =
+        (p.blindDone || 0) < 1 ? [0, "先にステップ1で1回聞いて、チェックを付けてください"] :
+        !retellGateOk(p, current.recording?.durationSec)
+          ? [1, "先にステップ2で15秒以上声に出してください（スキップもできます）"] :
+        (p.score === null || p.score === undefined)
+          ? [3, "先にステップ4で答えを見てください"] :
+        !(Array.isArray(p.shadowing) && p.shadowing.some(Boolean))
+          ? [4, "ステップ5で1文だけ真似して、チェックを付けてください"] : null;
+      if (missing) { showToast(missing[1]); goStep(missing[0], "prev"); return; }
+      p.status = deriveStatus(p);
     }
-    if (loggedIn && current) setStatus("done");
     scheduleSave();
+    setTimeout(loadStatsEntry, 900); // 記録カードは完了後にだけ出す
     if (loggedIn) {
       document.body.classList.remove("celebrate");
       void document.body.offsetWidth;
@@ -819,13 +906,6 @@ document.getElementById("next-btn").onclick = () => {
   goStep(curStep + 1, "next");
 };
 
-function setStatus(value) {
-  if (current) current.progress.status = value;
-  document.querySelectorAll("[data-status]").forEach((b) => {
-    b.classList.toggle("on", b.dataset.status === value);
-    b.setAttribute("aria-pressed", String(b.dataset.status === value));
-  });
-}
 
 // Step-01 focus cards: per-episode listening targets generated from the
 // segment's real structure (no spoilers). Falls back to the generic template.
@@ -940,7 +1020,7 @@ async function renderEpisode(date) {
           <span class="no">${s.no}</span><span class="t">${s.name}</span><span class="m">${s.min}</span>
         </button>`).join("")}
       </nav>
-      <div id="stats-entry">${loggedIn ? `<div class="skel slot-skel" aria-hidden="true"></div>` : ""}</div>
+      <div id="stats-entry" ${deriveStatus(p) === "done" ? "" : "hidden"}>${loggedIn && deriveStatus(p) === "done" ? `<div class="skel slot-skel" aria-hidden="true"></div>` : ""}</div>
       <div id="review-entry"><div class="skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
     </aside>
 
@@ -968,7 +1048,6 @@ async function renderEpisode(date) {
           <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
           <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
         </ul>
-        ${transcriptBlock}
       </section>
 
       <section class="panel" data-step="1">
@@ -1028,10 +1107,6 @@ async function renderEpisode(date) {
             <span class="hint">回数は記録に残ります</span>
           </p>
         </div>
-        <label class="field-label" for="apply-sentence">自分の文</label>
-        <textarea class="free-sentence jp" id="apply-sentence" rows="2"
-          placeholder="自分のことの文を書いてください">${esc(freeDraftLoad(ep.date, "apply", 0))}</textarea>
-        ${aiCheckHtml("ai-check-apply")}
         <details>
           <summary>参考（自分で言い終わってから開いてください）</summary>
           <p class="jp">${esc(ep.retellText)}</p>
@@ -1044,6 +1119,7 @@ async function renderEpisode(date) {
         <h2>文のフレーム</h2>
         <p class="lede">文の形を持って帰ってください。</p>
         ${howHtml("言葉ではなく形を覚えます。○○に簡単な言葉を入れると、自分のことが言えます。")}
+        ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<p class="hint jp">${esc(ep.stepPrompts.apply.jp)}${ep.stepPrompts.apply.zh ? `<br><span lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</p>` : ""}
         ${ep.expressions.map((e, i) => `
         <div class="frame">
           <span class="frame-no">FRAME ${i + 1}</span>
@@ -1071,6 +1147,7 @@ async function renderEpisode(date) {
           <button type="button" class="btn" id="check-answers">答えを見る</button>
           <span class="score" id="score"></span>
         </div>
+        ${transcriptBlock}
       </section>
 
       <section class="panel" data-step="4">
@@ -1085,17 +1162,12 @@ async function renderEpisode(date) {
         <p class="hint">聞いて、分からなければテキストを見て、AIに聞いて、次へ。追加はメモ窓から。</p>
         <div id="uncertain-list"></div>
         <div class="status-grid">
-          <div><span class="field-label">状態</span>
-            <span class="segmented status-seg" role="group" aria-label="終わったかどうか">
-              ${Object.entries(STATUS_LABEL).map(([v, label]) =>
-                `<button type="button" data-status="${v}" class="${p.status === v ? "on" : ""}" aria-pressed="${p.status === v}" ${dis}>${label.replace(/^[○●✓] /, "")}</button>`).join("")}
-            </span></div>
           <div><span class="field-label">メモ</span>
             <input type="text" id="notes" value="${esc(p.notes)}"
               placeholder="例：かかった時間、止まったところ" ${dis}></div>
         </div>
         <div class="save-feedback" id="save-feedback" aria-live="polite"></div>
-        <div class="finish"><h3>今日はここまでです。</h3><p>次の回は明日の朝6時です。</p></div>
+        <div class="finish"><h3>今日はここまでです。</h3><p id="day-score"></p><p>次の回は明日の朝6時です。</p></div>
         ${studyHtml(ep)}
       </section>
     </main>
@@ -1153,7 +1225,7 @@ function correctionsStatsHtml(c) {
     </div>`).join("");
   return `<h3 class="stats-rec-title">AIチェックの間違い（合計${c.total}件）</h3>
     ${correctionCountsHtml(c.byType)}${recent}
-    <p class="stats-sub">全部は「言葉」の画面で見られます。</p>`;
+    <p class="stats-sub">全部は「記録」の言葉で見られます。</p>`;
 }
 
 async function loadStatsEntry() {
@@ -1169,12 +1241,20 @@ async function loadStatsEntry() {
     chip.innerHTML = `<b>${st.current || 0}日</b><span>${st.todayDone ? "今日も済み" : "続いています"}</span>`;
     chip.classList.toggle("today-done", Boolean(st.todayDone));
   }
+  const done = current && deriveStatus(current.progress) === "done";
+  slot.hidden = !done;
+  const todayScore = (data.dayScores || []).find((r) => r.date === current?.episode?.date);
+  const dayEl = document.getElementById("day-score");
+  if (dayEl && done && todayScore)
+    dayEl.textContent = `今日の点数は${todayScore.score}点です。`;
+  if (!done) { slot.innerHTML = ""; return; }
   slot.innerHTML = `<section class="stats-card" aria-label="記録">
     <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
     <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
     ${ratingChartHtml(data.ratings || [])}
-    ${ratingChartHtml((data.retellScores || []).map((r) => ({ ...r, pct: r.score })),
-      "声に出した点数", "声に出して録音すると、ここに点数の線が出ます。")}
+    ${ratingChartHtml((data.dayScores || []).map((r) => ({ ...r, pct: r.score })),
+      "今日の点数", "声に出して問題を確かめると、ここに点数の線が出ます。")}
+    <p class="stats-sub" lang="zh">今日分 = 复述 50% + 结构题 30% + AI 批改 20%（AI 每错一处扣 20 分；缺的部分不计、按剩余权重折算）。</p>
     ${data.skipCount ? `<p class="stats-sub">声に出すのをスキップした回：${data.skipCount}回</p>` : ""}
     ${correctionsStatsHtml(data.corrections)}
     ${(data.recordings || []).length ? `<details class="stats-rec-fold"><summary>録音を聞き比べる（${data.recordings.length}件）</summary>
@@ -1210,7 +1290,7 @@ function aiCheckResultHtml(r) {
     ${errors ? `<ul class="ai-err-list">${errors}</ul>` : ""}
     ${r.corrected ? `<p class="frame-label">直した文</p><p class="frame-orig jp">${esc(r.corrected)}</p>` : ""}
     ${r.comment ? `<p class="ai-check-comment" lang="zh">${esc(r.comment)}</p>` : ""}
-    ${r.saved ? `<p class="hint">間違い${r.saved}件を記録しました。左の記録と「言葉」の画面で見られます。</p>` : ""}`;
+    ${r.saved ? `<p class="hint">間違い${r.saved}件を記録しました。記録カードと「記録」の言葉で見られます。</p>` : ""}`;
 }
 // getPayload: () => ({date,kind,text,task,frameText}) か {hint:"先に…"} を返す
 function bindAiCheck(id, getPayload) {
@@ -1817,8 +1897,7 @@ function collectProgress() {
   const shadows = [...document.querySelectorAll(".shadow")];
   if (shadows.length) p.shadowing = shadows.map((el) => el.checked);
   // 止まった言葉槽位は廃止（メモ窓に一本化）。既存の missedWordsText はそのまま残す。
-  const statusOn = document.querySelector("[data-status].on");
-  if (statusOn) p.status = statusOn.dataset.status;
+  p.status = deriveStatus(p); // 完了は自動判定（手動ボタン廃止）
   const notesEl = document.getElementById("notes");
   if (notesEl) p.notes = notesEl.value;
   return p;
@@ -2087,17 +2166,6 @@ function bindEpisodeEvents() {
       setTimeout(loadStatsEntry, 900); // 保存が終わってから線を引き直す
     };
   });
-  document.querySelectorAll("[data-status]").forEach((b) => {
-    b.onclick = () => {
-      if (b.dataset.status === "done" &&
-          !retellGateOk(current.progress, current.recording?.durationSec)) {
-        showToast("先にステップ2で15秒以上声に出してください（スキップもできます）");
-        goStep(1, "prev");
-        return;
-      }
-      setStatus(b.dataset.status); scheduleSave();
-    };
-  });
   document.querySelectorAll("[data-video-toggle]").forEach((b) => {
     b.onclick = () => setVideoShown(!videoShown);
   });
@@ -2132,14 +2200,6 @@ function bindEpisodeEvents() {
       .map((x) => x.jp).join(" ");
     return { date: current.episode.date, kind: "retell", text, task: prompts };
   });
-  const applyEl = document.getElementById("apply-sentence");
-  if (applyEl) applyEl.oninput = () =>
-    freeDraftSave(current.episode.date, "apply", 0, applyEl.value);
-  bindAiCheck("ai-check-apply", () => ({
-    date: current.episode.date, kind: "apply",
-    text: applyEl?.value || "",
-    task: current.episode.stepPrompts?.apply?.jp || current.episode.applyText || "",
-  }));
   document.querySelectorAll(".free-sentence[data-i]").forEach((el) => {
     el.oninput = () => freeDraftSave(current.episode.date, "frame",
       Number(el.dataset.i), el.value);
@@ -2368,7 +2428,7 @@ function drawReviews() {
 }
 
 
-async function renderCalendar(monthArg) {
+async function renderCalendar(monthArg, inRecords = false) {
   const now = new Date();
   const month = monthArg ||
     `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -2378,7 +2438,7 @@ async function renderCalendar(monthArg) {
     data = await api(`/api/calendar?month=${month}`);
   } catch (err) {
     app.innerHTML = errorState(err, "cal-retry");
-    bindEmptyActions(() => renderCalendar(month));
+    bindEmptyActions(() => renderCalendar(month, inRecords));
     return;
   }
   const [y, m] = month.split("-").map(Number);
@@ -2408,6 +2468,7 @@ async function renderCalendar(monthArg) {
 
   app.innerHTML = `
   <div class="sheet view-in">
+    ${inRecords ? recordsNavHtml("calendar") : ""}
     <div class="calendar-head">
       <button type="button" class="btn ghost" id="cal-prev">前の月</button>
       <h2>${y} 年 ${m} 月</h2>
@@ -2420,8 +2481,9 @@ async function renderCalendar(monthArg) {
     <div id="cal-detail"><p class="hint">日を押すと詳しく見られます。未来の日は、毎朝6時に新しい回が届きます。</p></div>
   </div>`;
 
-  document.getElementById("cal-prev").onclick = () => renderCalendar(fmt(prev));
-  document.getElementById("cal-next").onclick = () => renderCalendar(fmt(next));
+  document.getElementById("cal-prev").onclick = () => renderCalendar(fmt(prev), inRecords);
+  bindRecordsNav();
+  document.getElementById("cal-next").onclick = () => renderCalendar(fmt(next), inRecords);
   app.querySelectorAll(".cell").forEach((btn) => {
     btn.onclick = () => {
       const task = byDate.get(btn.dataset.date);
@@ -2442,19 +2504,21 @@ async function renderCalendar(monthArg) {
   });
 }
 
-async function renderHistory() {
+async function renderHistory(inRecords = false) {
   app.innerHTML = skeletonSheet(5);
   let episodes;
   try {
     ({ episodes } = await api("/api/episodes"));
   } catch (err) {
     app.innerHTML = errorState(err, "hist-retry");
-    bindEmptyActions(renderHistory);
+    bindEmptyActions(() => renderHistory(inRecords));
     return;
   }
   if (!episodes.length) {
-    app.innerHTML = emptyState("≡", "まだ前の回がありません", "今日の回が終わると、ここに記録が残ります。",
+    app.innerHTML = (inRecords ? `<div class="sheet">${recordsNavHtml("history")}</div>` : "") +
+      emptyState("≡", "まだ前の回がありません", "今日の回が終わると、ここに記録が残ります。",
       `<button type="button" class="btn" data-go-today>今日の練習へ</button>`);
+    bindRecordsNav();
     bindEmptyActions(null);
     return;
   }
@@ -2471,6 +2535,7 @@ async function renderHistory() {
   }
   app.innerHTML = `
   <div class="sheet view-in">
+    ${inRecords ? recordsNavHtml("history") : ""}
     <h2>これまでの回</h2>
     <div class="stats">
       <div><b>${episodes.length}</b><span>回の数</span></div>
@@ -2484,16 +2549,19 @@ async function renderHistory() {
         <p class="meta">区間 ${esc(e.segmentLabel)}</p>
       </div>`).join("")}
   </div>`;
+  bindRecordsNav();
   app.querySelectorAll(".open-episode").forEach((btn) => {
     btn.onclick = () => showView("today", btn.dataset.date);
   });
 }
 
-async function renderWords() {
+async function renderWords(inRecords = false) {
   if (!loggedIn) {
-    app.innerHTML = emptyState("あ", "ログインすると自分の記録が見られます", "聞き取れなかった言葉はメールアドレスごとに保存されます。ほかの人には見えません。",
+    app.innerHTML = (inRecords ? `<div class="sheet">${recordsNavHtml("words")}</div>` : "") +
+      emptyState("あ", "ログインすると自分の記録が見られます", "聞き取れなかった言葉はメールアドレスごとに保存されます。ほかの人には見えません。",
       `<button type="button" class="btn" data-go-login>ログイン</button>
        <button type="button" class="btn ghost" data-go-today>先に今日の練習を見る</button>`);
+    bindRecordsNav();
     bindEmptyActions(null);
     return;
   }
@@ -2506,7 +2574,7 @@ async function renderWords() {
     ]);
   } catch (err) {
     app.innerHTML = errorState(err, "words-retry");
-    bindEmptyActions(renderWords);
+    bindEmptyActions(() => renderWords(inRecords));
     return;
   }
   // 边听边记的词已在下のリストにある。止まった言葉と重なる行は出さない
@@ -2516,6 +2584,7 @@ async function renderWords() {
       .map((text) => ({ date: m.date, text })));
   app.innerHTML = `
   <div class="sheet view-in">
+    ${inRecords ? recordsNavHtml("words") : ""}
     <h2>聞き取れなかった言葉</h2>
     <h3 class="section-title">止まった言葉</h3>
     ${missedLines.length ? missedLines.map((w) => `
@@ -2550,6 +2619,7 @@ async function renderWords() {
       }).join("")}`
       : `<div class="empty-inline"><span>まだ記録がありません。自分の文をAIにチェックしてもらうと、間違いがここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
   </div>`;
+  bindRecordsNav();
   app.querySelectorAll(".delete-word").forEach((btn) => {
     btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id), null);
   });

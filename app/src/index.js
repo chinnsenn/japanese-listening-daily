@@ -135,6 +135,54 @@ function parseJsonField(value, fallback) {
   }
 }
 
+
+// Completion is derived, not manually set (2026-12-20): done = listened
+// (blind >= 1) + speaking gate + questions checked + shadowing >= 1.
+// Legacy rows already done with the gate passed stay done.
+function deriveStatus(p) {
+  if (!p) return "not_started";
+  const gate = Boolean(p.retellDone || p.retellSkipped);
+  if (p.status === "done" && gate) return "done";
+  const shadow = Array.isArray(p.shadowing) && p.shadowing.some(Boolean);
+  if (gate && (p.blindDone || 0) >= 1 && p.score !== null &&
+      p.score !== undefined && shadow) return "done";
+  const active = (p.blindDone || 0) > 0 || gate ||
+    (p.score !== null && p.score !== undefined) ||
+    (p.firstListenPct !== null && p.firstListenPct !== undefined) ||
+    (p.retellScore !== null && p.retellScore !== undefined) || shadow ||
+    (Array.isArray(p.answers) && p.answers.some((a) => a !== null && a !== undefined));
+  return active ? "in_progress" : "not_started";
+}
+// 今日の点数：retell 50 + questions 30 + AI check 20 (each AI error -20,
+// floor 0). Missing parts are dropped and weights renormalized; null if
+// nothing is available yet. Mirrors computeDayScore in public/app.js.
+function computeDayScore(o) {
+  const parts = [];
+  if (o && o.retellScore !== null && o.retellScore !== undefined)
+    parts.push([50, Math.max(0, Math.min(100, Number(o.retellScore) || 0))]);
+  if (o && o.questionScore !== null && o.questionScore !== undefined &&
+      Number(o.questionTotal) > 0)
+    parts.push([30, Math.max(0, Math.min(100,
+      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100))]);
+  if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
+    parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
+  if (!parts.length) return null;
+  const w = parts.reduce((a, x) => a + x[0], 0);
+  return Math.round(parts.reduce((a, x) => a + x[0] * x[1], 0) / w);
+}
+function progressForStatus(row) {
+  if (!row) return null;
+  return {
+    status: row.status, blindDone: row.p_blind_done ?? row.blind_done ?? 0,
+    score: row.p_score ?? row.score ?? null,
+    firstListenPct: row.p_first_listen_pct ?? row.first_listen_pct ?? null,
+    retellScore: row.p_retell_score ?? row.retell_score ?? null,
+    retellDone: Boolean(row.p_retell_done ?? row.retell_done),
+    retellSkipped: Boolean(row.p_retell_skipped ?? row.retell_skipped),
+    shadowing: parseJsonField(row.p_shadowing_json ?? row.shadowing_json, []),
+    answers: parseJsonField(row.answers_json, []),
+  };
+}
 function episodeSummary(row) {
   return {
     date: row.date,
@@ -146,7 +194,7 @@ function episodeSummary(row) {
     segmentStartSec: row.segment_start_sec,
     segmentEndSec: row.segment_end_sec,
     segmentLabel: row.segment_label,
-    status: row.status || "not_started",
+    status: deriveStatus(progressForStatus(row)),
   };
 }
 
@@ -234,7 +282,7 @@ function progressView(row) {
     retellTranscript: row.retell_transcript || "",
     retellDone: Boolean(row.retell_done),
     retellSkipped: Boolean(row.retell_skipped),
-    status: row.status,
+    status: deriveStatus(progressForStatus(row)),
     notes: row.notes || "",
     updatedAt: row.updated_at,
   };
@@ -497,7 +545,11 @@ async function correctionsSummary(env, email, limit = 50) {
 
 async function getEpisodeRow(env, date, email = "") {
   return env.DB.prepare(
-    `SELECT e.*, p.status AS status FROM episodes e
+    `SELECT e.*, p.status AS status, p.blind_done AS p_blind_done,
+       p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
+       p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
+       p.retell_skipped AS p_retell_skipped,
+       p.shadowing_json AS p_shadowing_json FROM episodes e
      LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
      WHERE e.date = ?`,
   ).bind(email || "", date).first();
@@ -578,7 +630,11 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/episodes" && method === "GET") {
     const { results } = await env.DB.prepare(
-      `SELECT e.*, p.status AS status FROM episodes e
+      `SELECT e.*, p.status AS status, p.blind_done AS p_blind_done,
+       p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
+       p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
+       p.retell_skipped AS p_retell_skipped,
+       p.shadowing_json AS p_shadowing_json FROM episodes e
        LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
        ORDER BY e.date DESC`,
     ).bind(email || "").all();
@@ -591,7 +647,11 @@ async function handleApi(request, env, url) {
   if (path === "/api/episodes/latest" && method === "GET") {
     const today = jstToday();
     const row = await env.DB.prepare(
-      `SELECT e.*, p.status AS status FROM episodes e
+      `SELECT e.*, p.status AS status, p.blind_done AS p_blind_done,
+       p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
+       p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
+       p.retell_skipped AS p_retell_skipped,
+       p.shadowing_json AS p_shadowing_json FROM episodes e
        LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
        ORDER BY (e.date > ?) ASC, ABS(julianday(e.date) - julianday(?)) ASC
        LIMIT 1`,
@@ -611,7 +671,11 @@ async function handleApi(request, env, url) {
     const month = url.searchParams.get("month") || "";
     if (!MONTH_RE.test(month)) return error("monthはYYYY-MMの形で書いてください。");
     const { results } = await env.DB.prepare(
-      `SELECT e.*, p.status AS status FROM episodes e
+      `SELECT e.*, p.status AS status, p.blind_done AS p_blind_done,
+       p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
+       p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
+       p.retell_skipped AS p_retell_skipped,
+       p.shadowing_json AS p_shadowing_json FROM episodes e
        LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
        WHERE substr(e.date, 1, 7) = ? ORDER BY e.date ASC`,
     ).bind(email || "", month).all();
@@ -646,6 +710,31 @@ async function handleApi(request, env, url) {
          AND (p.retell_score IS NOT NULL OR p.retell_skipped = 1)
        ORDER BY e.date ASC`,
     ).bind(email).all();
+    const { results: dayRows } = await env.DB.prepare(
+      `SELECT e.date AS date, e.issue_no AS issue_no,
+              e.questions_json AS questions_json, p.score AS score,
+              p.retell_score AS retell_score
+       FROM progress p JOIN episodes e ON e.id = p.episode_id
+       WHERE p.user_email = ?
+         AND (p.retell_score IS NOT NULL OR p.score IS NOT NULL)
+       ORDER BY e.date ASC`,
+    ).bind(email).all();
+    const { results: aiCounts } = await env.DB.prepare(
+      `SELECT e.date AS date, COUNT(*) AS n FROM ai_corrections c
+       JOIN episodes e ON e.id = c.episode_id
+       WHERE c.user_email = ? GROUP BY c.episode_id`,
+    ).bind(email).all();
+    const aiByDate = new Map(aiCounts.map((r) => [r.date, r.n]));
+    const dayScores = dayRows.map((r) => {
+      const total = parseJsonField(r.questions_json, []).length;
+      const score = computeDayScore({
+        retellScore: r.retell_score, questionScore: r.score,
+        questionTotal: total,
+        aiErrorCount: aiByDate.has(r.date) ? aiByDate.get(r.date) : null,
+      });
+      return score === null ? null
+        : { date: r.date, issueNo: r.issue_no, score };
+    }).filter(Boolean);
     const { results: eps } = await env.DB.prepare(
       "SELECT date, issue_no, title FROM episodes ORDER BY date ASC").all();
     const epByDate = new Map(eps.map((e) => [e.date, e]));
@@ -680,6 +769,7 @@ async function handleApi(request, env, url) {
           r.retell_score !== undefined)
         .map((r) => ({ date: r.date, issueNo: r.issue_no, score: r.retell_score })),
       skipCount: retell.filter((r) => r.retell_skipped).length,
+      dayScores,
       recordings,
       corrections: await correctionsSummary(env, email, 5),
     });
@@ -711,9 +801,8 @@ async function handleApi(request, env, url) {
     if (!body) return error("リクエストの内容がJSONではありません。");
     const row = await getEpisodeRow(env, progressMatch[1], email);
     if (!row) return error("この日は、まだ練習がありません。", 404);
-    const status = ["not_started", "in_progress", "done"].includes(body.status)
-      ? body.status
-      : "in_progress";
+    // Manual status is retired: completion is derived below from the
+    // five steps + speaking gate. body.status is ignored.
     const answers = Array.isArray(body.answers) ? body.answers.slice(0, 20) : [];
     const shadowing = Array.isArray(body.shadowing)
       ? [0, 1, 2].map((i) => Boolean(body.shadowing[i]))
@@ -732,10 +821,14 @@ async function handleApi(request, env, url) {
       : Math.max(0, Math.min(100, Math.round(Number(body.retellScore) || 0)));
     const retellDone = body.retellDone ? 1 : 0;
     const retellSkipped = body.retellSkipped ? 1 : 0;
-    // Speaking gate: an episode cannot be marked done until the user has
-    // spoken (>=15s recording) or explicitly skipped for the day.
-    const gatedStatus = status === "done" && !retellDone && !retellSkipped
-      ? "in_progress" : status;
+    const existing = await env.DB.prepare(
+      "SELECT * FROM progress WHERE episode_id = ? AND user_email = ?")
+      .bind(row.id, email).first();
+    const gatedStatus = deriveStatus({
+      status: existing?.status, blindDone, score, firstListenPct,
+      retellScore, retellDone: Boolean(retellDone),
+      retellSkipped: Boolean(retellSkipped), shadowing, answers,
+    });
     await env.DB.prepare(
       `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
          shadowing_json, missed_words_text, status, notes, first_listen_pct,

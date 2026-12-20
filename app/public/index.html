@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=48">
+<link rel="stylesheet" href="/styles.css?v=49">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -32,9 +32,7 @@
   <nav class="views" aria-label="画面の切り替え">
     <button type="button" data-view="today" class="tab on">今日の練習</button>
     <button type="button" data-view="review" class="tab">復習</button>
-    <button type="button" data-view="calendar" class="tab">カレンダー</button>
-    <button type="button" data-view="history" class="tab">これまでの回</button>
-    <button type="button" data-view="words" class="tab">聞き取れなかった言葉</button>
+    <button type="button" data-view="records" class="tab">記録</button>
   </nav>
   <span class="segmented" role="group" aria-label="表示"><button type="button" data-theme-choice="light">ライト</button><button type="button" data-theme-choice="dark">ダーク</button></span>
   <button type="button" class="theme-toggle" id="theme-toggle" aria-label="表示を切り替える">◐</button>
@@ -115,9 +113,7 @@
 <nav class="tabbar" aria-label="画面の切り替え">
   <button type="button" data-view="today" class="tab on"><span class="glyph">◎</span>今日</button>
   <button type="button" data-view="review" class="tab"><span class="glyph">復</span>復習</button>
-  <button type="button" data-view="calendar" class="tab"><span class="glyph">▦</span>カレンダー</button>
-  <button type="button" data-view="history" class="tab"><span class="glyph">≡</span>これまで</button>
-  <button type="button" data-view="words" class="tab"><span class="glyph">あ</span>言葉</button>
+  <button type="button" data-view="records" class="tab"><span class="glyph">▦</span>記録</button>
 </nav>
 <div class="ai-scrim" id="ai-scrim" hidden></div>
 <div class="ai-panel" id="ai-panel" hidden role="dialog" aria-modal="true" aria-label="AIに聞く">
@@ -182,6 +178,6 @@
   </div>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=48"></script>
+<script src="/app.js?v=49"></script>
 </body>
 </html>
