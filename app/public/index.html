@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=39">
+<link rel="stylesheet" href="/styles.css?v=40">
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
@@ -78,13 +78,32 @@
     <span class="pb-spacer"></span>
     <button type="button" class="pb-btn pb-rate" id="pb-rate" aria-label="再生の速さ：1倍。押すと変わります" title="押すと速さが変わります">1×</button>
   </div>
-  <form class="pb-quick" id="pb-quick-form">
-    <input type="text" id="pb-quick-input" class="jp" autocomplete="off"
-      placeholder="聞こえた言葉をメモ（書く間止まります・Enterで保存して再開）" aria-label="聞きながら言葉をメモ">
-    <span class="quick-word-at" id="pb-quick-at" aria-live="polite"></span>
-    <button type="submit" class="pb-quick-btn">メモ</button>
-  </form>
 </div></div>
+
+<div class="memo-float" id="memo-float" hidden>
+  <button type="button" class="memo-pill" id="memo-pill" aria-expanded="false" aria-controls="memo-window" aria-label="メモを開く">
+    <span aria-hidden="true">✎</span>メモ<span class="memo-count" id="memo-pill-count" hidden>0</span>
+  </button>
+  <section class="memo-window" id="memo-window" aria-label="聞きながらメモ">
+    <div class="memo-head" id="memo-head" title="ドラッグで動かせます">
+      <span class="memo-grip" aria-hidden="true"></span>
+      <span class="memo-title">聞きながらメモ</span>
+      <span class="memo-count" id="memo-head-count" hidden>0</span>
+      <button type="button" class="memo-min" id="memo-min" aria-label="メモを小さくする" title="小さくする（Esc）"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+    </div>
+    <p class="memo-hint" lang="zh">边听边记：开始打字自动暂停，回车保存后继续播放。自动带时间，记下的词会出现在第5步。</p>
+    <form class="memo-form" id="memo-form">
+      <div class="memo-row">
+        <input type="text" id="memo-input" class="jp" autocomplete="off"
+          placeholder="聞こえたまま書いて、Enter" aria-label="聞きながら言葉をメモ">
+        <span class="quick-word-at" id="memo-at" aria-live="polite"></span>
+        <button type="submit" class="btn memo-submit" id="memo-submit">メモする</button>
+      </div>
+      <p class="memo-login" id="memo-login" hidden>ログインするとメモできます。<button type="button" class="memo-login-btn" id="memo-login-btn">ログイン</button></p>
+      <div class="quick-chips" id="quick-chips"></div>
+    </form>
+  </section>
+</div>
 
 <footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
   <button type="button" class="dock-replay" id="dock-replay" aria-label="区間のはじめから聞く">↺</button>
@@ -151,6 +170,6 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=39"></script>
+<script src="/app.js?v=40"></script>
 </body>
 </html>

@@ -154,6 +154,21 @@ function dedupeMissedWords(missedWordsText, uncertainWords) {
     .map((x) => x.trim()).filter(Boolean)
     .filter((x) => !known.has(x) && !seen.has(x) && seen.add(x));
 }
+// 浮动メモ窓：位置は画面内に収める（ドラッグ・リサイズ・保存位置の復元で共用）。
+function clampMemoPos(x, y, w, h, vw, vh, pad = 8) {
+  const maxX = Math.max(pad, vw - w - pad);
+  const maxY = Math.max(pad, vh - h - pad);
+  return {
+    x: Math.min(maxX, Math.max(pad, Number(x) || pad)),
+    y: Math.min(maxY, Math.max(pad, Number(y) || pad)),
+  };
+}
+// 既定の開閉：保存した選択があればそれを、なければスマホは薬丸・デスクトップは窓。
+function memoDefaultCollapsed(saved, isMobile) {
+  if (saved === "1") return true;
+  if (saved === "0") return false;
+  return Boolean(isMobile);
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -163,7 +178,7 @@ const playerbar = document.getElementById("playerbar");
 let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
 let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null, pendingLine = null;
 let pbEnded = false, pbAutoSeekAt = 0; // 終了闩と自動seek冷却（qoe洪水防止） // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
-let memoPendingResume = false; // 速メモで止めた再生を、保存／取消で再開するか（2つのメモ欄で共有）
+let memoPendingResume = false; // 速メモで止めた再生を、保存／取消で再開するか
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
 function pbSeek(t, play) {
@@ -707,6 +722,7 @@ function showView(view, arg) {
   document.querySelectorAll(".tab").forEach((t) =>
     t.classList.toggle("on", t.dataset.view === view));
   bottombar.hidden = view !== "today";
+  if (view !== "today") hideMemoFloat();
   if (view !== "today" && view !== "review") {
     // 操作できない画面では止めて隠す（iframe 自体は常驻したまま）
     try { ytPlayer?.pauseVideo?.(); } catch {}
@@ -851,11 +867,13 @@ async function renderEpisode(date) {
   try {
     data = await loadEpisode(date);
   } catch (err) {
+    hideMemoFloat();
     app.innerHTML = errorState(err, "ep-retry");
     bindEmptyActions(() => renderEpisode(date));
     return;
   }
   if (!data) {
+    hideMemoFloat();
     app.innerHTML = emptyState("◎", "まだ練習がありません", "毎朝6時に新しい回が届きます。明日また来てください。",
       `<button type="button" class="btn ghost" data-go-today>更新する</button>`);
     bindEmptyActions(null);
@@ -944,17 +962,7 @@ async function renderEpisode(date) {
           </div>
         </div>
         <p class="lede lede-sm">3回聞きます。1回目は止めないで、全体の話と文の形だけ聞いてください。2回目は下の3つのカードの合図を聞いてください。3回目は止まったところだけ、下のプレーヤーのABボタンで聞き直してください。字幕はまだ見ないでください。分からなかったら、そのまま次へ進んでください。書き取りはしません。</p>
-        <form class="quick-word" id="quick-word-form">
-          <label class="quick-word-label" for="quick-word-input">聞きながらメモ<span class="hint" lang="zh">边听边记：开始打字会自动暂停，回车保存后继续播放，Esc 取消也继续。自动带上时间，记下的词会出现在第5步。</span></label>
-          <div class="quick-word-row">
-            <input type="text" id="quick-word-input" class="jp" autocomplete="off"
-              placeholder="聞こえたまま書いて、Enter" ${dis}>
-            <span class="quick-word-at" id="quick-word-at" aria-live="polite"></span>
-            <button type="submit" class="btn" ${dis}>メモする</button>
-          </div>
-          ${loggedIn ? "" : `<p class="hint">ログインするとメモできます。</p>`}
-          <div class="quick-chips" id="quick-chips"></div>
-        </form>
+        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉は、画面のメモ窓に書いてください。書く間、音声は止まります。</p>
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
@@ -1086,7 +1094,7 @@ async function renderEpisode(date) {
             <input type="text" class="missed-slot" value="${esc(w)}" placeholder="聞こえたまま書いてください" ${dis}></div>`).join("")}
         </div>
         <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
-        <p class="hint">ステップ1で聞きながらメモした言葉は、時間と一緒にここに出ます。時間を押すと、その場所からもう一度聞けます。ここでも追加できます。漢字が分からなければ、ひらがなで大丈夫です。AIに聞くボタンで意味を聞けます。チャットで知らせてくれれば、解説もここに書きます。</p>
+        <p class="hint">メモ窓で聞きながらメモした言葉は、時間と一緒にここに出ます。時間を押すと、その場所からもう一度聞けます。ここでも追加できます。漢字が分からなければ、ひらがなで大丈夫です。AIに聞くボタンで意味を聞けます。チャットで知らせてくれれば、解説もここに書きます。</p>
         <div id="uncertain-list"></div>
         ${loggedIn ? `
         <form class="inline-form" id="uncertain-form">
@@ -1119,8 +1127,7 @@ async function renderEpisode(date) {
   renderQuestions();
   renderUncertain();
   renderQuickChips();
-  bindQuickWordForm("quick-word-form", "quick-word-input", "quick-word-at");
-  bindQuickWordForm("pb-quick-form", "pb-quick-input", "pb-quick-at");
+  showMemoFloat();
   bindEpisodeEvents();
   setupPlayer(ep);
   goStep(0);
@@ -1329,7 +1336,7 @@ function renderUncertain() {
   // 削除待ち（取り消し猶予中）の言葉は再描画でも出さない
   const visible = current.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id));
   if (!visible.length) {
-    list.innerHTML = `<div class="empty-inline"><span>まだ記録がありません。ステップ1で聞きながらメモすると、ここに残ります。</span></div>`;
+    list.innerHTML = `<div class="empty-inline"><span>まだ記録がありません。メモ窓で聞きながらメモすると、ここに残ります。</span></div>`;
     return;
   }
   list.innerHTML = visible.map((w) => `
@@ -1407,7 +1414,7 @@ function renderUncertain() {
   });
 }
 
-// ---- 边听边记：ステップ1とプレーヤーの速メモ ----
+// ---- 边听边记：浮动メモ窓（macOS便签式、練習ページ常駐） ----
 // 入力を始めた瞬間の再生位置を凍結し、再生を止める（打字が間に合わないため）。
 // Enterで保存できたら再開、Escで取消しても再開。止める前に再生していなければ再開しない。
 // 記した言葉はステップ5の同じ一覧に出る。
@@ -1452,53 +1459,194 @@ async function addQuickWord(heardText, atSec) {
 
 function renderQuickChips() {
   const box = document.getElementById("quick-chips");
-  if (!box || !current) return;
-  const words = current.uncertainWords
-    .filter((w) => !pendingWordDeletes.has(w.id));
+  const words = current
+    ? current.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id))
+    : [];
+  // 薬丸と窓の見出しに件数（0件は隠す。レイアウトは固定幅でずれない）
+  for (const id of ["memo-pill-count", "memo-head-count"]) {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = String(words.length); el.hidden = !words.length; }
+  }
+  const input = document.getElementById("memo-input");
+  const submit = document.getElementById("memo-submit");
+  const loginNote = document.getElementById("memo-login");
+  if (input) input.disabled = !loggedIn;
+  if (submit) submit.disabled = !loggedIn;
+  if (loginNote) loginNote.hidden = loggedIn;
+  if (!box) return;
   box.innerHTML = words.length
     ? `<span class="quick-chips-label">メモした言葉（ステップ5にも出ます）</span>` +
       words.map((w) => `<span class="quick-chip"><span class="jp">${esc(w.heardText)}</span>${wordStampHtml(w)}</span>`).join("")
     : "";
 }
 
-function bindQuickWordForm(formId, inputId, atId) {
-  const form = document.getElementById(formId);
-  if (!form || form.dataset.bound) return;
-  form.dataset.bound = "1";
-  const input = document.getElementById(inputId);
-  const atEl = document.getElementById(atId);
-  let frozenAt = null;
-  let suppressFocusOnce = false; // 保存後に戻すフォーカスで次の言葉の時刻を凍結しない
+// ---- 浮动メモ窓の開閉・ドラッグ・位置記憶 ----
+// デスクトップは便签窓、スマホは既定で薬丸（タップで展開）。
+// 位置と開閉は localStorage に残す。AIパネル(z60)・右键メニュー(z80)より下(z40)。
+let memoCollapsed = memoDefaultCollapsed(
+  (() => { try { return localStorage.getItem("jld-memo-collapsed"); } catch { return null; } })(),
+  window.matchMedia("(max-width: 880px)").matches);
+let memoPos = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem("jld-memo-pos") || "null");
+    return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? v : null;
+  } catch { return null; }
+})();
+let memoFrozenAt = null; // 書き始めた瞬間の再生位置（窓を閉じても下書きと一緒に残す）
+let memoEpisodeDate = null; // 回が変わったら下書きと凍結時刻は捨てる
+
+function memoFloatEl() { return document.getElementById("memo-float"); }
+
+function applyMemoPos() {
+  const el = memoFloatEl();
+  if (!el || el.hidden || !memoPos) return;
+  const r = el.getBoundingClientRect();
+  memoPos = clampMemoPos(memoPos.x, memoPos.y, r.width, r.height,
+    window.innerWidth, window.innerHeight);
+  el.style.left = `${memoPos.x}px`;
+  el.style.top = `${memoPos.y}px`;
+  el.style.right = "auto";
+  el.style.bottom = "auto";
+}
+
+function setMemoCollapsed(collapsed, { focus = false, save = true } = {}) {
+  const el = memoFloatEl();
+  if (!el) return;
+  const was = memoCollapsed;
+  memoCollapsed = collapsed;
+  el.classList.toggle("collapsed", collapsed);
+  document.getElementById("memo-pill")
+    ?.setAttribute("aria-expanded", String(!collapsed));
+  if (save) {
+    try { localStorage.setItem("jld-memo-collapsed", collapsed ? "1" : "0"); } catch {}
+  }
+  if (collapsed && !was) {
+    // 閉じる＝書きかけを取消して再生を戻す（下書きと凍結時刻は残す）
+    memoFinishTyping("cancel");
+    if (focus) document.getElementById("memo-pill")?.focus({ preventScroll: true });
+  }
+  applyMemoPos(); // 開閉で大きさが変わるので画面内に収め直す
+  if (!collapsed && focus)
+    document.getElementById("memo-input")?.focus({ preventScroll: true });
+}
+
+function showMemoFloat() {
+  const el = memoFloatEl();
+  if (!el) return;
+  if (memoEpisodeDate !== current?.episode?.date) {
+    memoEpisodeDate = current?.episode?.date || null;
+    memoFrozenAt = null;
+    const input = document.getElementById("memo-input");
+    if (input) input.value = "";
+    const atEl = document.getElementById("memo-at");
+    if (atEl) atEl.textContent = "";
+  }
+  el.hidden = false;
+  setMemoCollapsed(memoCollapsed, { save: false });
+  renderQuickChips();
+}
+
+function hideMemoFloat() {
+  const el = memoFloatEl();
+  if (!el || el.hidden) return;
+  memoFinishTyping("cancel"); // 止めたまま画面を離れない
+  el.hidden = true;
+}
+
+// ドラッグ：見出しと薬丸。4px未満はクリック扱い（薬丸のタップ展開を誤爆させない）。
+function bindMemoDrag(handle, { onTap } = {}) {
+  if (!handle) return;
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest("button, input") && handle.id === "memo-head") return;
+    const el = memoFloatEl();
+    const r = el.getBoundingClientRect();
+    const startX = e.clientX, startY = e.clientY;
+    const origX = r.left, origY = r.top;
+    let dragging = false;
+    handle.setPointerCapture?.(e.pointerId);
+    const move = (ev) => {
+      const dx = ev.clientX - startX, dy = ev.clientY - startY;
+      if (!dragging && Math.hypot(dx, dy) < 5) return;
+      dragging = true;
+      el.classList.add("dragging");
+      memoPos = clampMemoPos(origX + dx, origY + dy, r.width, r.height,
+        window.innerWidth, window.innerHeight);
+      el.style.left = `${memoPos.x}px`;
+      el.style.top = `${memoPos.y}px`;
+      el.style.right = "auto";
+      el.style.bottom = "auto";
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      el.classList.remove("dragging");
+      if (dragging) {
+        try { localStorage.setItem("jld-memo-pos", JSON.stringify(memoPos)); } catch {}
+      } else if (onTap) onTap();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  });
+}
+
+function initMemoFloat() {
+  const el = memoFloatEl();
+  if (!el || el.dataset.bound) return;
+  el.dataset.bound = "1";
+  bindMemoDrag(document.getElementById("memo-head"));
+  bindMemoDrag(document.getElementById("memo-pill"),
+    { onTap: () => setMemoCollapsed(false, { focus: true }) });
+  document.getElementById("memo-min").onclick =
+    () => setMemoCollapsed(true, { focus: true });
+  document.getElementById("memo-login-btn").onclick =
+    () => { location.href = "/api/login"; };
+  // Esc：入力欄で文字があれば取消（下のフォーム側）、なければ窓を閉じる
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+    const input = document.getElementById("memo-input");
+    if (document.activeElement === input && input.value) return; // フォーム側で取消
+    e.preventDefault();
+    setMemoCollapsed(true, { focus: true });
+  });
+  window.addEventListener("resize", applyMemoPos);
+  bindMemoForm();
+}
+
+function bindMemoForm() {
+  const form = document.getElementById("memo-form");
+  const input = document.getElementById("memo-input");
+  const atEl = document.getElementById("memo-at");
   const clearFrozen = () => {
-    frozenAt = null;
+    memoFrozenAt = null;
     if (atEl) atEl.textContent = "";
   };
-  // 時刻を凍結してから止める（凍結時刻＝書き始めた瞬間の位置）。
-  const freezeAndPause = (event) => {
-    if (event?.type === "focus" && suppressFocusOnce) {
-      suppressFocusOnce = false;
-      return;
-    }
-    if (frozenAt === null && current?.episode)
-      frozenAt = captureAtSec(pbNow(), segStart, segEnd);
-    if (atEl) atEl.textContent = frozenAt === null ? ""
-      : fmtClock(Math.max(0, frozenAt - segStart));
-    memoPauseForTyping();
+  const showFrozen = () => {
+    if (atEl) atEl.textContent = memoFrozenAt === null ? ""
+      : fmtClock(Math.max(0, memoFrozenAt - segStart));
   };
-  input.addEventListener("focus", freezeAndPause);
-  input.addEventListener("input", freezeAndPause);
+  // 書き始めたら時刻を凍結して止める（開いただけ・フォーカスだけでは止めない）。
+  input.addEventListener("input", () => {
+    if (!input.value) return;
+    if (memoFrozenAt === null && current?.episode)
+      memoFrozenAt = captureAtSec(pbNow(), segStart, segEnd);
+    showFrozen();
+    memoPauseForTyping();
+  });
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+    if (!input.value) return; // 空なら窓側で閉じる
     event.preventDefault();
     input.value = "";
     clearFrozen();
     memoFinishTyping("cancel");
   });
   input.addEventListener("blur", (event) => {
-    // 再生ボタン等へ移るときは先に再開しない（クリックで二重に止まる）。
+    // 窓の中・再生ボタン等へ移るときは先に再開しない（クリックで二重に止まる）。
     if (event.relatedTarget?.closest?.(
-      "#pb-play, #hero-play, .tstamp, #quick-word-input, #pb-quick-input, button[type='submit']"))
-      return;
+      "#memo-float, #pb-play, #hero-play, .tstamp")) return;
     // 空のまま離れたら取消扱い（止めたままにしない）。文字があれば止めたまま。
     if (!input.value.trim()) { clearFrozen(); memoFinishTyping("cancel"); }
   });
@@ -1509,19 +1657,22 @@ function bindQuickWordForm(formId, inputId, atId) {
       memoFinishTyping("cancel");
       return;
     }
-    const atSec = frozenAt ?? (current?.episode
+    const atSec = memoFrozenAt ?? (current?.episode
       ? captureAtSec(pbNow(), segStart, segEnd) : null);
     if (await addQuickWord(input.value, atSec)) {
       input.value = "";
       clearFrozen();
       memoFinishTyping("done"); // 止める前に再生していたら再開
-      if (document.activeElement !== input) suppressFocusOnce = true;
-      input.focus(); // 続けて次の言葉をメモできる（書き始めるとまた止まる）
+      // スマホは保存したら薬丸に戻って画面を空ける。デスクトップは便签のまま。
+      if (window.matchMedia("(max-width: 880px)").matches)
+        setMemoCollapsed(true, { focus: true });
+      else input.focus({ preventScroll: true }); // 続けて次の言葉をメモできる
     } else {
       memoFinishTyping("fail"); // 保存失敗：止めたまま再試行できる
     }
   };
 }
+initMemoFloat();
 
 async function askAiAboutWord(w) {
   const where = typeof w.atSec === "number"

@@ -1391,8 +1391,10 @@ test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition",
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { captureAtSec, dedupeMissedWords, memoPauseTransition } = new Function(
-    `${block}; return { captureAtSec, dedupeMissedWords, memoPauseTransition };`)();
+  const { captureAtSec, dedupeMissedWords, memoPauseTransition,
+    clampMemoPos, memoDefaultCollapsed } = new Function(
+    `${block}; return { captureAtSec, dedupeMissedWords, memoPauseTransition,
+      clampMemoPos, memoDefaultCollapsed };`)();
   assert.equal(captureAtSec(321.6, 295, 410), 322);
   assert.equal(captureAtSec(100, 295, 410), 295);  // before segment
   assert.equal(captureAtSec(999, 295, 410), 410);  // after segment
@@ -1423,4 +1425,32 @@ test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition",
     { pendingResume: false, pause: false, resume: false });
   assert.deepEqual(memoPauseTransition(true, { type: "start", playing: false }),
     { pendingResume: true, pause: false, resume: false });
+  // 浮动メモ窓：位置钳制在视口内（pad 8），窗口比视口大时贴 pad
+  assert.deepEqual(clampMemoPos(100, 120, 324, 300, 1280, 800), { x: 100, y: 120 });
+  assert.deepEqual(clampMemoPos(-50, 9999, 324, 300, 1280, 800),
+    { x: 8, y: 492 });
+  assert.deepEqual(clampMemoPos(500, 500, 400, 900, 360, 640), { x: 8, y: 8 });
+  assert.deepEqual(clampMemoPos(NaN, undefined, 100, 100, 800, 600), { x: 8, y: 8 });
+  // 默认开闭：保存选择优先；无保存时手机收起、桌面展开
+  assert.equal(memoDefaultCollapsed(null, true), true);
+  assert.equal(memoDefaultCollapsed(null, false), false);
+  assert.equal(memoDefaultCollapsed("0", true), false);
+  assert.equal(memoDefaultCollapsed("1", false), true);
+});
+
+test("floating memo: single entry, below AI panel and context menu", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  // 旧两入口已撤，只剩悬浮窗一个输入
+  assert.ok(!html.includes("pb-quick") && !js.includes("quick-word-form"));
+  assert.equal((html.match(/id="memo-input"/g) || []).length, 1);
+  assert.ok(html.includes('id="memo-float"') && html.includes('id="memo-pill"'));
+  // 层级：memo z40 < AI scrim/panel z59/60 < 右键菜单 z80
+  assert.match(css, /\.memo-float\{[^}]*z-index:40/);
+  assert.match(css, /\.ai-panel\{[^}]*z-index:60/);
+  assert.match(css, /\.ctx-menu\{[^}]*z-index:80/);
+  // 位置与开闭记忆、拖动阈值、Esc 收起都在
+  assert.ok(js.includes("jld-memo-pos") && js.includes("jld-memo-collapsed"));
+  assert.ok(js.includes("bindMemoDrag") && js.includes("setMemoCollapsed(true"));
 });
