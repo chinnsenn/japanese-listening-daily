@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS progress (
   status TEXT NOT NULL DEFAULT 'not_started'
     CHECK (status IN ('not_started', 'in_progress', 'done')),
   notes TEXT NOT NULL DEFAULT '',
+  first_listen_pct INTEGER,
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (episode_id, user_email)
 );

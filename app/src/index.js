@@ -189,6 +189,7 @@ function progressView(row) {
     blindDone: row.blind_done,
     shadowing: parseJsonField(row.shadowing_json, [false, false, false]),
     missedWordsText: row.missed_words_text || "",
+    firstListenPct: row.first_listen_pct ?? null,
     status: row.status,
     notes: row.notes || "",
     updatedAt: row.updated_at,
@@ -224,6 +225,23 @@ function diffDays(a, b) { // a - b in whole days
 }
 function jstToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+}
+// Streak from active JST dates (progress touched that day). Today not yet
+// active does not break the streak until the day ends; a missed day does.
+function computeStreak(dates, today) {
+  const set = new Set(dates.filter((d) => DATE_RE.test(d || "")));
+  const sorted = [...set].sort();
+  let longest = 0, run = 0, prev = null;
+  for (const d of sorted) {
+    run = prev && diffDays(d, prev) === 1 ? run + 1 : 1;
+    longest = Math.max(longest, run);
+    prev = d;
+  }
+  let current = 0;
+  let cursor = set.has(today) ? today : addDays(today, -1);
+  while (set.has(cursor)) { current += 1; cursor = addDays(cursor, -1); }
+  return { current, longest, totalDays: set.size,
+    todayDone: set.has(today), lastDate: sorted.at(-1) || null };
 }
 // Find where a frame's original sentence sits in the timestamped transcript.
 // Only the timestamp leaves the server; transcript text stays owner-only.
@@ -453,6 +471,59 @@ async function handleApi(request, env, url) {
       email ? NO_STORE : PUBLIC_CACHE, { vary: "cookie" });
   }
 
+  // Visible progress: streak, first-listen self-ratings, recording list.
+  // Everything is scoped to the signed-in email; anonymous gets 401.
+  if (path === "/api/stats" && method === "GET") {
+    if (!email) return error("ログインすると記録が見られます。", 401);
+    const todayParam = url.searchParams.get("today") || "";
+    const today = DATE_RE.test(todayParam) ? todayParam : jstToday();
+    const { results: active } = await env.DB.prepare(
+      `SELECT DISTINCT date(datetime(p.updated_at, '+9 hours')) AS d
+       FROM progress p WHERE p.user_email = ?
+         AND (p.status <> 'not_started' OR p.blind_done > 0
+              OR p.score IS NOT NULL OR p.first_listen_pct IS NOT NULL)`,
+    ).bind(email).all();
+    const { results: ratings } = await env.DB.prepare(
+      `SELECT e.date AS date, e.issue_no AS issue_no,
+              p.first_listen_pct AS first_listen_pct
+       FROM progress p JOIN episodes e ON e.id = p.episode_id
+       WHERE p.user_email = ? AND p.first_listen_pct IS NOT NULL
+       ORDER BY e.date ASC`,
+    ).bind(email).all();
+    const { results: eps } = await env.DB.prepare(
+      "SELECT date, issue_no, title FROM episodes ORDER BY date ASC").all();
+    const epByDate = new Map(eps.map((e) => [e.date, e]));
+    const recordings = [];
+    if (env.RECORDINGS) {
+      let cursor;
+      do {
+        const page = await env.RECORDINGS.list(
+          { prefix: `${email}/`, cursor, limit: 100 });
+        for (const obj of page.objects || []) {
+          const date = obj.key.slice(email.length + 1);
+          if (!DATE_RE.test(date)) continue;
+          const ep = epByDate.get(date);
+          recordings.push({
+            date,
+            issueNo: ep?.issue_no ?? null,
+            title: ep?.title || "",
+            durationSec: Number(obj.customMetadata?.durationSec) || null,
+            updatedAt: obj.customMetadata?.updatedAt || null,
+          });
+        }
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+      recordings.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    return json({
+      today,
+      streak: computeStreak(active.map((r) => r.d), today),
+      ratings: ratings.map((r) => ({ date: r.date, issueNo: r.issue_no,
+        pct: r.first_listen_pct })),
+      recordings,
+    });
+  }
+
   if (path === "/api/uncertain-words" && method === "GET") {
     if (!email) return error("ログインすると記録が見られます。", 401);
     const { results } = await env.DB.prepare(
@@ -490,15 +561,20 @@ async function handleApi(request, env, url) {
     const score = body.score === null || body.score === undefined
       ? null
       : Math.max(0, Math.min(100, Number(body.score) || 0));
+    const firstListenPct = body.firstListenPct === null ||
+        body.firstListenPct === undefined
+      ? null
+      : Math.max(0, Math.min(100, Math.round(Number(body.firstListenPct) || 0)));
     await env.DB.prepare(
       `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
-         shadowing_json, missed_words_text, status, notes, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         shadowing_json, missed_words_text, status, notes, first_listen_pct, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(episode_id, user_email) DO UPDATE SET
          answers_json=excluded.answers_json, score=excluded.score,
          blind_done=excluded.blind_done, shadowing_json=excluded.shadowing_json,
          missed_words_text=excluded.missed_words_text, status=excluded.status,
-         notes=excluded.notes, updated_at=datetime('now')`,
+         notes=excluded.notes, first_listen_pct=excluded.first_listen_pct,
+         updated_at=datetime('now')`,
     ).bind(
       row.id,
       email,
@@ -509,6 +585,7 @@ async function handleApi(request, env, url) {
       String(body.missedWordsText || "").slice(0, 2000),
       status,
       String(body.notes || "").slice(0, 2000),
+      firstListenPct,
     ).run();
     return json({ ok: true });
   }

@@ -68,6 +68,33 @@ function makeDb() {
           return { results: uncertain.filter((u) => u.user_email === args[0]).map((u) => ({
             ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
         }
+        if (s.includes("date(datetime(p.updated_at")) {
+          const jst = (ts) => {
+            const d = new Date(String(ts).replace(" ", "T") + "Z");
+            return Number.isNaN(d) ? null
+              : new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+          };
+          const days = new Set([...progress.values()]
+            .filter((p) => p.user_email === args[0] &&
+              (p.status !== "not_started" || p.blind_done > 0 ||
+               p.score !== null && p.score !== undefined ||
+               p.first_listen_pct !== null && p.first_listen_pct !== undefined))
+            .map((p) => jst(p.updated_at)).filter(Boolean));
+          return { results: [...days].map((d) => ({ d })) };
+        }
+        if (s.includes("p.first_listen_pct IS NOT NULL")) {
+          return { results: [...progress.values()]
+            .filter((p) => p.user_email === args[0] &&
+              p.first_listen_pct !== null && p.first_listen_pct !== undefined)
+            .map((p) => { const ep = episodes.find((e) => e.id === p.episode_id);
+              return { date: ep.date, issue_no: ep.issue_no,
+                first_listen_pct: p.first_listen_pct }; })
+            .sort((a, b) => a.date.localeCompare(b.date)) };
+        }
+        if (s.startsWith("SELECT date, issue_no, title FROM episodes")) {
+          return { results: [...episodes].sort((a, b) => a.date.localeCompare(b.date))
+            .map((e) => ({ date: e.date, issue_no: e.issue_no, title: e.title })) };
+        }
         if (s.includes("missed_words_text <> ''")) {
           return { results: [...progress.values()].filter((p) => p.user_email === args[0] && p.missed_words_text)
             .map((p) => ({
@@ -103,10 +130,11 @@ function makeDb() {
         }
         if (s.startsWith("INSERT INTO progress")) {
           const [episode_id, user_email, answers_json, score, blind_done, shadowing_json,
-            missed_words_text, status, notes] = args;
+            missed_words_text, status, notes, first_listen_pct] = args;
           progress.set(`${episode_id}:${user_email}`, { episode_id, user_email,
             answers_json, score, blind_done, shadowing_json, missed_words_text,
-            status, notes, updated_at: "now" });
+            status, notes, first_listen_pct: first_listen_pct ?? null,
+            updated_at: "now" });
           return { meta: {} };
         }
         if (s.startsWith("INSERT INTO reviews")) {
@@ -156,6 +184,12 @@ function makeR2() {
     async get(key) { return store.get(key) || null; },
     async head(key) { return store.get(key) || null; },
     async delete(key) { store.delete(key); },
+    async list({ prefix = "" } = {}) {
+      return { objects: [...store.entries()]
+        .filter(([k]) => k.startsWith(prefix))
+        .map(([key, v]) => ({ key, size: v.size, customMetadata: v.customMetadata })),
+        truncated: false };
+    },
     _store: store,
   };
 }
@@ -869,4 +903,85 @@ test("player: iframe lives in the bar, hidden by clipping, expand is CSS-only", 
   // Expanding only toggles a class; it never touches the player object.
   const toggle = js.match(/function setVideoShown\(on\) \{([\s\S]*?)\n\}/)[1];
   assert.ok(!/ytPlayer|seekTo|playVideo|pauseVideo/.test(toggle));
+});
+
+test("stats: streak, first-listen rating, recordings; per-email isolated", async () => {
+  const e = env();
+  const admin = { authorization: "Bearer test-admin" };
+  for (const [date, issueNo] of [["2026-12-17", 1], ["2026-12-18", 2],
+      ["2026-12-19", 3], ["2026-12-20", 4]]) {
+    const res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+      { ...episodeBody, date, issueNo }, admin), e);
+    assert.equal(res.status, 201);
+  }
+  async function loginCookie(email) {
+    const res = await worker.fetch(req("/api/login",
+      { headers: { "cf-access-authenticated-user-email": email } }), e);
+    return res.headers.get("set-cookie").split(";")[0];
+  }
+  const cookieA = await loginCookie("a@example.com");
+  const cookieB = await loginCookie("b@example.com");
+
+  // Anonymous cannot see anyone's stats.
+  let res = await worker.fetch(req("/api/stats?today=2026-12-20"), e);
+  assert.equal(res.status, 401);
+
+  // A practises 12-17, 12-18, 12-19 (JST), rates first listen, records once.
+  const put = (date, body, cookie) => worker.fetch(
+    jsonReq(`/api/progress/${date}`, "PUT", body, { cookie }), e);
+  await put("2026-12-17", { status: "done", blindDone: 3, firstListenPct: 30 }, cookieA);
+  await put("2026-12-18", { status: "in_progress", blindDone: 1, firstListenPct: 50 }, cookieA);
+  await put("2026-12-19", { status: "done", blindDone: 3, firstListenPct: 140 }, cookieA);
+  // B only touches 12-19, no rating.
+  await put("2026-12-19", { status: "done", blindDone: 3 }, cookieB);
+  // Backdate updated_at (UTC) so JST activity days are 17/18/19 for A, 19 for B.
+  const rows = [...e.DB._state.progress.values()];
+  const setDay = (email, epDate, utc) => {
+    const ep = e.DB._state.episodes.find((x) => x.date === epDate);
+    rows.find((r) => r.user_email === email && r.episode_id === ep.id).updated_at = utc;
+  };
+  setDay("a@example.com", "2026-12-17", "2026-12-17 01:00:00");
+  setDay("a@example.com", "2026-12-18", "2026-12-17 16:00:00"); // JST 12-18 01:00
+  setDay("a@example.com", "2026-12-19", "2026-12-19 01:00:00");
+  setDay("b@example.com", "2026-12-19", "2026-12-19 01:00:00");
+  await e.RECORDINGS.put("a@example.com/2026-12-17", new Uint8Array([1]),
+    { customMetadata: { durationSec: "42", updatedAt: "2026-12-17T01:00:00Z" } });
+  await e.RECORDINGS.put("b@example.com/2026-12-19", new Uint8Array([1]),
+    { customMetadata: { durationSec: "9", updatedAt: "2026-12-19T01:00:00Z" } });
+
+  // 12-20 not yet practised: streak survives until the day ends.
+  res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieA } }), e);
+  assert.equal(res.status, 200);
+  let data = await res.json();
+  assert.deepEqual(data.streak, { current: 3, longest: 3, totalDays: 3,
+    todayDone: false, lastDate: "2026-12-19" });
+  // Rating clamped to 100, ordered by episode date.
+  assert.deepEqual(data.ratings.map((r) => [r.issueNo, r.pct]),
+    [[1, 30], [2, 50], [3, 100]]);
+  assert.deepEqual(data.recordings.map((r) => [r.date, r.issueNo, r.durationSec]),
+    [["2026-12-17", 1, 42]]);
+
+  // A missed day breaks the current streak, longest is kept.
+  res = await worker.fetch(req("/api/stats?today=2026-12-21",
+    { headers: { cookie: cookieA } }), e);
+  data = await res.json();
+  assert.equal(data.streak.current, 0);
+  assert.equal(data.streak.longest, 3);
+
+  // B sees only own numbers: 1 day, no ratings, own recording only.
+  res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieB } }), e);
+  data = await res.json();
+  assert.equal(data.streak.current, 1);
+  assert.deepEqual(data.ratings, []);
+  assert.deepEqual(data.recordings.map((r) => r.date), ["2026-12-19"]);
+
+  // Rating round-trips through episode detail; old rows stay null.
+  res = await worker.fetch(req("/api/episodes/2026-12-18",
+    { headers: { cookie: cookieA } }), e);
+  assert.equal((await res.json()).progress.firstListenPct, 50);
+  res = await worker.fetch(req("/api/episodes/2026-12-19",
+    { headers: { cookie: cookieB } }), e);
+  assert.equal((await res.json()).progress.firstListenPct, null);
 });

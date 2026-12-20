@@ -11,6 +11,7 @@
 - `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
 - `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
 - `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`、`reviews`；后三表带 `user_email`，progress 主键为 `(episode_id, user_email)`，reviews 主键为 `(episode_id, user_email, offset_days)`。
+- `migrations/006-first-listen-pct.sql` — progress 加 `first_listen_pct`（第 1 遍理解自评 0–100，可空；2026-12-20 手动执行到远程 D1）。首页左栏「記録」卡显示连续天数（按 progress 在 JST 的活动日期算：当天没练不算断、隔天没练才断，另显历史最长与总天数）、自评折线、录音列表对比；数据走 `GET /api/stats`，按邮箱隔离，未登录 401。
 - `migrations/004-reviews.sql` — 复习队列表（2026-12-18 已手动执行到远程 D1）。
 - `migrations/001-multi-user.sql` — 单人版升多用户的一次性迁移（已执行，旧记录归站长邮箱）。
 - `migrations/002-transcript-text.sql` — episodes 加 `transcript_text` 列（片段逐字稿，私有）。SQLite 无 ADD COLUMN IF NOT EXISTS，执行前先查 `PRAGMA table_info(episodes)`，列不存在才跑。

@@ -18,6 +18,8 @@
 13. /api/episodes/latest 返回今天或最近一期，首屏一发请求。
 14. YouTube iframe 只在 index.html 播放条内常驻一处，app.js 模板不重建 #player；默认隐藏用裁切（200×113、opacity 0 + clip-path），不用 display:none/visibility:hidden；「動画を表示」只切 class，不碰播放器对象。
 
+15. /api/stats 按邮箱隔离（连续天数/自评/录音只出本人，未登录 401）；连续天数按 progress 的 JST 活动日期算，当天未练不算断、漏一整天才归零，历史最长保留；firstListenPct 夹在 0–100，旧记录为 null。
+
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。
 - OWNER_EMAIL / SESSION_SECRET / ADMIN_TOKEN / AI_* 是 Worker secret，不在仓库；OWNER_EMAIL 写在 wrangler.toml vars 里保 CI 部署不丢。

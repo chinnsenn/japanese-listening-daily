@@ -816,3 +816,22 @@ body.ai-open{overflow:hidden}
 .ctx-need{flex:0 0 auto;font-size:12px;color:var(--muted)}
 .ctx-sep{height:1px;margin:5px 10px;background:color-mix(in srgb,var(--line) 55%,transparent)}
 @media (prefers-reduced-motion:reduce){.ctx-menu{animation:none}}
+
+/* 記録カード（連続日数・自己評価の線・録音一覧） */
+.stats-card{margin-top:24px;padding:16px 18px;border-radius:var(--r-md);background:var(--bg2)}
+.stats-head{display:flex;align-items:baseline;gap:8px;margin:0}
+.stats-head b{font-size:34px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stats-head span{color:var(--muted);font-size:14.5px}
+.stats-sub{margin:4px 0 0;color:var(--muted);font-size:13.5px;line-height:1.55}
+.stats-chart{display:block;width:100%;height:auto;margin-top:12px}
+.stats-grid{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}
+.stats-line{fill:none;stroke:var(--blue);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.stats-dot{fill:var(--blue)}
+.stats-rec-title{margin:16px 0 8px;font-size:14px;font-weight:700}
+.stats-rec{margin:0 0 10px}
+.stats-rec-meta{margin:0 0 4px;color:var(--muted);font-size:13.5px}
+.stats-rec audio{width:100%;height:36px}
+.self-rate{margin-top:22px}
+.self-rate-q{margin:0 0 10px;font-weight:650}
+.self-rate-seg{display:flex;flex-wrap:wrap;border-radius:var(--r-md)}
+.self-rate-seg button{min-height:44px;padding:8px 14px;font-size:14.5px}

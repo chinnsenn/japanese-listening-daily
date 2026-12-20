@@ -586,7 +586,7 @@ function showView(view, arg) {
 
 function defaultProgress() {
   return {
-    answers: [], score: null, blindDone: 0,
+    answers: [], score: null, blindDone: 0, firstListenPct: null,
     shadowing: [false, false, false], missedWordsText: "",
     status: "not_started", notes: "",
   };
@@ -740,6 +740,7 @@ async function renderEpisode(date) {
       </nav>
       <div class="progress"><i id="prog-bar"></i></div>
       <p class="progress-note" id="prog-note">ステップ1 / 5</p>
+      <div id="stats-entry"></div>
       <div id="review-entry"></div>
       <div class="budget">
         <h3>今日の時間の目安</h3>
@@ -775,6 +776,15 @@ async function renderEpisode(date) {
           <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
           <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
         </ul>
+        <div class="self-rate">
+          <p class="self-rate-q">1回目で、どのくらい分かりましたか。</p>
+          <div class="segmented self-rate-seg" role="group" aria-label="1回目の理解">
+            ${[[10, "ほとんど分からない"], [30, "少し"], [50, "半分くらい"], [70, "だいたい"], [90, "ほぼ全部"]]
+              .map(([v, label]) => `<button type="button" data-rate="${v}"
+                class="${p.firstListenPct === v ? "on" : ""}" ${dis}>${label}</button>`).join("")}
+          </div>
+          <p class="hint">正直に付けてください。左の記録に線として残ります。数字が上がるかどうかだけ見てください。</p>
+        </div>
         ${transcriptBlock}
       </section>
 
@@ -904,6 +914,46 @@ async function renderEpisode(date) {
   goStep(0);
   if (current.checked) markAnswers(false);
   loadReviewEntry();
+  loadStatsEntry();
+}
+
+// ---- 記録：連続日数・1回目の自己評価の線・録音の一覧 ----
+function ratingChartHtml(ratings) {
+  if (!ratings.length)
+    return `<p class="stats-sub">1回目の自己評価を付けると、ここに線が出ます。</p>`;
+  const W = 248, H = 84, pad = 8;
+  const x = (i) => ratings.length === 1 ? W / 2
+    : pad + (i * (W - pad * 2)) / (ratings.length - 1);
+  const y = (pct) => H - pad - (Math.max(0, Math.min(100, pct)) / 100) * (H - pad * 2);
+  const pts = ratings.map((r, i) => `${x(i).toFixed(1)},${y(r.pct).toFixed(1)}`).join(" ");
+  const last = ratings[ratings.length - 1];
+  return `<svg class="stats-chart" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="1回目の理解の自己評価。最新は第${last.issueNo}回で${last.pct}%です">
+    <line x1="${pad}" y1="${y(50)}" x2="${W - pad}" y2="${y(50)}" class="stats-grid"/>
+    ${ratings.length > 1 ? `<polyline points="${pts}" class="stats-line"/>` : ""}
+    ${ratings.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(r.pct).toFixed(1)}" r="3.5" class="stats-dot"><title>第${r.issueNo}回 ${r.pct}%</title></circle>`).join("")}
+  </svg>
+  <p class="stats-sub">1回目の理解・最新 第${last.issueNo}回 ${last.pct}%</p>`;
+}
+
+async function loadStatsEntry() {
+  const slot = document.getElementById("stats-entry");
+  if (!slot || !loggedIn) return;
+  let data;
+  try { data = await api(`/api/stats?today=${todayStr()}`); } catch { return; }
+  if (!slot.isConnected) return;
+  const st = data.streak || {};
+  slot.innerHTML = `<section class="stats-card" aria-label="記録">
+    <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
+    <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
+    ${ratingChartHtml(data.ratings || [])}
+    ${(data.recordings || []).length ? `<h3 class="stats-rec-title">録音を聞き比べる</h3>
+      ${[...data.recordings].reverse().map((r) => `<div class="stats-rec">
+        <p class="stats-rec-meta">${r.issueNo ? `第${r.issueNo}回・` : ""}${fmtDate(r.date)}${r.durationSec ? `・${fmtClock(r.durationSec)}` : ""}</p>
+        <audio controls preload="none" src="/api/recordings/${r.date}"></audio>
+      </div>`).join("")}
+      <p class="stats-sub">古い録音と新しい録音を続けて聞くと、違いが分かります。</p>` : ""}
+  </section>`;
 }
 
 function renderQuestions() {
@@ -1135,6 +1185,15 @@ function bindEpisodeEvents() {
     if (el) el.onchange = scheduleSave;
   });
   document.querySelectorAll(".shadow").forEach((el) => { el.onchange = scheduleSave; });
+  document.querySelectorAll("[data-rate]").forEach((b) => {
+    b.onclick = () => {
+      current.progress.firstListenPct = Number(b.dataset.rate);
+      document.querySelectorAll("[data-rate]").forEach((x) =>
+        x.classList.toggle("on", x === b));
+      scheduleSave();
+      setTimeout(loadStatsEntry, 900); // 保存が終わってから線を引き直す
+    };
+  });
   document.querySelectorAll(".missed-slot").forEach((el) => { el.oninput = scheduleSave; });
   document.querySelectorAll("[data-status]").forEach((b) => {
     b.onclick = () => { setStatus(b.dataset.status); scheduleSave(); };
