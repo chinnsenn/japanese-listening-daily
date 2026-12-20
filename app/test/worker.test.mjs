@@ -687,7 +687,7 @@ function pureLogic() {
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  return new Function(`${block}; return { pickFocusCards, abSetA, abSetB, ctxShouldOpen };`)();
+  return new Function(`${block}; return { pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction };`)();
 }
 
 test("regression: AB loop rejects B before A, moving A past B clears B", () => {
@@ -815,4 +815,33 @@ test("static: versioned assets immutable, icons embedded fallback, no AI key in 
   assert.equal(res.headers.get("content-type"), "image/png");
   assert.match(res.headers.get("cache-control"), /max-age=86400/);
   assert.ok((await res.arrayBuffer()).byteLength > 1000);
+});
+
+test("regression: segment end cannot seek-loop (qoe flood freeze, 2026-12-20)", () => {
+  const { pbAutoAction } = pureLogic();
+  const base = { state: 0, t: 200, segStart: 100, segEnd: 200, abA: null, abB: null,
+    loopAll: false, freeUntil: null, ended: false, fromTimer: true, cooldownOk: true };
+  // First timer tick at end: handle once.
+  assert.equal(pbAutoAction(base), "end");
+  // Latch set: never again, however many ticks/state changes follow.
+  assert.equal(pbAutoAction({ ...base, ended: true }), null);
+  // onStateChange path (fromTimer=false) must never auto-seek: that was the
+  // feedback loop seek -> statechange -> seek flooding youtube qoe stats.
+  assert.equal(pbAutoAction({ ...base, fromTimer: false }), null);
+  assert.equal(pbAutoAction({ ...base, state: 1, fromTimer: false }), null);
+  // Cooldown blocks repeat seeks while currentTime has not moved yet.
+  assert.equal(pbAutoAction({ ...base, cooldownOk: false }), null);
+  // Buffering/paused: hands off.
+  assert.equal(pbAutoAction({ ...base, state: 3 }), null);
+  assert.equal(pbAutoAction({ ...base, state: 2 }), null);
+  // AB loop and whole-segment loop still work from the timer, once per cooldown.
+  const ab = { ...base, state: 1, t: 150, abA: 110, abB: 150 };
+  assert.equal(pbAutoAction(ab), "ab");
+  assert.equal(pbAutoAction({ ...ab, cooldownOk: false }), null);
+  assert.equal(pbAutoAction({ ...ab, fromTimer: false }), null);
+  assert.equal(pbAutoAction({ ...base, state: 1, loopAll: true }), "loop");
+  // Mid-segment: nothing.
+  assert.equal(pbAutoAction({ ...base, state: 1, t: 150 }), null);
+  // Transcript sentence playback (freeUntil) suppresses end handling.
+  assert.equal(pbAutoAction({ ...base, state: 1, freeUntil: 210 }), null);
 });

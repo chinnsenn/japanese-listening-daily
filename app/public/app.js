@@ -28,6 +28,21 @@ function ctxShouldOpen(o) {
   if (!o.selectionText || !o.anchorInApp) return false;
   return true;
 }
+// 自動seekの判定。seekはYouTubeのqoe統計を発生させるので、
+// 「タイマー経由・冷却明け・未処理」のときだけ許可する（2026-12-20 假死事故：
+// 区間終了で毎tick seek→onStateChange→再seekの無限ループでqoe洪水になった）
+function pbAutoAction(o) {
+  if (!o.fromTimer || !o.cooldownOk) return null;
+  if (o.state !== 1 && o.state !== 0) return null; // 再生中/終了のみ。バッファ中は触らない
+  const ab = o.abA !== null && o.abB !== null;
+  if (ab && o.state === 1 && o.t >= o.abB - 0.08) return "ab";
+  if (o.freeUntil === null && o.t >= o.segEnd - 0.08) {
+    if (ab) return "ab"; // Bが区間の終わりと同じとき
+    if (o.loopAll) return "loop";
+    if (!o.ended && o.t >= o.segEnd) return "end"; // 終了処理は1回だけ（闩）
+  }
+  return null;
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -35,7 +50,8 @@ const authArea = document.getElementById("auth-area");
 const bottombar = document.getElementById("bottombar");
 const playerbar = document.getElementById("playerbar");
 let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
-let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null, pendingLine = null; // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
+let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null, pendingLine = null;
+let pbEnded = false, pbAutoSeekAt = 0; // 終了闩と自動seek冷却（qoe洪水防止） // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
 function pbSeek(t, play) {
@@ -70,7 +86,7 @@ function clearAB() {
   if (abA === null && abB === null) return;
   abA = null; abB = null; renderAB();
 }
-function pbUpdate() {
+function pbUpdate(fromTimer = false) {
   if (!ytPlayer || !ytReady) return;
   let t = pbNow();
   let state = -1; try { state = ytPlayer.getPlayerState(); } catch {}
@@ -88,13 +104,20 @@ function pbUpdate() {
           cur.scrollIntoView({ block: "center",
             behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       } } }
-  // AB ループ：B に着いたら A へ戻る（再生中のみ。止めている間は勝手に動かさない）
-  if (abActive() && state === 1 && t >= abB - 0.08) { pbSeek(abA, true); t = abA; }
-  else if (freeUntil === null && t >= segEnd - 0.08 && (state === 1 || state === 0)) {
-    if (abActive()) { pbSeek(abA, true); t = abA; } // B が区間の終わりと同じとき
-    else if (loopAll) { pbSeek(segStart, true); t = segStart; }
-    else if (t >= segEnd) { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd; }
+  if (t < segEnd - 1.5) pbEnded = false; // 区間内に戻ったら終了闩を解く
+  // 自動seekはタイマー経由だけ。onStateChange経由でseekすると
+  // seek→状態変化→seek の無限ループになり、qoe統計が洪水になる。
+  const action = pbAutoAction({ state, t, segStart, segEnd, abA, abB, loopAll,
+    freeUntil, ended: pbEnded, fromTimer,
+    cooldownOk: Date.now() - pbAutoSeekAt >= 900 });
+  if (action) {
+    pbAutoSeekAt = Date.now();
+    if (action === "ab") { pbSeek(abA, true); t = abA; }
+    else if (action === "loop") { pbSeek(segStart, true); t = segStart; }
+    else { pbEnded = true; try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd; }
   }
+  // 再生していない間は輪詢を止める（再生開始はonStateChangeで再開）
+  if (state !== 1 && state !== 3) stopPbTimer();
   const dur = Math.max(1, segEnd - segStart);
   const range = document.getElementById("pb-range");
   if (range && !pbSeeking) { range.max = dur; range.value = Math.min(dur, Math.max(0, t - segStart)); }
@@ -102,6 +125,12 @@ function pbUpdate() {
   if (time && !pbSeeking) time.textContent = `${fmtClock(t - segStart)} / ${fmtClock(dur)}`;
   const btn = document.getElementById("pb-play");
   if (btn) { btn.textContent = state === 1 ? "❚❚" : "▶"; btn.setAttribute("aria-label", state === 1 ? "止める" : "再生"); }
+}
+function startPbTimer() {
+  if (!pbTimer) pbTimer = setInterval(() => pbUpdate(true), 250);
+}
+function stopPbTimer() {
+  if (pbTimer) { clearInterval(pbTimer); pbTimer = null; }
 }
 function setupPlayer(ep) {
   segStart = ep.segmentStartSec; segEnd = ep.segmentEndSec;
@@ -121,18 +150,20 @@ function setupPlayer(ep) {
       return;
     }
     segVideoId = ep.videoId; ytReady = false;
+    try { ytPlayer?.destroy?.(); } catch {} // 再描画で置き換わった旧iframeを片付ける
     ytPlayer = new YT.Player("player", {
       host: "https://www.youtube-nocookie.com",
       videoId: ep.videoId,
       playerVars: { start: segStart, end: segEnd, rel: 0, cc_load_policy: 0, playsinline: 1 },
       events: { onReady: (e) => { ytReady = true; applyPendingLine(); try { e.target.unloadModule("captions"); e.target.setPlaybackRate(pbRate); } catch {} pbUpdate(); },
-                onStateChange: pbUpdate },
+                onStateChange: (e) => { if (e.data === 1 || e.data === 3) startPbTimer(); pbUpdate(false); } },
     });
   };
   if (window.YT && YT.Player) init();
   else { window.onYouTubeIframeAPIReady = init;
     if (!document.getElementById("yt-api")) { const sc = document.createElement("script"); sc.id = "yt-api"; sc.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(sc); } }
-  clearInterval(pbTimer); pbTimer = setInterval(pbUpdate, 200);
+  pbEnded = false; pbAutoSeekAt = 0;
+  stopPbTimer(); startPbTimer();
 }
 function applyPendingLine() {
   if (!pendingLine || !ytPlayer || !ytReady) return;
@@ -146,6 +177,7 @@ function togglePlay() {
   if (!ytPlayer || !ytReady) return;
   const state = ytPlayer.getPlayerState();
   if (state === 1) { ytPlayer.pauseVideo(); return; }
+  pbEnded = false;
   const t = pbNow();
   if (abActive() && (t < abA || t >= abB - 0.08)) pbSeek(abA, true);
   else if (t >= segEnd - 0.3) pbSeek(segStart, true);
@@ -1707,7 +1739,14 @@ function aiRenderMessages() {
     : `<p class="ai-empty">分からない文や言葉を聞いてください。上のボタンからでも大丈夫です。</p>`;
   box.scrollTop = box.scrollHeight;
 }
+let aiStreamQueued = false;
 function aiStreamUpdate(reply) {
+  // delta毎にinnerHTML+強制レイアウトすると長文で固まる。rAFで間引く
+  if (aiStreamQueued) return;
+  aiStreamQueued = true;
+  requestAnimationFrame(() => { aiStreamQueued = false; aiStreamPaint(reply); });
+}
+function aiStreamPaint(reply) {
   const bodies = document.querySelectorAll("#ai-messages .ai-msg.assistant .ai-msg-body");
   const el = bodies[bodies.length - 1];
   if (!el) { aiRenderMessages(); return; }
