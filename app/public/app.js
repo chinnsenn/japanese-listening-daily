@@ -942,10 +942,6 @@ async function renderEpisode(date) {
       </nav>
       <div id="stats-entry">${loggedIn ? `<div class="skel slot-skel" aria-hidden="true"></div>` : ""}</div>
       <div id="review-entry"><div class="skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
-      <details class="budget"><summary>時間の目安・合計20分まで</summary>
-        ${STEPS.map((s) => `<div class="budget-row"><span>${s.name}</span><b>${s.min}</b></div>`).join("")}
-        <div class="budget-total"><span>合計・書き取りなし</span><b>20分まで</b></div>
-      </details>
     </aside>
 
     <main>
@@ -958,8 +954,6 @@ async function renderEpisode(date) {
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
-          <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
-          <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
         </ul>
         <div class="self-rate">
           <p class="self-rate-q">1回目で、どのくらい分かりましたか。</p>
@@ -970,6 +964,10 @@ async function renderEpisode(date) {
           </div>
           
         </div>
+        <ul class="checks">
+          <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
+          <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
+        </ul>
         ${transcriptBlock}
       </section>
 
@@ -988,6 +986,10 @@ async function renderEpisode(date) {
             ${e.original ? `<details class="frame-quick-orig"><summary>音声の文を見る</summary><p class="frame-orig jp">${esc(e.original)}</p></details>` : ""}
           </div>`).join("")}
         </details>` : ""}
+        <ul class="prompt-list">
+          ${pickRetellPrompts(ep.stepPrompts).map((x, i) => `<li><span class="no">${i + 1}</span><span><span class="jp">${esc(x.jp)}</span>${x.zh ? `<br><span class="hint" lang="zh">${esc(x.zh)}</span>` : ""}</span></li>`).join("")}
+          ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<li><span class="no">＋</span><span><span class="jp">${esc(ep.stepPrompts.apply.jp)}</span>${ep.stepPrompts.apply.zh ? `<br><span class="hint" lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</span></li>` : ""}
+        </ul>
         <div class="timer-row">
           <span class="timer" id="timer">1:00</span>
           <button type="button" class="btn ghost" id="timer-btn">60秒で話し始める</button>
@@ -1026,10 +1028,6 @@ async function renderEpisode(date) {
             <span class="hint">回数は記録に残ります</span>
           </p>
         </div>
-        <ul class="prompt-list">
-          ${pickRetellPrompts(ep.stepPrompts).map((x, i) => `<li><span class="no">${i + 1}</span><span><span class="jp">${esc(x.jp)}</span>${x.zh ? `<br><span class="hint" lang="zh">${esc(x.zh)}</span>` : ""}</span></li>`).join("")}
-          ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<li><span class="no">＋</span><span><span class="jp">${esc(ep.stepPrompts.apply.jp)}</span>${ep.stepPrompts.apply.zh ? `<br><span class="hint" lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</span></li>` : ""}
-        </ul>
         <label class="field-label" for="apply-sentence">自分の文</label>
         <textarea class="free-sentence jp" id="apply-sentence" rows="2"
           placeholder="自分のことの文を書いてください">${esc(freeDraftLoad(ep.date, "apply", 0))}</textarea>
@@ -1179,12 +1177,12 @@ async function loadStatsEntry() {
       "声に出した点数", "声に出して録音すると、ここに点数の線が出ます。")}
     ${data.skipCount ? `<p class="stats-sub">声に出すのをスキップした回：${data.skipCount}回</p>` : ""}
     ${correctionsStatsHtml(data.corrections)}
-    ${(data.recordings || []).length ? `<h3 class="stats-rec-title">録音を聞き比べる</h3>
+    ${(data.recordings || []).length ? `<details class="stats-rec-fold"><summary>録音を聞き比べる（${data.recordings.length}件）</summary>
       ${[...data.recordings].reverse().map((r) => `<div class="stats-rec">
         <p class="stats-rec-meta">${r.issueNo ? `第${r.issueNo}回・` : ""}${fmtDate(r.date)}${r.durationSec ? `・${fmtClock(r.durationSec)}` : ""}</p>
         <audio controls preload="none" src="/api/recordings/${r.date}"></audio>
       </div>`).join("")}
-      <p class="stats-sub">古い録音と新しい録音を続けて聞くと、違いが分かります。</p>` : ""}
+      <p class="stats-sub">古い録音と新しい録音を続けて聞くと、違いが分かります。</p></details>` : ""}
   </section>`;
 }
 
