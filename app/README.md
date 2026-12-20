@@ -74,7 +74,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 
 - `PUT /api/progress/:date` — 保存作答、得分、盲听、跟读、没听懂的词、状态、备注。
 - `GET /api/uncertain-words` — 没听懂的词汇总（两类）。
-- `POST /api/uncertain-words` — body `{ "date", "heardText", "context", "atSec" }`。边听边记：入口是练习页常驻的浮动 Memo 窗（macOS 便签式，可拖动并记住位置与开闭；桌面默认展开、可最小化，手机默认收成带已记数量的药丸、点开输入、保存后自动收起；层级低于 AI 面板与右键菜单），开始打字自动暂停播放，回车保存成功或 Esc 取消后若暂停前在播则自动恢复（保存失败保持暂停可重试，手动播放操作取消恢复预约），`atSec` 为开始打字时冻结的播放位置（原视频秒数）；同词重复记合并到已有条目（补位置/上下文，不重复计数）。记下的词同步出现在第 5 步同一列表，带时间戳按钮可点播回听那一处；与止まった言葉（missedWordsText）合并去重显示。右键菜单「加入」走同一通道并带当前时间。migration `010-uncertain-at-sec.sql` 须先手动执行到远程 D1 再推代码。
+- `POST /api/uncertain-words` — body `{ "date", "heardText", "context", "atSec" }`。边听边记：入口是练习页常驻的浮动 Memo 窗（macOS 便签式，可拖动并记住位置与开闭；桌面默认展开、可最小化，手机默认收成带已记数量的药丸、点开输入、保存后自动收起；层级低于 AI 面板与右键菜单），开始打字自动暂停播放，回车保存成功或 Esc 取消后若暂停前在播则自动恢复（保存失败保持暂停可重试，手动播放操作取消恢复预约），`atSec` 为开始打字时冻结的播放位置自动回退 6 秒（反应+打字延迟，钳制不早于片段起点；点播从回退点播约 8 秒覆盖该词，界面显示回退后时间）；同词重复记合并到已有条目（补位置/上下文，不重复计数）。记下的词同步出现在第 5 步同一列表，带时间戳按钮可点播回听那一处；与止まった言葉（missedWordsText）合并去重显示。右键菜单「加入」走同一通道并带当前时间。migration `010-uncertain-at-sec.sql` 须先手动执行到远程 D1 再推代码。
 - `PATCH /api/uncertain-words/:id` — 编辑自己的条目（heardText/context/atSec）；改词本身会清掉已写讲解、状态回待讲解；改成已有词返回 409。第 5 步每条有 AIに聞く（带词与时间问 AI 讲解）/直す/消す。
 - `DELETE /api/uncertain-words/:id`
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。

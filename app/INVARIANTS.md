@@ -25,7 +25,7 @@
 17. stepPrompts（每步内容化提示）管理员重写不带时保留已有；shadow 跟读句时间戳由服务端从私有逐字稿推导，只出时间戳不出逐字稿；复述角度不剧透是内容约定（见未钉住）。
 18. AI 批改（/api/ai/check）登录才可用，提示词服务端拼装（框架/任务/原句、只输出 JSON、不混中文 IT 词、复述转写同音汉字不算错）；错误存 ai_corrections 按邮箱隔离，公开接口不带，同一句重查替换旧错误；未知 error_type 归 other，上游返事解析不了 502 且不落库。前端 buildCheckRequest 空句不发（纯逻辑标记区）。
 
-19. 边听边记：uncertain_words.at_sec 存记词时的播放位置（原视频秒，旧行 null）；同人同期同词 POST 合并到已有条目（补 at_sec/context，不重复）；PATCH 编辑只动自己的条目，改词清讲解回待讲解，改成已有词 409；第 5 步/言葉页/复习页与 missedWordsText 合并去重（纯函数 captureAtSec/dedupeMissedWords 在标记区）；记词自动暂停：开始打字暂停、保存/Esc 后仅暂停前在播才恢复、保存失败保持暂停、手动播放取消恢复预约（纯函数 memoPauseTransition 在标记区；入口只有一个浮动 Memo 窗，位置/开闭存 localStorage，纯函数 clampMemoPos/memoDefaultCollapsed 在标记区，z40 低于 AI 面板与右键菜单）。migration 010 须先跑远程 D1 再推代码。
+19. 边听边记：uncertain_words.at_sec 存记词位置（原视频秒，旧行 null）：冻结时刻自动回退 6 秒抵反应+打字延迟，钳制不早于片段起点，点播从回退点播约 8 秒；同人同期同词 POST 合并到已有条目（补 at_sec/context，不重复）；PATCH 编辑只动自己的条目，改词清讲解回待讲解，改成已有词 409；第 5 步/言葉页/复习页与 missedWordsText 合并去重（纯函数 captureAtSec/dedupeMissedWords 在标记区）；记词自动暂停：开始打字暂停、保存/Esc 后仅暂停前在播才恢复、保存失败保持暂停、手动播放取消恢复预约（纯函数 memoPauseTransition 在标记区；入口只有一个浮动 Memo 窗，位置/开闭存 localStorage，纯函数 clampMemoPos/memoDefaultCollapsed 在标记区，z40 低于 AI 面板与右键菜单）。migration 010 须先跑远程 D1 再推代码。
 
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。

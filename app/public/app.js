@@ -119,12 +119,16 @@ function buildCheckRequest(o) {
     model: String(o.model || "").slice(0, 200),
   };
 }
-// 边听边记：记词时间戳冻结在开始打字那一刻（词是那之前听到的），
-// 夹在片段范围内取整秒；播放器没准备好（now 为空）则不带时间戳。
+// 边听边记：听到词→反应→开始打字暂停，中间隔了几秒，冻结时刻已经
+// 放过该词。所以时间戳自动回退 6 秒（反应+打字延迟的估计），钳制不
+// 早于片段起点；点播从回退点播约 8 秒，正好覆盖该词。界面显示的
+// 也是回退后时间。播放器没准备好（now 为空）则不带时间戳。
+const MEMO_REWIND_SEC = 6;
 function captureAtSec(now, segStart, segEnd) {
   const t = Number(now);
   if (!Number.isFinite(t) || !(segEnd > segStart)) return null;
-  return Math.round(Math.min(segEnd, Math.max(segStart, t)));
+  const clamped = Math.min(segEnd, Math.max(segStart, t));
+  return Math.round(Math.max(segStart, clamped - MEMO_REWIND_SEC));
 }
 // 速メモの自動一時停止：書き始めたら止め、保存／取消で、止める前に
 // 再生していたときだけ再開する。保存に失敗したら止めたまま（再試行できる）。

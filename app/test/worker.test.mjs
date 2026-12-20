@@ -1395,9 +1395,11 @@ test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition",
     clampMemoPos, memoDefaultCollapsed } = new Function(
     `${block}; return { captureAtSec, dedupeMissedWords, memoPauseTransition,
       clampMemoPos, memoDefaultCollapsed };`)();
-  assert.equal(captureAtSec(321.6, 295, 410), 322);
+  // 冻结时回退 6 秒（反应+打字延迟），钳制不早于片段起点
+  assert.equal(captureAtSec(321.6, 295, 410), 316);
+  assert.equal(captureAtSec(298, 295, 410), 295);  // 回退撞到起点
   assert.equal(captureAtSec(100, 295, 410), 295);  // before segment
-  assert.equal(captureAtSec(999, 295, 410), 410);  // after segment
+  assert.equal(captureAtSec(999, 295, 410), 404);  // after segment, clamped then rewound
   assert.equal(captureAtSec(NaN, 295, 410), null); // player not ready
   assert.equal(captureAtSec(320, 410, 295), null);
   assert.deepEqual(
@@ -1464,7 +1466,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.match(html, /app\.js\?v=42/);
+  assert.match(html, /app\.js\?v=43/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
