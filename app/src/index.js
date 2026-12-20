@@ -806,6 +806,34 @@ async function handleApi(request, env, url) {
     return json({ ok: true, id: result.meta?.last_row_id ?? null, atSec }, 201);
   }
 
+  // Step-5 card queue: transcript context around a noted word. Transcript is
+  // owner-only material, so this returns lines only to the owner email and
+  // only for their own word; everyone else gets an empty list.
+  const uncertainCtxMatch = path.match(/^\/api\/uncertain-words\/(\d+)\/context$/);
+  if (uncertainCtxMatch && method === "GET") {
+    if (!email) return error("ログインすると見られます。", 401);
+    const row = await env.DB.prepare(
+      `SELECT u.at_sec AS at_sec, e.transcript_text AS transcript_text
+       FROM uncertain_words u JOIN episodes e ON e.id = u.episode_id
+       WHERE u.id = ? AND u.user_email = ?`,
+    ).bind(Number(uncertainCtxMatch[1]), email).first();
+    if (!row) return error("その言葉は見つかりません。", 404);
+    if (email !== ownerEmail(env) || typeof row.at_sec !== "number")
+      return json({ lines: [], ownerOnly: email !== ownerEmail(env) });
+    let lines = [];
+    try {
+      const parsed = JSON.parse(row.transcript_text || "");
+      if (parsed && Array.isArray(parsed.lines)) lines = parsed.lines;
+    } catch { /* plain-text legacy: no timed lines */ }
+    let idx = lines.findIndex((l, i) =>
+      row.at_sec >= l.t && (i === lines.length - 1 || row.at_sec < lines[i + 1].t));
+    if (idx < 0) idx = lines.length - 1;
+    const slice = idx < 0 ? [] : lines.slice(Math.max(0, idx - 1), idx + 2)
+      .map((l, i) => ({ t: l.t, text: String(l.text || ""),
+        current: Math.max(0, idx - 1) + i === idx }));
+    return json({ lines: slice, ownerOnly: false });
+  }
+
   const uncertainMatch = path.match(/^\/api\/uncertain-words\/(\d+)$/);
   if (uncertainMatch && method === "PATCH") {
     // Edit own entry from step 5 (word/context/position). Changing the word
@@ -813,10 +841,23 @@ async function handleApi(request, env, url) {
     // 待讲解 with the explanation cleared.
     if (!email) return error("ログインすると直せます。", 401);
     const body = await readJson(request);
+    const id = Number(uncertainMatch[1]);
+    // Status-only mark from the step-5 queue （分かりました → 已讲解）.
+    if (body && !String(body.heardText || "").trim() &&
+        ["待讲解", "已讲解"].includes(body.status)) {
+      const own = await env.DB.prepare(
+        "SELECT * FROM uncertain_words WHERE id = ? AND user_email = ?",
+      ).bind(id, email).first();
+      if (!own) return error("その言葉は見つかりません。", 404);
+      await env.DB.prepare(
+        `UPDATE uncertain_words SET status = ?, updated_at = datetime('now')
+         WHERE id = ? AND user_email = ?`,
+      ).bind(body.status, id, email).run();
+      return json({ ok: true, id, status: body.status });
+    }
     if (!body || !String(body.heardText || "").trim()) {
       return error("heardTextが必要です。");
     }
-    const id = Number(uncertainMatch[1]);
     const existing = await env.DB.prepare(
       "SELECT * FROM uncertain_words WHERE id = ? AND user_email = ?",
     ).bind(id, email).first();

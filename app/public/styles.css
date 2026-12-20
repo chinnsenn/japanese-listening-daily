@@ -216,35 +216,26 @@ textarea{resize:vertical}
 .memo-float{position:fixed;z-index:40;right:24px;top:76px;width:324px;
   max-width:calc(100vw - 16px)}
 .memo-float[hidden]{display:none}
-.memo-window{border-radius:14px;padding:0 14px 14px;overflow:hidden;
-  background:linear-gradient(180deg,
-    color-mix(in srgb,#ffec8f 62%,var(--card)) 0 46px,
-    color-mix(in srgb,#fff6c4 46%,var(--card)) 46px);
-  border:1px solid color-mix(in srgb,#d8b93a 42%,var(--line));
-  box-shadow:0 1px 2px rgba(0,0,0,.06),0 16px 44px rgba(0,0,0,.16)}
+.memo-window{border-radius:16px;padding:0 16px 14px;overflow:hidden;
+  background:var(--card);border:1px solid var(--line);
+  box-shadow:0 1px 2px rgba(0,0,0,.05),0 20px 50px rgba(0,0,0,.14)}
 :root[data-theme="dark"] .memo-window{
-  background:linear-gradient(180deg,
-    color-mix(in srgb,#8a6d1a 44%,var(--card)) 0 46px,
-    color-mix(in srgb,#8a6d1a 28%,var(--card)) 46px);
-  border-color:color-mix(in srgb,#d8b93a 38%,var(--line));
-  box-shadow:0 1px 2px rgba(0,0,0,.4),0 16px 44px rgba(0,0,0,.55)}
+  box-shadow:0 1px 2px rgba(0,0,0,.5),0 20px 50px rgba(0,0,0,.6)}
 .memo-float.collapsed{width:auto}
 .memo-float.collapsed .memo-window{display:none}
 .memo-pill{display:none;align-items:center;gap:7px;min-height:48px;padding:0 18px;
   border-radius:999px;font-weight:700;font-size:15px;color:var(--ink);
-  background:color-mix(in srgb,#fff3a6 55%,var(--card));
-  border:1px solid color-mix(in srgb,#d8b93a 45%,var(--line));
-  box-shadow:0 12px 32px rgba(0,0,0,.18);touch-action:none;user-select:none;
+  background:var(--card);border:1px solid var(--line);
+  box-shadow:0 8px 28px rgba(0,0,0,.14);touch-action:none;user-select:none;
   -webkit-user-select:none}
-:root[data-theme="dark"] .memo-pill{background:color-mix(in srgb,#8a6d1a 34%,var(--card))}
 .memo-float.collapsed .memo-pill{display:inline-flex}
 .memo-count{flex:none;min-width:22px;height:22px;padding:0 6px;border-radius:999px;
   display:inline-grid;place-items:center;background:var(--btn);color:#fff;
   font-size:12.5px;font-weight:750;font-variant-numeric:tabular-nums}
 .memo-count[hidden]{display:none}
 .memo-head{display:flex;align-items:center;gap:8px;min-height:46px;
-  margin:0 -14px;padding:0 8px 0 14px;
-  border-bottom:1px solid color-mix(in srgb,#d8b93a 30%,transparent);
+  margin:0 -16px;padding:0 6px 0 16px;
+  border-bottom:1px solid var(--line);
   cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .memo-float.dragging .memo-head,.memo-float.dragging .memo-pill{cursor:grabbing}
 .memo-grip{flex:none;width:26px;height:5px;border-radius:99px;
@@ -270,15 +261,20 @@ textarea{resize:vertical}
 .quick-chips-label{color:var(--muted);font-size:12.5px;font-weight:650;
   letter-spacing:.04em;margin-bottom:4px}
 .memo-empty{margin:2px 0 0;color:var(--muted);font-size:13.5px;line-height:1.6}
-.memo-item{border-radius:10px;padding:2px 6px}
-@media (hover:hover){.memo-item:hover{background:color-mix(in srgb,var(--card) 55%,transparent)}}
-.memo-item-main{display:flex;align-items:center;gap:6px;min-height:44px}
-.memo-item-word{flex:1;min-width:0;font-size:15.5px;font-weight:600;
+.memo-item{padding:0 2px}
+.memo-item + .memo-item{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.memo-item-main{display:flex;align-items:center;gap:8px;min-height:46px}
+.memo-item-word{flex:1;min-width:0;font-size:15px;font-weight:550;
   overflow-wrap:anywhere;line-height:1.45}
-.memo-item .tstamp{min-height:36px;flex:none}
+.memo-item .tstamp{min-height:32px;flex:none;padding:0 6px;font-size:12.5px;
+  color:var(--muted);background:none;border:none;font-variant-numeric:tabular-nums}
 .memo-item-actions{display:inline-flex;gap:2px;flex:none}
-.memo-act{min-height:36px;padding:0 8px;border-radius:8px;color:var(--muted);
-  font-size:13px;font-weight:650}
+.memo-act{min-height:32px;padding:0 7px;border-radius:7px;color:var(--muted);
+  font-size:12.5px;font-weight:600}
+@media (hover:hover){
+  .memo-item-actions{opacity:0;transition:opacity 140ms ease}
+  .memo-item:hover .memo-item-actions,.memo-item:focus-within .memo-item-actions{opacity:1}
+}
 .memo-act.memo-ai{color:var(--blue)}
 @media (hover:hover){.memo-act:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
   .memo-act.memo-del:hover{color:#d70015}}
@@ -1067,3 +1063,31 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
 .onboard-dots i{transition:width var(--dur-md) var(--ease-out-strong),background var(--dur-md) var(--ease-out)}
 .onboard-dots i.on{width:20px;border-radius:99px}
 @media (prefers-reduced-motion:reduce){.memo-window{animation:none}.onboard-dots i{transition:none}}
+
+/* 第5步カードキュー：メモした言葉を1つずつ */
+.queue-card{border:1px solid var(--line);border-radius:16px;padding:18px;
+  background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.queue-top{display:flex;align-items:center;gap:10px}
+.queue-progress{font-weight:750;font-variant-numeric:tabular-nums;color:var(--muted)}
+.queue-top .state{margin-left:auto}
+.queue-bar{height:6px;border-radius:99px;background:color-mix(in srgb,var(--ink) 10%,transparent);
+  margin:10px 0 16px;overflow:hidden}
+.queue-bar i{display:block;height:100%;border-radius:99px;background:#34c759;
+  transition:width 240ms var(--ease-out-strong)}
+.queue-word{font-size:26px;font-weight:750;line-height:1.4;overflow-wrap:anywhere}
+.queue-listen{display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap}
+.queue-listen-label{color:var(--muted);font-size:14px}
+.queue-listen .tstamp{min-height:44px;padding:0 16px;font-size:15px}
+.queue-text{margin-top:14px;padding:12px 14px;border-radius:12px;
+  background:color-mix(in srgb,var(--ink) 4%,var(--card));
+  border:1px solid var(--line)}
+.queue-line{margin:4px 0;line-height:1.7;color:var(--muted)}
+.queue-line.current{color:var(--ink);font-weight:700}
+.queue-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px}
+.queue-actions .btn{min-height:44px}
+.queue-nav{display:flex;gap:10px;align-items:center;margin-top:18px;
+  padding-top:16px;border-top:1px solid var(--line)}
+.queue-nav .btn{min-height:48px}
+.queue-nav #queue-done{margin-left:auto}
+.queue-done-text{font-size:20px;font-weight:750;margin:6px 0 14px}
+@media (prefers-reduced-motion:reduce){.queue-bar i{transition:none}}

@@ -43,6 +43,12 @@ function makeDb() {
           return uncertain.find((u) => u.episode_id === args[0] &&
             u.user_email === args[1] && u.heard_text === args[2]) || null;
         }
+        if (s.includes("e.transcript_text AS transcript_text")) {
+          const u = uncertain.find((x) => x.id === args[0] && x.user_email === args[1]);
+          if (!u) return null;
+          const ep = episodes.find((e) => e.id === u.episode_id);
+          return { at_sec: u.at_sec, transcript_text: ep?.transcript_text || "" };
+        }
         if (s.includes("FROM uncertain_words WHERE id = ?")) {
           return uncertain.find((u) => u.id === args[0] &&
             u.user_email === args[1]) || null;
@@ -216,6 +222,12 @@ function makeDb() {
               Object.assign(row, { status: "待讲解", reading: "", meaning: "",
                 difference: "", example: "" });
           }
+          return { meta: {} };
+        }
+        if (s.startsWith("UPDATE uncertain_words SET status = ?")) {
+          const [status, id, user_email] = args;
+          const row = uncertain.find((u) => u.id === id && u.user_email === user_email);
+          if (row) row.status = status;
           return { meta: {} };
         }
         if (s.startsWith("UPDATE uncertain_words")) {
@@ -1462,6 +1474,11 @@ test("floating memo: single entry, below AI panel and context menu", () => {
   assert.ok((js.match(/deleteWordWithUndo\(btn/g) || []).length >= 3);
   assert.match(css, /\.memo-item-main\{/);
   assert.match(css, /\.memo-empty\{/);
+  // 第5步カードキュー：槽位廃止・1つずつ・テキスト/AI/次へ
+  assert.ok(!js.includes("missed-slot") && !js.includes("uncertain-form"));
+  assert.ok(js.includes("queue-card") && js.includes("queue-done") &&
+    js.includes("テキストを見る") && js.includes("/context"));
+  assert.match(css, /\.queue-card\{/);
 });
 
 test("pure: onboardShouldShow only before seen; onboarding + progressive disclosure present", () => {
@@ -1473,7 +1490,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.match(html, /app\.js\?v=46/);
+  assert.match(html, /app\.js\?v=47/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1485,4 +1502,51 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.streak-chip\{/);
   assert.match(css, /\.step-link\.done \.no::after/);
+});
+
+test("step5 queue: context lines owner-only, status mark per-user", async () => {
+  const e = env();
+  const body = { ...episodeBody, transcriptLines: [
+    { t: 295, text: "前の文です。" },
+    { t: 305, text: "カフェで働きました。" },
+    { t: 315, text: "次の文です。" },
+    { t: 325, text: "最後の文です。" }] };
+  const up = await worker.fetch(jsonReq("/api/admin/episodes", "POST", body,
+    { authorization: "Bearer test-admin" }), e);
+  assert.equal(up.status, 201, await up.text());
+  const owner = { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" };
+  const friend = { "cf-access-authenticated-user-email": "friend@example.com" };
+  let res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "カフェ", atSec: 308 }, owner), e);
+  assert.equal(res.status, 201);
+  const { id } = await res.json();
+
+  // Anonymous 401; owner gets prev/current/next with current flagged.
+  assert.equal((await worker.fetch(req(`/api/uncertain-words/${id}/context`), e)).status, 401);
+  res = await worker.fetch(req(`/api/uncertain-words/${id}/context`, { headers: owner }), e);
+  let data = await res.json();
+  assert.equal(data.lines.length, 3);
+  assert.equal(data.lines[1].text, "カフェで働きました。");
+  assert.equal(data.lines[1].current, true);
+  // Friend cannot read owner's word context at all.
+  res = await worker.fetch(req(`/api/uncertain-words/${id}/context`, { headers: friend }), e);
+  assert.equal(res.status, 404);
+  // Friend's own word: no transcript lines (owner-only material).
+  res = await worker.fetch(jsonReq("/api/uncertain-words", "POST",
+    { date: "2026-12-17", heardText: "カフェ", atSec: 308 }, friend), e);
+  const fid = (await res.json()).id;
+  res = await worker.fetch(req(`/api/uncertain-words/${fid}/context`, { headers: friend }), e);
+  data = await res.json();
+  assert.deepEqual(data.lines, []);
+  assert.equal(data.ownerOnly, true);
+
+  // Status-only mark: owner marks done; friend cannot mark owner's word.
+  res = await worker.fetch(jsonReq(`/api/uncertain-words/${id}`, "PATCH",
+    { status: "已讲解" }, friend), e);
+  assert.equal(res.status, 404);
+  res = await worker.fetch(jsonReq(`/api/uncertain-words/${id}`, "PATCH",
+    { status: "已讲解" }, owner), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: owner }), e);
+  assert.equal((await res.json()).uncertainWords[0].status, "已讲解");
 });
