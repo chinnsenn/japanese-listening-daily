@@ -1606,16 +1606,13 @@ function renderQuickChips() {
     if (el) { el.textContent = String(words.length); el.hidden = !words.length; }
   }
   const input = document.getElementById("memo-input");
-  const submit = document.getElementById("memo-submit");
   const loginNote = document.getElementById("memo-login");
   if (input) input.disabled = !loggedIn;
-  if (submit) submit.disabled = !loggedIn;
   if (loginNote) loginNote.hidden = loggedIn;
   if (!box) return;
   // 便签内CRUD：点播・AIに聞く・内联編集・撤销付き削除。第5步と同一データ。
   box.innerHTML = words.length
-    ? `<span class="quick-chips-label">メモした言葉（ステップ5にも出ます）</span>` +
-      words.map((w) => `
+    ? words.map((w) => `
       <div class="memo-item" data-word-id="${w.id}">
         <div class="memo-item-main">
           <span class="memo-item-word jp">${esc(w.heardText)}</span>
@@ -1628,12 +1625,12 @@ function renderQuickChips() {
         </div>
         ${loggedIn ? `<form class="memo-edit-form" hidden>
           <input type="text" class="jp" name="heard" value="${esc(w.heardText)}" aria-label="言葉" required>
-          <button type="submit" class="btn memo-edit-save">保存</button>
+          <button type="submit" class="memo-act memo-edit-save">保存</button>
           <button type="button" class="memo-act memo-edit-cancel">やめる</button>
           <p class="word-error" hidden></p>
         </form>` : ""}
       </div>`).join("")
-    : `<p class="memo-empty">まだメモがありません。聞こえなかった言葉を書いてください。</p>`;
+    : `<p class="memo-empty">まだありません</p>`;
   box.querySelectorAll(".memo-del").forEach((btn) => {
     btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id),
       () => { renderUncertain(); renderQuickChips(); });

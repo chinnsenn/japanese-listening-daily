@@ -213,10 +213,10 @@ textarea{resize:vertical}
 .delete-word{color:var(--muted);font-size:13.5px;padding:4px 0}
 /* 边听边记：浮动メモ窓（macOS便签式）。練習ページだけ常駐し、ドラッグで動かせる。
    AIパネル(z60)・右键メニュー(z80)より下、プレーヤー/底栏(z20-21)より上。 */
-.memo-float{position:fixed;z-index:40;right:24px;top:76px;width:324px;
+.memo-float{position:fixed;z-index:40;right:24px;top:76px;width:300px;
   max-width:calc(100vw - 16px)}
 .memo-float[hidden]{display:none}
-.memo-window{border-radius:16px;padding:0 16px 14px;overflow:hidden;
+.memo-window{border-radius:14px;padding:0 14px 10px;overflow:hidden;
   background:var(--card);border:1px solid var(--line);
   box-shadow:0 1px 2px rgba(0,0,0,.05),0 20px 50px rgba(0,0,0,.14)}
 :root[data-theme="dark"] .memo-window{
@@ -230,43 +230,37 @@ textarea{resize:vertical}
   -webkit-user-select:none}
 .memo-float.collapsed .memo-pill{display:inline-flex}
 .memo-count{flex:none;min-width:22px;height:22px;padding:0 6px;border-radius:999px;
-  display:inline-grid;place-items:center;background:var(--btn);color:#fff;
-  font-size:12.5px;font-weight:750;font-variant-numeric:tabular-nums}
+  display:inline-grid;place-items:center;
+  background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--muted);
+  font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
 .memo-count[hidden]{display:none}
-.memo-head{display:flex;align-items:center;gap:8px;min-height:46px;
-  margin:0 -16px;padding:0 6px 0 16px;
-  border-bottom:1px solid var(--line);
+.memo-head{display:flex;align-items:center;gap:7px;min-height:42px;
+  margin:0 -14px;padding:0 4px 0 14px;
   cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .memo-float.dragging .memo-head,.memo-float.dragging .memo-pill{cursor:grabbing}
-.memo-grip{flex:none;width:26px;height:5px;border-radius:99px;
-  background:color-mix(in srgb,var(--ink) 28%,transparent)}
 .memo-title{font-weight:650;font-size:14px;color:var(--muted)}
 .memo-min{margin-left:auto;flex:none;width:44px;height:44px;display:grid;
   place-items:center;border-radius:999px;color:var(--muted)}
 @media (hover:hover){.memo-min:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}}
-.memo-hint{margin:10px 0;color:var(--muted);font-size:13px;line-height:1.5}
-.memo-row{display:flex;gap:6px;align-items:center}
-.memo-row input{flex:1;min-width:0;min-height:44px;font-size:16px;
+.memo-row{position:relative}
+.memo-row input{width:100%;box-sizing:border-box;min-height:42px;font-size:16px;
   background:color-mix(in srgb,var(--ink) 4%,var(--card));
-  border:1px solid transparent;border-radius:10px;padding:0 12px}
+  border:1px solid transparent;border-radius:10px;padding:0 52px 0 12px}
 .memo-row input:focus{border-color:var(--line);background:var(--card);outline:none}
-.memo-submit{flex:none;min-height:36px;padding:0 14px;border-radius:999px;
-  font-size:13.5px;font-weight:650}
 .memo-login{margin:10px 0 0;color:var(--muted);font-size:14px;
   display:flex;align-items:center;gap:10px}
 .memo-login[hidden]{display:none}
 .memo-login-btn{color:var(--blue);font-weight:650;min-height:44px;padding:0 4px}
 .memo-pointer{margin:18px 0 4px;color:var(--muted);font-size:14.5px}
-.quick-word-at{flex:none;min-width:3.2em;text-align:center;color:var(--blue);
-  font-weight:700;font-variant-numeric:tabular-nums}
-.quick-chips{display:flex;flex-direction:column;gap:2px;margin-top:12px;
+.quick-word-at{position:absolute;right:12px;top:50%;transform:translateY(-50%);
+  color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums;
+  pointer-events:none}
+.quick-chips{display:flex;flex-direction:column;margin-top:6px;
   max-height:232px;overflow-y:auto;overscroll-behavior:contain}
-.quick-chips-label{color:var(--muted);font-size:12.5px;font-weight:650;
-  letter-spacing:.04em;margin-bottom:4px}
-.memo-empty{margin:2px 0 0;color:var(--muted);font-size:13.5px;line-height:1.6}
+.memo-empty{margin:8px 2px 4px;color:var(--muted);font-size:13px}
 .memo-item{padding:0 2px}
 .memo-item + .memo-item{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
-.memo-item-main{display:flex;align-items:center;gap:8px;min-height:46px}
+.memo-item-main{display:flex;align-items:center;gap:6px;min-height:42px}
 .memo-item-word{flex:1;min-width:0;font-size:15px;font-weight:550;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45}
 .memo-item .tstamp{min-height:32px;flex:none;padding:0 6px;font-size:12.5px;
@@ -288,8 +282,7 @@ textarea{resize:vertical}
   background:color-mix(in srgb,var(--ink) 4%,var(--card));
   border:1px solid transparent;border-radius:10px;padding:0 12px}
 .memo-edit-form input:focus{border-color:var(--line);background:var(--card);outline:none}
-.memo-edit-save{min-height:34px;flex:none;padding:0 14px;border-radius:999px;
-  font-size:13px;font-weight:650}
+.memo-edit-save{color:var(--blue);font-weight:650}
 .memo-edit-form .word-error{width:100%;margin:0}
 @media (max-width:880px){
   /* 薬丸はプレーヤー（bottom128+高さ約140）と底栏の上に置く */

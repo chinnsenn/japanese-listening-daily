@@ -1523,7 +1523,8 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.match(html, /app\.js\?v=49/);
+  assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
+  assert.match(html, /app\.js\?v=50/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
