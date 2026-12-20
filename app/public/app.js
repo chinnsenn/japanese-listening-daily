@@ -1,5 +1,35 @@
 "use strict";
 
+/* pure-logic:start — DOMに触らない判定だけ。test/worker.test.mjs が抽出して検証する */
+// 焦点カード：本期の3枚が揃ったときだけ使い、欠けたら汎用カードへ戻す
+function pickFocusCards(cards, generic) {
+  const list = (Array.isArray(cards) ? cards : [])
+    .filter((c) => c && c.title && c.hint).slice(0, 3);
+  return list.length === 3 ? list : generic;
+}
+// AB：Aを動かしてBより後ろになったらBだけ解除（不変条件 A<B）
+function abSetA(a, b, t, segStart, segEnd) {
+  const nextA = Math.min(segEnd, Math.max(segStart, t));
+  return { a: nextA, b: (b !== null && b <= nextA) ? null : b };
+}
+// AB：BはAより0.3秒以上後ろでなければ拒否
+function abSetB(a, t, segStart, segEnd) {
+  if (a === null) return { ok: false, reason: "no-a" };
+  const nextB = Math.min(segEnd, Math.max(segStart, t));
+  if (nextB <= a + 0.3) return { ok: false, reason: "too-close" };
+  return { ok: true, b: nextB };
+}
+// 右键菜单：内容区でテキスト選択中・入力欄外・タッチ以外でのみ出す
+function ctxShouldOpen(o) {
+  if (o.inMenu) return false;
+  if (o.pointerType === "touch" || o.lastPointer === "touch") return false;
+  if (o.inInput) return false;
+  if (!o.inApp) return false;
+  if (!o.selectionText || !o.anchorInApp) return false;
+  return true;
+}
+/* pure-logic:end */
+
 const app = document.getElementById("app");
 const authArea = document.getElementById("auth-area");
 const bottombar = document.getElementById("bottombar");
@@ -153,18 +183,16 @@ document.getElementById("pb-loop").onclick = (e) => {
 };
 document.getElementById("pb-set-a").onclick = () => {
   if (!ytPlayer || !ytReady) return;
-  abA = Math.min(segEnd, Math.max(segStart, pbNow()));
-  if (abB !== null && abB <= abA) abB = null; // B が A より前になったら B だけ解除
-  else if (abActive()) pbSeek(abA, true);
+  ({ a: abA, b: abB } = abSetA(abA, abB, pbNow(), segStart, segEnd));
+  if (abActive()) pbSeek(abA, true);
   renderAB();
 };
 document.getElementById("pb-set-b").onclick = () => {
   if (!ytPlayer || !ytReady) return;
   // 操作できないときだけ理由を出す（016：通常操作は無言、エラーだけ通知）
-  if (abA === null) { showToast("先にAを決めてください"); return; }
-  const t = Math.min(segEnd, Math.max(segStart, pbNow()));
-  if (t <= abA + 0.3) { showToast("BはAより後ろにしてください"); return; }
-  abB = t; renderAB();
+  const r = abSetB(abA, pbNow(), segStart, segEnd);
+  if (!r.ok) { showToast(r.reason === "no-a" ? "先にAを決めてください" : "BはAより後ろにしてください"); return; }
+  abB = r.b; renderAB();
   pbSeek(abA, true); // 決めたらすぐ A から繰り返し再生
 };
 document.getElementById("pb-clear-ab").onclick = () => clearAB();
@@ -279,8 +307,13 @@ async function api(path, options = {}) {
     throw new Error("ネットにつながっていません。通信を確認して、もう一度試してください。");
   }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) throw new Error("ログインの期限が切れました。もう一度ログインしてから保存してください。");
-  if (!res.ok) throw new Error(data.error || `うまくいきませんでした（${res.status}）`);
+  if (!res.ok) {
+    const err = new Error(res.status === 401
+      ? "ログインの期限が切れました。もう一度ログインしてから保存してください。"
+      : data.error || `うまくいきませんでした（${res.status}）`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -490,12 +523,10 @@ function defaultProgress() {
 }
 
 async function loadEpisode(date) {
+  // 日付なし＝今日の回。latest 一発で済ませ、往復を1回減らす
   if (!date) {
-    const { episodes } = await api("/api/episodes");
-    if (!episodes.length) return null;
-    const today = todayStr();
-    const pick = episodes.find((e) => e.date <= today) || episodes[episodes.length - 1];
-    date = pick.date;
+    try { return await api("/api/episodes/latest"); }
+    catch (err) { if (err.status === 404) return null; throw err; }
   }
   return api(`/api/episodes/${date}`);
 }
@@ -566,9 +597,7 @@ const GENERIC_FOCUS = [
   { title: "理由と結果", hint: "なぜしましたか。結果はどうなりましたか。", zh: "原因和结果" },
 ];
 function focusCardsHtml(ep) {
-  const cards = (Array.isArray(ep.focusCards) ? ep.focusCards : [])
-    .filter((c) => c && c.title && c.hint).slice(0, 3);
-  const list = cards.length === 3 ? cards : GENERIC_FOCUS;
+  const list = pickFocusCards(ep.focusCards, GENERIC_FOCUS);
   return list.map((c) => `<div><p class="q jp">${esc(c.title)}</p><p class="jp">${esc(c.hint)}</p>${c.zh ? `<p class="focus-zh" lang="zh">${esc(c.zh)}</p>` : ""}</div>`).join("");
 }
 
@@ -1501,18 +1530,14 @@ async function renderWords() {
   });
 })();
 
-(async () => {
-  try {
-    const me = await api("/api/me");
-    loggedIn = me.loggedIn;
-    userEmail = me.email || "";
-  } catch {
-    loggedIn = false;
-    userEmail = "";
-  }
+// /api/me と今日の回を並行に取る（直列だと往復が1回増える）。
+// ログイン状態は回データ側でも返るので、表示は待たせない。
+api("/api/me").then((me) => {
+  loggedIn = me.loggedIn;
+  if (me.email) userEmail = me.email;
   renderAuth();
-  showView("today");
-})();
+}).catch(() => {});
+showView("today");
 
 // ---- AIに聞く：GitHub Secretsで設定したAIサービスに質問する ----
 // base_urlとキーはWorkerの中だけ。画面はモデルを選ぶだけ。
@@ -1988,14 +2013,17 @@ function ctxOpen(x, y) {
 }
 document.addEventListener("contextmenu", (e) => {
   if (ctxMenu.contains(e.target)) { e.preventDefault(); return; }
-  // タッチの長押しはネイティブメニューのまま（モバイルで邪魔しない）
-  if (e.pointerType === "touch" || ctxLastPointer === "touch") return;
   const t = e.target;
-  if (t.closest?.("input, textarea, select, [contenteditable]")) return; // 入力欄はネイティブ
-  if (!t.closest?.("#app")) return; // 練習の内容区だけ
   const sel = window.getSelection();
   const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
-  if (!text || !document.getElementById("app").contains(sel.anchorNode)) return;
+  // タッチ長押し・入力欄・内容区外・選択なしはネイティブメニューのまま
+  if (!ctxShouldOpen({
+    inMenu: false, pointerType: e.pointerType, lastPointer: ctxLastPointer,
+    inInput: Boolean(t.closest?.("input, textarea, select, [contenteditable]")),
+    inApp: Boolean(t.closest?.("#app")),
+    selectionText: text,
+    anchorInApp: Boolean(sel && document.getElementById("app").contains(sel.anchorNode)),
+  })) return;
   e.preventDefault();
   ctxSel = text.slice(0, 1000);
   let { clientX: x, clientY: y } = e;

@@ -117,10 +117,6 @@ async function currentUser(request, env) {
   }
 }
 
-async function isLoggedIn(request, env) {
-  return Boolean(await currentUser(request, env));
-}
-
 function isAdmin(request, env) {
   if (!env.ADMIN_TOKEN) return false;
   const auth = request.headers.get("authorization") || "";
@@ -341,6 +337,34 @@ async function getEpisodeRow(env, date, email = "") {
   ).bind(email || "", date).first();
 }
 
+// Shared by /api/episodes/:date and /api/episodes/latest (one request on load).
+async function episodeDetailResponse(env, email, row) {
+  const loggedIn = Boolean(email);
+  let progress = null;
+  let uncertainWords = [];
+  if (loggedIn) {
+    const p = await env.DB.prepare(
+      "SELECT * FROM progress WHERE episode_id = ? AND user_email = ?")
+      .bind(row.id, email).first();
+    progress = progressView(p);
+    const { results } = await env.DB.prepare(
+      `SELECT u.*, e.date AS date FROM uncertain_words u
+       JOIN episodes e ON e.id = u.episode_id
+       WHERE u.episode_id = ? AND u.user_email = ?
+       ORDER BY u.created_at ASC, u.id ASC`,
+    ).bind(row.id, email).all();
+    uncertainWords = results.map(uncertainView);
+  }
+  return json(
+    { episode: episodeDetail(row, email, env), loggedIn, email,
+      isOwner: Boolean(email) && email === ownerEmail(env), progress, uncertainWords,
+      recording: await recordingMeta(env, email, row.date) },
+    200,
+    loggedIn ? NO_STORE : PUBLIC_CACHE,
+    { vary: "cookie" },
+  );
+}
+
 async function handleApi(request, env, url) {
   const path = url.pathname;
   const method = request.method;
@@ -396,35 +420,25 @@ async function handleApi(request, env, url) {
       email ? NO_STORE : PUBLIC_CACHE, { vary: "cookie" });
   }
 
+  // Latest episode (today or most recent past; else earliest future) in one
+  // request, so first load needs no list-then-detail round trips.
+  if (path === "/api/episodes/latest" && method === "GET") {
+    const today = jstToday();
+    const row = await env.DB.prepare(
+      `SELECT e.*, p.status AS status FROM episodes e
+       LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
+       ORDER BY (e.date > ?) ASC, ABS(julianday(e.date) - julianday(?)) ASC
+       LIMIT 1`,
+    ).bind(email || "", today, today).first();
+    if (!row) return error("まだ練習がありません。", 404);
+    return episodeDetailResponse(env, email, row);
+  }
+
   const episodeMatch = path.match(/^\/api\/episodes\/(\d{4}-\d{2}-\d{2})$/);
   if (episodeMatch && method === "GET") {
-    const date = episodeMatch[1];
-    const row = await getEpisodeRow(env, date, email);
+    const row = await getEpisodeRow(env, episodeMatch[1], email);
     if (!row) return error("この日は、まだ練習がありません。", 404);
-    const loggedIn = Boolean(email);
-    let progress = null;
-    let uncertainWords = [];
-    if (loggedIn) {
-      const p = await env.DB.prepare(
-        "SELECT * FROM progress WHERE episode_id = ? AND user_email = ?")
-        .bind(row.id, email).first();
-      progress = progressView(p);
-      const { results } = await env.DB.prepare(
-        `SELECT u.*, e.date AS date FROM uncertain_words u
-         JOIN episodes e ON e.id = u.episode_id
-         WHERE u.episode_id = ? AND u.user_email = ?
-         ORDER BY u.created_at ASC, u.id ASC`,
-      ).bind(row.id, email).all();
-      uncertainWords = results.map(uncertainView);
-    }
-    return json(
-      { episode: episodeDetail(row, email, env), loggedIn, email,
-        isOwner: Boolean(email) && email === ownerEmail(env), progress, uncertainWords,
-        recording: await recordingMeta(env, email, date) },
-      200,
-      loggedIn ? NO_STORE : PUBLIC_CACHE,
-      { vary: "cookie" },
-    );
+    return episodeDetailResponse(env, email, row);
   }
 
   if (path === "/api/calendar" && method === "GET") {
@@ -856,7 +870,7 @@ export default {
     }
     if (env.ASSETS) { const r = await env.ASSETS.fetch(request); if (r.status !== 404) return r; }
     const asset = ASSETS_MAP[url.pathname];
-    if (asset) return new Response(asset.bodyBase64 ? Uint8Array.from(atob(asset.bodyBase64), (c) => c.charCodeAt(0)) : asset.body, { headers: { "content-type": asset.contentType, "cache-control": asset.contentType.startsWith("text/html") ? "no-cache" : "public, max-age=300" } });
+    if (asset) return new Response(asset.bodyBase64 ? Uint8Array.from(atob(asset.bodyBase64), (c) => c.charCodeAt(0)) : asset.body, { headers: { "content-type": asset.contentType, "cache-control": "public, max-age=86400" } });
     return new Response("Not found", { status: 404 });
   },
 };

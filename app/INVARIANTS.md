@@ -1,0 +1,26 @@
+# 隐含不变量清单（2026-12-20 整理）
+
+「钉住」= 有自动化测试，改坏会红。「未钉」= 靠约定/外部配置，改动时人工确认。
+
+## 已被测试钉住（test/worker.test.mjs）
+1. 逐字稿只给站长邮箱：未登录/朋友账号响应里没有 transcriptText 字段；列表/日历/latest/复习接口永不带逐字稿全文（复习只给原句时间戳）。
+2. 记录按邮箱隔离：progress、uncertain_words、reviews、录音都按 user_email 分开，别人看不见、删不掉。
+3. 管理员 upsert 不覆盖 progress；重写时省略 transcriptText/studyNotes/focusCards 则保留旧值。
+4. 写接口鉴权在 Worker 层：未登录 PUT /api/progress 返回 JSON 401（不是重定向），带 session cookie 能存。wrangler.toml 里 /api/* 必须 run_worker_first。
+5. AI key/base_url 不下发前端：/api/ai/models 响应不含 key 和上游域名；public/ 源码里没有 AI_API_KEY 字样；未登录 AI 接口 401；AI_MODELS 是白名单。
+6. blindDone 夹在 0–3（盲听三遍），score 夹在 0–100，answers/shadowing 长度有上限。
+7. AB 循环 A<B：B 必须比 A 晚 0.3 秒以上否则拒绝；A 移到 B 之后时 B 自动解除（纯逻辑 pickFocusCards/abSetA/abSetB/ctxShouldOpen 在 app.js 标记区，测试抽出验证）。
+8. focusCards 恰好 3 张完整卡才用，否则回退通用卡。
+9. 右键菜单只在内容区选中文本时出：触屏长按、输入框内、内容区外、无选区都放行原生菜单。
+10. 复习 +3/+7 天到期、逾期保留、两轮分开记、未到期不能提前完成。
+11. 录音每人每期只留最新一条，类型/大小受限，别人取不到。
+12. 前端资源带 ?v= 版本号且 _headers 给 immutable 缓存（发版必须 bump v，见 README）。
+13. /api/episodes/latest 返回今天或最近一期，首屏一发请求。
+
+## 未钉住（外部配置/约定）
+- Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。
+- OWNER_EMAIL / SESSION_SECRET / ADMIN_TOKEN / AI_* 是 Worker secret，不在仓库；OWNER_EMAIL 写在 wrangler.toml vars 里保 CI 部署不丢。
+- 限流是单 isolate 内存计数，冷启动清零，只挡突发（代码注释已说明）。
+- 逐字稿与片段起止同步、焦点卡不剧透、题目基于真实文本：内容约定，靠每日任务自查，代码无法验证。
+- PNG 图标内嵌 base64 是因为 GitHub 快照推送纯 UTF-8；若以后改用 git 直推，可删内嵌改走 Static Assets。
+- APP_PASSWORD 密码登录（POST /api/login）前端无入口，是 Access 故障时的备用通道，保留勿删。

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import worker from "../src/index.js";
 
 // Minimal in-memory D1 mock: pattern-matches the SQL shapes src/index.js uses.
@@ -21,6 +22,14 @@ function makeDb() {
     const stmt = {
       bind(...a) { args = a; return stmt; },
       async first() {
+        if (s.includes("ORDER BY (e.date > ?)")) {
+          const today = args[1];
+          const sorted = [...episodes].sort((x, y) =>
+            ((x.date > today) - (y.date > today)) ||
+            Math.abs(Date.parse(x.date) - Date.parse(today)) -
+            Math.abs(Date.parse(y.date) - Date.parse(today)));
+          return sorted[0] ? withStatus(sorted[0], args[0]) : null;
+        }
         if (s.includes("FROM episodes e") && s.includes("WHERE e.date = ?")) {
           const row = episodes.find((e) => e.date === args[1]);
           return row ? withStatus(row, args[0]) : null;
@@ -669,4 +678,141 @@ test("ai models: upstream /models when AI_MODELS unset, cached, failure allows m
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// ---- 2026-12-20 回归/不变量测试：修过的 bug 钉住，别再犯 ----
+
+// 前端纯逻辑从 app.js 标记区抽出验证（无 DOM）。
+function pureLogic() {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  return new Function(`${block}; return { pickFocusCards, abSetA, abSetB, ctxShouldOpen };`)();
+}
+
+test("regression: AB loop rejects B before A, moving A past B clears B", () => {
+  const { abSetA, abSetB } = pureLogic();
+  assert.deepEqual(abSetB(null, 100, 0, 200), { ok: false, reason: "no-a" });
+  assert.equal(abSetB(100, 100, 0, 200).ok, false);       // B == A
+  assert.equal(abSetB(100, 90, 0, 200).ok, false);        // B < A
+  assert.equal(abSetB(100, 100.3, 0, 200).ok, false);     // too close
+  assert.deepEqual(abSetB(100, 110, 0, 200), { ok: true, b: 110 });
+  assert.equal(abSetB(100, 999, 0, 200).b, 200);          // clamped to segment
+  // Invariant sweep: accepted B always > A + 0.3.
+  for (let a = 0; a <= 200; a += 7) for (let t = 0; t <= 220; t += 11) {
+    const r = abSetB(a, t, 0, 200);
+    if (r.ok) assert.ok(r.b > a + 0.3, `a=${a} t=${t}`);
+  }
+  assert.deepEqual(abSetA(50, 80, 90, 0, 200), { a: 90, b: null }); // A past B clears B
+  assert.deepEqual(abSetA(50, 80, 60, 0, 200), { a: 60, b: 80 });
+  assert.equal(abSetA(50, 80, -5, 10, 200).a, 10);        // clamped to segment start
+});
+
+test("regression: focusCards fall back to generic unless exactly 3 complete", () => {
+  const { pickFocusCards } = pureLogic();
+  const generic = [{ title: "g", hint: "g" }];
+  const card = (n) => ({ title: `t${n}`, hint: `h${n}` });
+  assert.equal(pickFocusCards([card(1), card(2), card(3)], generic).length, 3);
+  assert.equal(pickFocusCards([card(1), card(2)], generic), generic);
+  assert.equal(pickFocusCards([], generic), generic);
+  assert.equal(pickFocusCards(undefined, generic), generic);
+  assert.equal(pickFocusCards("nope", generic), generic);
+  assert.equal(pickFocusCards([card(1), card(2), { title: "x" }], generic), generic);
+  assert.equal(pickFocusCards([card(1), card(2), card(3), card(4)], generic).length, 3);
+});
+
+test("regression: context menu only on selection inside content, never touch/input", () => {
+  const { ctxShouldOpen } = pureLogic();
+  const base = { inMenu: false, pointerType: "mouse", lastPointer: "mouse",
+    inInput: false, inApp: true, selectionText: "言葉", anchorInApp: true };
+  assert.equal(ctxShouldOpen(base), true);
+  assert.equal(ctxShouldOpen({ ...base, pointerType: "touch" }), false);
+  assert.equal(ctxShouldOpen({ ...base, lastPointer: "touch" }), false);
+  assert.equal(ctxShouldOpen({ ...base, inInput: true }), false);
+  assert.equal(ctxShouldOpen({ ...base, inApp: false }), false);
+  assert.equal(ctxShouldOpen({ ...base, selectionText: "" }), false);
+  assert.equal(ctxShouldOpen({ ...base, anchorInApp: false }), false);
+  assert.equal(ctxShouldOpen({ ...base, inMenu: true }), false);
+});
+
+test("regression: blindDone clamped to 0..3, score to 0..100", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  const auth = { "cf-access-authenticated-user-email": "a@example.com" };
+  for (const [given, want] of [[-5, 0], [0, 0], [2, 2], [3, 3], [4, 3], [99, 3], ["x", 0]]) {
+    await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+      { blindDone: given, score: 999 }, auth), e);
+    const res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: auth }), e);
+    const { progress } = await res.json();
+    assert.equal(progress.blindDone, want, `blindDone=${given}`);
+    assert.equal(progress.score, 100);
+  }
+});
+
+test("regression: save route answers JSON 401, never a redirect (Access scope)", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  // Unauthenticated save: Worker itself refuses with JSON. If Access ever
+  // intercepts /api/* again this becomes a 302 to a login page in prod;
+  // the panel config is outside the repo (see INVARIANTS.md), but the
+  // Worker-side contract and routing config are pinned here.
+  let res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { status: "done" }), e);
+  assert.equal(res.status, 401);
+  assert.match(res.headers.get("content-type"), /application\/json/);
+  const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(toml, /run_worker_first\s*=\s*\[\s*"\/api\/\*"\s*\]/);
+  // Transcript area contract: detail always carries isOwner/loggedIn so the
+  // UI can explain instead of silently hiding (2026-12-18 "transcript gone").
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  const detail = await res.json();
+  assert.equal(detail.isOwner, false);
+  assert.equal(detail.loggedIn, false);
+});
+
+test("latest episode in one request; transcript still owner-only there", async () => {
+  const e = env();
+  const secret = "LATEST-SECRET";
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, date: "2020-01-01", issueNo: 1 },
+    { authorization: "Bearer test-admin" }), e);
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, date: "2020-01-03", issueNo: 2, transcriptText: secret },
+    { authorization: "Bearer test-admin" }), e);
+  let res = await worker.fetch(req("/api/episodes/latest"), e);
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.ok(!text.includes(secret));
+  assert.equal(JSON.parse(text).episode.date, "2020-01-03");
+  res = await worker.fetch(req("/api/episodes/latest",
+    { headers: { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" } }), e);
+  assert.equal((await res.json()).episode.transcriptText, secret);
+  // Empty DB: clean 404 JSON.
+  res = await worker.fetch(req("/api/episodes/latest"), env());
+  assert.equal(res.status, 404);
+});
+
+test("static: versioned assets immutable, icons embedded fallback, no AI key in public", async () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /\/app\.js\?v=\d+/);
+  assert.match(html, /\/styles\.css\?v=\d+/);
+  const headers = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
+  assert.match(headers, /\/app\.js\n\s+Cache-Control: public, max-age=31536000, immutable/);
+  assert.match(headers, /\/styles\.css\n\s+Cache-Control: public, max-age=31536000, immutable/);
+  for (const f of ["app.js", "index.html", "styles.css"]) {
+    const src = readFileSync(new URL(`../public/${f}`, import.meta.url), "utf8");
+    assert.ok(!/AI_API_KEY\s*[:=]\s*["']/.test(src), f);
+    assert.ok(!/sk-[A-Za-z0-9]{16,}/.test(src), f);
+  }
+  // PNG icons fall back to the embedded copy when Static Assets 404s
+  // (CI snapshot has no PNG files), with a day-long cache.
+  const e = env();
+  e.ASSETS = { fetch: async () => new Response("no", { status: 404 }) };
+  const res = await worker.fetch(req("/icon-192.png"), e);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "image/png");
+  assert.match(res.headers.get("cache-control"), /max-age=86400/);
+  assert.ok((await res.arrayBuffer()).byteLength > 1000);
 });

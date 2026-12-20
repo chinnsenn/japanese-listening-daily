@@ -14,7 +14,9 @@
 - `migrations/004-reviews.sql` — 复习队列表（2026-12-18 已手动执行到远程 D1）。
 - `migrations/001-multi-user.sql` — 单人版升多用户的一次性迁移（已执行，旧记录归站长邮箱）。
 - `migrations/002-transcript-text.sql` — episodes 加 `transcript_text` 列（片段逐字稿，私有）。SQLite 无 ADD COLUMN IF NOT EXISTS，执行前先查 `PRAGMA table_info(episodes)`，列不存在才跑。
-- `scripts/generate-assets.mjs` — 由 `public/` 重新生成 `src/assets.generated.js`。部署的 Worker 没有 ASSETS 绑定，靠这份内嵌副本供前端；改完 `public/` 必须跑 `npm run assets` 再部署，不要手改生成文件。
+- `scripts/generate-assets.mjs` — 重新生成 `src/assets.generated.js`（只内嵌 PNG 图标的 base64：GitHub 快照推送是纯 UTF-8，CI 里没有 PNG 文件）。文本资源由 Workers Static Assets 绑定直接供，不再内嵌进 Worker（2026-12-20 瘦身，bundle 内嵌部分 248KB→59KB）。改图标后跑 `npm run assets`，不要手改生成文件。
+- `public/_headers` — 静态资源缓存：`app.js`/`styles.css` 带 `?v=NN` 版本号、immutable 长缓存；**发版改前端必须 bump index.html 里的 `?v=`**，否则浏览器拿旧缓存。
+- `INVARIANTS.md` — 隐含不变量清单，哪些已被测试钉住、哪些没有。
 - `seed.sql` — 第 1 期种子数据和初始进度。
 - `test/worker.test.mjs` — Node 测试，mock D1 验证路由和鉴权。
 - `wrangler.toml` — Worker、静态资源、D1 binding 和 custom domain 配置。
@@ -22,7 +24,7 @@
 权限分三层：
 
 - 公开只读：练习列表、单期详情、日历。带 `Cache-Control`，另有内存计数限流（每 IP 每分钟 120 次）。注意内存限流只在单个 isolate 内有效、冷启动清零，只是挡突发；要真防护在 Cloudflare 面板加 rate limiting 规则。
-- 邮箱登录（多用户）：Cloudflare Access 邮箱验证码登录，任意邮箱可登录，保护 `/api/login`、`/api/progress`、`/api/uncertain-words`（公开读路径不保护）。Worker 认 Access 注入的邮箱头，并把邮箱写进签名 session cookie；进度、没听懂的词、日历/列表状态都按当前邮箱过滤，互不可见。写接口另有内存限流（每 IP+邮箱每分钟 300 次）。
+- 邮箱登录（多用户）：Cloudflare Access 邮箱验证码登录，任意邮箱可登录，只保护 `/api/login`（保存等写接口靠 Worker 自己的 session cookie 鉴权，Access 拦截会让保存失败，2026-12-18 已收窄）。Worker 认 Access 注入的邮箱头，并把邮箱写进签名 session cookie；进度、没听懂的词、日历/列表状态都按当前邮箱过滤，互不可见。写接口另有内存限流（每 IP+邮箱每分钟 300 次）。
 - 管理员：`Authorization: Bearer <ADMIN_TOKEN>`，每日任务写新一期、把讲解写回待讲解条目。写新一期是按日期 upsert，不覆盖已有进度。
 
 ## 部署状态
@@ -32,9 +34,9 @@
 - 域名：`listening.chinnsenn.com`（custom domain，公开访问）
 - Worker：`japanese-listening-daily`
 - D1 数据库：`japanese-listening-daily`（database_id 已填入 `wrangler.toml`），表结构与第 1 期种子已灌入
-- 登录：Cloudflare Access 邮箱登录，任意邮箱可登录、记录按邮箱区分，保护 `/api/login`、`/api/progress`、`/api/uncertain-words`
+- 登录：Cloudflare Access 邮箱登录，任意邮箱可登录、记录按邮箱区分，只保护 `/api/login`
 - 管理员接口：`Authorization: Bearer <ADMIN_TOKEN>`；token 值不在仓库里，由每日任务从本地私有文件读取
-- 前端静态文件同时内嵌在 `src/assets.generated.js`（`npm run assets` 由 `public/` 生成，改前端后需重新生成再部署）
+- 前端文本资源走 Static Assets 绑定；只有 PNG 图标内嵌在 `src/assets.generated.js`
 
 重新部署（CI/CD，2026-12-18 起）：改代码推到 GitHub `main`，且 `app/**` 有变更时，GitHub Actions（`.github/workflows/deploy.yml`）自动跑：生成内嵌前端（`npm run assets`）→ `npm run check` → `npm test` → `wrangler deploy`。也可以在仓库 Actions 页手动 Run workflow。部署凭据是仓库 secret `CLOUDFLARE_API_TOKEN`（Cloudflare API Token，「Edit Cloudflare Workers」模板 + Account D1 Edit，限定 chinnsenn 账号和 chinnsenn.com zone），account ID 写在 workflow 里（不是密钥）。D1 migration 不进 CI，表结构变更仍手动执行，避免推代码误改数据。
 
@@ -54,6 +56,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 公开只读：
 
 - `GET /api/episodes` — 全部期数摘要（含状态），按日期倒序。
+- `GET /api/episodes/latest` — 今日一期（今天或最近一期）详情，首屏一发请求；响应同 `:date`。
 - `GET /api/episodes/:date` — 单期详情；登录时附带进度和「听出来了但意思不准」条目。仅当登录邮箱是站长本人（`OWNER_EMAIL`，默认 iamchinnsenn@gmail.com）时，响应才带 `transcriptText`（片段逐字稿）；未登录、朋友账号、列表和日历接口一律不返回该字段。
 - `GET /api/calendar?month=YYYY-MM` — 某月任务。
 - `GET /api/reviews?today=YYYY-MM-DD` — 复习队列：每期在播出后第 3 天和第 7 天到期（按 episode date 算，过期保留并标逾期天数），含框架、原句时间戳（只给时间不给逐字稿）、登录用户的生词/意思不准条目和造句草稿；无到期时给 `nextDueDate` 和 upcoming。`today` 缺省为东京日期。
