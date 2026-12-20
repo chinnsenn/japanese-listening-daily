@@ -23,6 +23,7 @@
 16. 声に出す関門：progress status=done 必须 retell_done 或 retell_skipped，否则服务端降级 in_progress；retellScore 夹 0–100；复述转写只在本人的 progress 里返回，公开详情与 /api/stats 永不带转写；stats 的复述分数/跳过次数按邮箱隔离。评分纯函数 scoreRetell（覆盖/时长/字数/降级自评/夹取）在 app.js 标记区，测试抽出验证。
 
 17. stepPrompts（每步内容化提示）管理员重写不带时保留已有；shadow 跟读句时间戳由服务端从私有逐字稿推导，只出时间戳不出逐字稿；复述角度不剧透是内容约定（见未钉住）。
+18. AI 批改（/api/ai/check）登录才可用，提示词服务端拼装（框架/任务/原句、只输出 JSON、不混中文 IT 词、复述转写同音汉字不算错）；错误存 ai_corrections 按邮箱隔离，公开接口不带，同一句重查替换旧错误；未知 error_type 归 other，上游返事解析不了 502 且不落库。前端 buildCheckRequest 空句不发（纯逻辑标记区）。
 
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。

@@ -94,6 +94,29 @@ function scoreRetell(o) {
     coverage: null, hits: frames.map(() => false),
     missing: frames.map((_, i) => i), chars: transcript.length, durationSec: dur };
 }
+// ---- AIチェック（自由産出の添削）----
+// 間違いの種類：サーバーの error_type と対応する表示名（日本語＋中国語）
+const AI_ERROR_LABELS = {
+  particle: ["助詞", "助词"], tense: ["時制", "时态"],
+  conjugation: ["活用", "活用"], collocation: ["組み合わせ", "搭配"],
+  word_order: ["語順", "语序"], meaning: ["意味", "意思"],
+  other: ["その他", "其他"],
+};
+const AI_CHECK_KIND_LABELS = {
+  retell: "声に出した文", frame: "フレームの文",
+  apply: "自分のことの文", review: "復習の文",
+};
+// 送信内容の組み立て。空の文は送らない（null）。
+function buildCheckRequest(o) {
+  const text = String(o?.text || "").trim().slice(0, 2000);
+  if (!text || !o?.date || !AI_CHECK_KIND_LABELS[o.kind]) return null;
+  return {
+    date: o.date, kind: o.kind, text,
+    task: String(o.task || "").slice(0, 500),
+    frameText: String(o.frameText || "").slice(0, 300),
+    model: String(o.model || "").slice(0, 200),
+  };
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -921,6 +944,8 @@ async function renderEpisode(date) {
                 .map(([v, label]) => `<button type="button" data-self-rate="${v}">${label}</button>`).join("")}
             </div>
           </div>
+          <p class="hint">録音の文字起こしをAIにチェックしてもらえます。間違いは記録に残ります。</p>
+          ${aiCheckHtml("ai-check-retell")}
           <p class="rec-skip-row">
             <button type="button" class="replay" id="rec-skip">今日はスキップ</button>
             <span class="hint">スキップした回数は記録に残ります。</span>
@@ -930,6 +955,10 @@ async function renderEpisode(date) {
           ${pickRetellPrompts(ep.stepPrompts).map((x, i) => `<li><span class="no">${i + 1}</span><span><span class="jp">${esc(x.jp)}</span>${x.zh ? `<br><span class="hint" lang="zh">${esc(x.zh)}</span>` : ""}</span></li>`).join("")}
           ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<li><span class="no">＋</span><span><span class="jp">${esc(ep.stepPrompts.apply.jp)}</span>${ep.stepPrompts.apply.zh ? `<br><span class="hint" lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</span></li>` : ""}
         </ul>
+        <label class="field-label" for="apply-sentence">自分の文を書いてください（声に出したあとで大丈夫です）</label>
+        <textarea class="free-sentence jp" id="apply-sentence" rows="2"
+          placeholder="自分のことの文を書いてください">${esc(freeDraftLoad(ep.date, "apply", 0))}</textarea>
+        ${aiCheckHtml("ai-check-apply")}
         <details>
           <summary>参考（自分で言い終わってから開いてください）</summary>
           <p class="jp">${esc(ep.retellText)}</p>
@@ -950,6 +979,11 @@ async function renderEpisode(date) {
           ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
           ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
           <p class="hint">${esc((ep.stepPrompts && Array.isArray(ep.stepPrompts.frameTasks) && ep.stepPrompts.frameTasks[i]) || "声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。")}</p>
+          <label class="field-label" for="frame-sentence-${i}">自分の文を書いてください</label>
+          <input type="text" class="free-sentence jp" id="frame-sentence-${i}" data-i="${i}"
+            value="${esc(freeDraftLoad(ep.date, "frame", i))}"
+            placeholder="このフレームで自分のことを言ってください">
+          ${aiCheckHtml(`ai-check-frame-${i}`)}
         </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
       </section>
 
@@ -1037,6 +1071,28 @@ function ratingChartHtml(ratings, label = "1回目の理解", emptyText) {
   <p class="stats-sub">${label}・最新 第${last.issueNo}回 ${last.pct}%</p>`;
 }
 
+// AIチェックの間違い：種類ごとの数と最近のもの（記録カード用）
+function correctionCountsHtml(byType) {
+  const entries = Object.entries(byType || {})
+    .sort((a, b) => b[1] - a[1]);
+  if (!entries.length) return "";
+  return `<p class="corr-counts">${entries.map(([type, n]) => {
+    const [jp, zh] = AI_ERROR_LABELS[type] || AI_ERROR_LABELS.other;
+    return `<span class="corr-chip">${jp}・<span lang="zh">${zh}</span> ${n}回</span>`;
+  }).join("")}</p>`;
+}
+function correctionsStatsHtml(c) {
+  if (!c || !c.total) return "";
+  const recent = (c.corrections || []).slice(0, 3).map((x) => `
+    <div class="corr-recent">
+      <p class="jp corr-orig">${esc(x.errorOriginal || x.originalText)}</p>
+      ${x.correctedText ? `<p class="jp corr-fix">→ ${esc(x.correctedText)}</p>` : ""}
+    </div>`).join("");
+  return `<h3 class="stats-rec-title">AIチェックの間違い（合計${c.total}件）</h3>
+    ${correctionCountsHtml(c.byType)}${recent}
+    <p class="stats-sub">全部は「言葉」の画面で見られます。</p>`;
+}
+
 async function loadStatsEntry() {
   const slot = document.getElementById("stats-entry");
   if (!slot || !loggedIn) return;
@@ -1051,6 +1107,7 @@ async function loadStatsEntry() {
     ${ratingChartHtml((data.retellScores || []).map((r) => ({ ...r, pct: r.score })),
       "声に出した点数", "声に出して録音すると、ここに点数の線が出ます。")}
     ${data.skipCount ? `<p class="stats-sub">声に出すのをスキップした回：${data.skipCount}回</p>` : ""}
+    ${correctionsStatsHtml(data.corrections)}
     ${(data.recordings || []).length ? `<h3 class="stats-rec-title">録音を聞き比べる</h3>
       ${[...data.recordings].reverse().map((r) => `<div class="stats-rec">
         <p class="stats-rec-meta">${r.issueNo ? `第${r.issueNo}回・` : ""}${fmtDate(r.date)}${r.durationSec ? `・${fmtClock(r.durationSec)}` : ""}</p>
@@ -1058,6 +1115,82 @@ async function loadStatsEntry() {
       </div>`).join("")}
       <p class="stats-sub">古い録音と新しい録音を続けて聞くと、違いが分かります。</p>` : ""}
   </section>`;
+}
+
+// ---- AIチェック：自由に言った/書いた文を添削してもらい、間違いを記録する ----
+function aiCheckHtml(id) {
+  return `<div class="ai-check" id="${id}">
+    <button type="button" class="btn ghost ai-check-btn">AIにチェックしてもらう</button>
+    <div class="ai-check-result" aria-live="polite" hidden></div>
+  </div>`;
+}
+function aiCheckResultHtml(r) {
+  const head = r.verdict === "ok"
+    ? `<p class="ai-check-verdict ok">✓ 問題ありません</p>`
+    : r.verdict === "minor"
+      ? `<p class="ai-check-verdict minor">△ 小さい間違いがあります</p>`
+      : `<p class="ai-check-verdict wrong">✗ 直すところがあります</p>`;
+  const errors = (r.errors || []).map((e) => {
+    const [jp, zh] = AI_ERROR_LABELS[e.type] || AI_ERROR_LABELS.other;
+    return `<li><span class="ai-err-type">${jp}・<span lang="zh">${zh}</span></span>
+      ${e.original ? `<span class="jp ai-err-orig">${esc(e.original)}</span>` : ""}
+      ${e.corrected ? `<span class="ai-err-arrow">→</span><span class="jp ai-err-fix">${esc(e.corrected)}</span>` : ""}
+      ${e.explanation ? `<p class="ai-err-why" lang="zh">${esc(e.explanation)}</p>` : ""}</li>`;
+  }).join("");
+  return `${head}
+    ${errors ? `<ul class="ai-err-list">${errors}</ul>` : ""}
+    ${r.corrected ? `<p class="frame-label">直した文</p><p class="frame-orig jp">${esc(r.corrected)}</p>` : ""}
+    ${r.comment ? `<p class="ai-check-comment" lang="zh">${esc(r.comment)}</p>` : ""}
+    ${r.saved ? `<p class="hint">間違い${r.saved}件を記録しました。左の記録と「言葉」の画面で見られます。</p>` : ""}`;
+}
+// getPayload: () => ({date,kind,text,task,frameText}) か {hint:"先に…"} を返す
+function bindAiCheck(id, getPayload) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  const btn = box.querySelector(".ai-check-btn");
+  const out = box.querySelector(".ai-check-result");
+  btn.onclick = async () => {
+    if (!loggedIn) {
+      out.hidden = false;
+      out.innerHTML = `<p class="hint">ログインするとAIにチェックしてもらえます。<button type="button" class="replay" data-go-login>ログイン</button></p>`;
+      bindEmptyActions(null);
+      return;
+    }
+    const payload = getPayload();
+    if (!payload || payload.hint) {
+      out.hidden = false;
+      out.innerHTML = `<p class="hint">${esc(payload?.hint || "先に文を書いてください。")}</p>`;
+      return;
+    }
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = "AIがチェックしています…";
+    out.hidden = false;
+    out.innerHTML = `<p class="hint">AIがチェックしています。少し待ってください。</p>`;
+    try {
+      if (!aiCurrentModel()) await aiLoadModels();
+      const req = buildCheckRequest({ ...payload, model: aiCurrentModel() });
+      if (!req) throw new Error("先に文を書いてください。");
+      const result = await api("/api/ai/check", {
+        method: "POST", body: JSON.stringify(req) });
+      out.innerHTML = aiCheckResultHtml(result);
+      loadStatsEntry(); // 記録カードの間違い統計を更新する
+    } catch (err) {
+      out.innerHTML = `<p class="hint">チェックできませんでした：${esc(err.message)}</p>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  };
+}
+// 自由入力の下書きはこの端末に残す（回・種類ごと）
+function freeDraftKey(date, kind, i) { return `jld-free-${date}-${kind}-${i}`; }
+function freeDraftLoad(date, kind, i) {
+  try { return localStorage.getItem(freeDraftKey(date, kind, i)) || ""; }
+  catch { return ""; }
+}
+function freeDraftSave(date, kind, i, value) {
+  try { localStorage.setItem(freeDraftKey(date, kind, i), value); } catch {}
 }
 
 function renderQuestions() {
@@ -1455,6 +1588,34 @@ function bindEpisodeEvents() {
     };
   }
   bindRecorder();
+  // AIチェック：復述の文字起こし・自分のことの文・フレームの文
+  bindAiCheck("ai-check-retell", () => {
+    const text = (current.progress.retellTranscript || "").trim();
+    if (!text) return { hint: "まだ文字起こしがありません。先に録音してください。このブラウザで文字起こしができないときは、チェックもできません。" };
+    const prompts = pickRetellPrompts(current.episode.stepPrompts)
+      .map((x) => x.jp).join(" ");
+    return { date: current.episode.date, kind: "retell", text, task: prompts };
+  });
+  const applyEl = document.getElementById("apply-sentence");
+  if (applyEl) applyEl.oninput = () =>
+    freeDraftSave(current.episode.date, "apply", 0, applyEl.value);
+  bindAiCheck("ai-check-apply", () => ({
+    date: current.episode.date, kind: "apply",
+    text: applyEl?.value || "",
+    task: current.episode.stepPrompts?.apply?.jp || current.episode.applyText || "",
+  }));
+  document.querySelectorAll(".free-sentence[data-i]").forEach((el) => {
+    el.oninput = () => freeDraftSave(current.episode.date, "frame",
+      Number(el.dataset.i), el.value);
+  });
+  (current.episode.expressions || []).forEach((e, i) => {
+    bindAiCheck(`ai-check-frame-${i}`, () => ({
+      date: current.episode.date, kind: "frame",
+      text: document.getElementById(`frame-sentence-${i}`)?.value || "",
+      frameText: e.text,
+      task: (current.episode.stepPrompts?.frameTasks || [])[i] || "",
+    }));
+  });
   const form = document.getElementById("uncertain-form");
   if (form) {
     form.onsubmit = async (event) => {
@@ -1583,6 +1744,7 @@ function drawReviews() {
         <label class="field-label" for="rev-s-${key}-${i}">自分の文（声に出してから書いてください）</label>
         <input type="text" class="rev-sentence jp" id="rev-s-${key}-${i}" data-key="${key}" data-i="${i}"
           value="${esc(drafts[i] || "")}" placeholder="このフレームで自分のことを言ってください">
+        ${aiCheckHtml(`ai-check-rev-${key}-${i}`)}
       </div>`).join("")}
       ${d.recording ? `<h4 class="section-title">そのときの自分の録音</h4>
         <div class="rec-play"><audio controls preload="none" src="/api/recordings/${d.date}"></audio>
@@ -1633,6 +1795,17 @@ function drawReviews() {
         } catch { /* 下書き保存の失敗は完了時に再送される */ }
       }, 800);
     };
+  });
+  data.due.forEach((d) => {
+    const key = reviewKey(d);
+    (d.expressions || []).forEach((e, i) => {
+      bindAiCheck(`ai-check-rev-${key}-${i}`, () => ({
+        date: d.date, kind: "review",
+        text: document.getElementById(`rev-s-${key}-${i}`)?.value || "",
+        frameText: e.text,
+        task: "復習です。このフレームで自分のことを言ってください。",
+      }));
+    });
   });
   app.querySelectorAll(".rev-complete").forEach((btn) => {
     btn.onclick = async () => {
@@ -1806,9 +1979,12 @@ async function renderWords() {
     return;
   }
   app.innerHTML = skeletonSheet(4);
-  let data;
+  let data, corr = { corrections: [], byType: {}, total: 0 };
   try {
-    data = await api("/api/uncertain-words");
+    [data, corr] = await Promise.all([
+      api("/api/uncertain-words"),
+      api("/api/corrections").catch(() => corr),
+    ]);
   } catch (err) {
     app.innerHTML = errorState(err, "words-retry");
     bindEmptyActions(renderWords);
@@ -1840,6 +2016,18 @@ async function renderWords() {
         </dl>` : ""}
         <button type="button" class="delete-word" data-id="${w.id}">消す</button>
       </div>`).join("") : `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
+    <h3 class="section-title">AIチェックの間違い${corr.total ? `（合計${corr.total}件）` : ""}</h3>
+    ${corr.total ? `${correctionCountsHtml(corr.byType)}
+      ${corr.corrections.map((x) => {
+        const [jp, zh] = AI_ERROR_LABELS[x.type] || AI_ERROR_LABELS.other;
+        return `<div class="word-entry">
+          <span class="state">${x.issueNo ? `第${x.issueNo}回・` : ""}${fmtDate(x.date)}・${AI_CHECK_KIND_LABELS[x.kind] || x.kind}・${jp}（<span lang="zh">${zh}</span>）</span>
+          <div class="heard jp">${esc(x.originalText)}</div>
+          ${x.correctedText ? `<div class="corr-fix jp">→ ${esc(x.correctedText)}</div>` : ""}
+          ${x.explanation ? `<div class="ctx" lang="zh">${esc(x.explanation)}</div>` : ""}
+        </div>`;
+      }).join("")}`
+      : `<div class="empty-inline"><span>まだ記録がありません。自分の文をAIにチェックしてもらうと、間違いがここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
   </div>`;
   app.querySelectorAll(".delete-word").forEach((btn) => {
     btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id), null);

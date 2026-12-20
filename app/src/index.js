@@ -391,6 +391,98 @@ async function aiFetchModels(env) {
   return models;
 }
 
+// ---- AI check: correction of free production (retell / frame / apply / review) ----
+// The prompt is built server-side so the structure is fixed; the model must
+// answer JSON only. Errors are saved per email in ai_corrections.
+const AI_CHECK_KINDS = ["retell", "frame", "apply", "review"];
+const AI_ERROR_TYPES = ["particle", "tense", "conjugation", "collocation",
+  "word_order", "meaning", "other"];
+function pickAiModel(env, requested) {
+  const allowed = aiOverrideModels(env);
+  const model = String(requested || env.AI_DEFAULT_MODEL || allowed[0] || "")
+    .trim().slice(0, 200);
+  if (!model) return { error: "モデルを選んでください。AIに聞くの歯車から設定を開いてください。" };
+  if (allowed.length && !allowed.includes(model)) {
+    return { error: "このモデルは使えません。リストから選んでください。" };
+  }
+  return { model };
+}
+function buildAiCheckMessages({ kind, text, task, frameText, episode }) {
+  const frames = parseJsonField(episode?.expressions_json, [])
+    .map((e) => `・${e.text}`).join("\n");
+  const kindNote = kind === "retell"
+    ? "これは音声認識の文字起こしです。同音の漢字の違いや句読点のなさは、間違いに数えないでください。文法と意味だけ見てください。"
+    : "これは学生が自分で書いた文です。";
+  const system = `あなたは精通中文的日语母语老师，正在批改一位中国学习者自己产出的日语句子。他已通过 JLPT N2，听力和口语较弱，在东京便利店打工、找 Android 工程师工作。
+批改约定：
+・只纠错，不重写他的风格：改好的句子尽量保留他原来的词和说法，只改错的地方。
+・日语句子用简单、完整的说法，不要省略的碎句；不要混入中文 IT 词汇（比如「接口」「后台」「线程」），要用日语实际的说法。
+・讲解用简体中文，短而具体，先讲人话，不堆语法术语。
+・小毛病（不影响理解）也指出，但标成 minor；没错就说没错，不要硬找错。
+・只输出 JSON，不要输出 JSON 以外的任何文字，不要用代码块包裹。JSON 的形：
+{"verdict":"ok|minor|wrong","errors":[{"type":"particle|tense|conjugation|collocation|word_order|meaning|other","original":"错的那一小段原文","corrected":"改好的那一小段","explanation":"中文讲解，一两句"}],"corrected":"整句改好的版本（没错时与原句相同）","comment":"中文总评，一句，先肯定再说最该改的一处"}
+type 的意思：particle=助词，tense=时态，conjugation=活用（动词/形容词变形），collocation=搭配，word_order=语序，meaning=意思不对或没完成任务，other=其他。`;
+  const user = [
+    episode ? `今日の練習：第${episode.issue_no}回「${episode.title}」` : "",
+    frames ? `この回のフレーム：\n${frames}` : "",
+    frameText ? `使うフレーム：${frameText}` : "",
+    task ? `課題：${task}` : "",
+    kindNote,
+    `学生の文：\n${text}`,
+  ].filter(Boolean).join("\n\n");
+  return [{ role: "system", content: system }, { role: "user", content: user }];
+}
+function parseAiCheckResult(content) {
+  let raw = String(content || "").trim()
+    .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  let data;
+  try { data = JSON.parse(raw.slice(start, end + 1)); } catch { return null; }
+  if (!data || typeof data !== "object") return null;
+  const errors = (Array.isArray(data.errors) ? data.errors : []).slice(0, 10)
+    .filter((e) => e && typeof e === "object")
+    .map((e) => ({
+      type: AI_ERROR_TYPES.includes(e.type) ? e.type : "other",
+      original: String(e.original || "").slice(0, 200),
+      corrected: String(e.corrected || "").slice(0, 200),
+      explanation: String(e.explanation || "").slice(0, 500),
+    }))
+    .filter((e) => e.original || e.explanation);
+  const verdict = ["ok", "minor", "wrong"].includes(data.verdict)
+    ? data.verdict : (errors.length ? "wrong" : "ok");
+  return {
+    verdict: errors.length ? verdict : "ok",
+    errors,
+    corrected: String(data.corrected || "").slice(0, 2000),
+    comment: String(data.comment || "").slice(0, 500),
+  };
+}
+function correctionView(row) {
+  return {
+    id: row.id, date: row.date, issueNo: row.issue_no ?? null,
+    kind: row.kind, originalText: row.original_text,
+    type: row.error_type, errorOriginal: row.error_original || "",
+    correctedText: row.corrected_text || "",
+    explanation: row.explanation || "", createdAt: row.created_at,
+  };
+}
+async function correctionsSummary(env, email, limit = 50) {
+  const { results } = await env.DB.prepare(
+    `SELECT c.*, e.date AS date, e.issue_no AS issue_no
+     FROM ai_corrections c JOIN episodes e ON e.id = c.episode_id
+     WHERE c.user_email = ? ORDER BY c.created_at DESC, c.id DESC LIMIT ?`,
+  ).bind(email, limit).all();
+  const { results: counts } = await env.DB.prepare(
+    `SELECT error_type, COUNT(*) AS n FROM ai_corrections
+     WHERE user_email = ? GROUP BY error_type`,
+  ).bind(email).all();
+  const byType = {};
+  let total = 0;
+  for (const c of counts) { byType[c.error_type] = c.n; total += c.n; }
+  return { corrections: results.map(correctionView), byType, total };
+}
+
 async function getEpisodeRow(env, date, email = "") {
   return env.DB.prepare(
     `SELECT e.*, p.status AS status FROM episodes e
@@ -577,6 +669,7 @@ async function handleApi(request, env, url) {
         .map((r) => ({ date: r.date, issueNo: r.issue_no, score: r.retell_score })),
       skipCount: retell.filter((r) => r.retell_skipped).length,
       recordings,
+      corrections: await correctionsSummary(env, email, 5),
     });
   }
 
@@ -858,13 +951,9 @@ async function handleApi(request, env, url) {
     const body = await readJson(request);
     if (!body) return error("リクエストの内容がJSONではありません。");
     // AI_MODELS set = allowlist. Unset = upstream /models list or manual name.
-    const allowed = aiOverrideModels(env);
-    const model = String(body.model || env.AI_DEFAULT_MODEL || allowed[0] || "")
-      .trim().slice(0, 200);
-    if (!model) return error("モデルを選んでください。");
-    if (allowed.length && !allowed.includes(model)) {
-      return error("このモデルは使えません。リストから選んでください。");
-    }
+    const picked = pickAiModel(env, body.model);
+    if (picked.error) return error(picked.error);
+    const model = picked.model;
     const messages = Array.isArray(body.messages) ? body.messages : null;
     if (!messages || !messages.length || messages.length > 30) {
       return error("質問の内容が正しくありません。");
@@ -904,6 +993,74 @@ async function handleApi(request, env, url) {
         "x-content-type-options": "nosniff",
       },
     });
+  }
+
+  // AI check of free production. Login only; errors saved per email.
+  // Re-checking the same sentence replaces its old errors (no double count).
+  if (path === "/api/ai/check" && method === "POST") {
+    if (!email) return error("AIにチェックしてもらうにはログインしてください。", 401);
+    if (rateLimited(request, 20, `ai:${email}`)) {
+      return error("AIへの質問が多すぎます。少し待ってから試してください。", 429);
+    }
+    const { base, message } = aiBaseUrl(env);
+    if (message) return error(message, 503);
+    const body = await readJson(request);
+    if (!body) return error("リクエストの内容がJSONではありません。");
+    const kind = AI_CHECK_KINDS.includes(body.kind) ? body.kind : null;
+    const text = String(body.text || "").trim().slice(0, 2000);
+    if (!kind || !text) return error("チェックする文を書いてください。");
+    if (!DATE_RE.test(body.date || "")) return error("date（YYYY-MM-DD）が必要です。");
+    const row = await getEpisodeRow(env, body.date, email);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
+    const picked = pickAiModel(env, body.model);
+    if (picked.error) return error(picked.error);
+    const messages = buildAiCheckMessages({
+      kind, text,
+      task: String(body.task || "").slice(0, 500),
+      frameText: String(body.frameText || "").slice(0, 300),
+      episode: row,
+    });
+    let upstream;
+    try {
+      upstream = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${env.AI_API_KEY}`,
+        },
+        body: JSON.stringify({ model: picked.model, messages, stream: false }),
+        signal: AbortSignal.timeout(120000),
+      });
+    } catch {
+      return error("AIサービスにつながりませんでした。AI_BASE_URLを確認してください。", 502);
+    }
+    const data = await upstream.json().catch(() => null);
+    if (!upstream.ok) {
+      const detail = data?.error?.message || `うまくいきませんでした（${upstream.status}）`;
+      return error(`エラー：${detail}`, 502);
+    }
+    const result = parseAiCheckResult(data?.choices?.[0]?.message?.content);
+    if (!result) {
+      return error("AIの返事を読み取れませんでした。もう一度試してください。", 502);
+    }
+    await env.DB.prepare(
+      `DELETE FROM ai_corrections
+       WHERE user_email = ? AND episode_id = ? AND kind = ? AND original_text = ?`,
+    ).bind(email, row.id, kind, text).run();
+    for (const e of result.errors) {
+      await env.DB.prepare(
+        `INSERT INTO ai_corrections (episode_id, user_email, kind, original_text,
+           error_type, error_original, corrected_text, explanation)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(row.id, email, kind, text, e.type, e.original,
+        result.corrected || e.corrected, e.explanation).run();
+    }
+    return json({ ok: true, ...result, saved: result.errors.length });
+  }
+
+  if (path === "/api/corrections" && method === "GET") {
+    if (!email) return error("ログインすると記録が見られます。", 401);
+    return json(await correctionsSummary(env, email, 100));
   }
 
   if (path === "/api/admin/episodes" && method === "POST") {

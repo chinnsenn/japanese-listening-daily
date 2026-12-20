@@ -79,6 +79,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。
 - `POST /api/reviews/:date/:offset/complete` — 标记该轮复习完成（两轮分别记，幂等）。
 - `GET /api/ai/models` / `POST /api/ai/chat` — AI 询问（登录后，见下「AIに聞く」）。
+- `POST /api/ai/check` — AI 批改自由产出（登录后）：body `{date, kind: retell|frame|apply|review, text, task?, frameText?, model?}`。服务端拼提示词（本期框架+任务+原句，要求只输出 JSON：verdict/errors[{type,original,corrected,explanation}]/corrected/comment；复述转写注明同音汉字不算错），错误按邮箱存 `ai_corrections`（一错一行，type 为 particle/tense/conjugation/collocation/word_order/meaning/other）；同一句重查替换旧错误不重复计数。入口：第 2 步录音转写、套用造句输入、第 3 步每框架造句输入、复习造句输入，按钮均为「AIにチェックしてもらう」。`GET /api/corrections` 查本人错题列表与按类型统计；`/api/stats` 附带最近 5 条与统计（记录卡显示，完整列表在「言葉」页）。migration `009-ai-corrections.sql` 须先手动执行到远程 D1 再推代码。
 - `PUT /api/recordings/:date?duration=秒` — 上传复述录音（audio/*，≤10MB），存 R2 bucket `japanese-listening-recordings`，key 为 `邮箱/日期`，每期只保留最近一次；`GET` 回放自己的，`DELETE` 删除。单期详情和复习队列附带 `recording` 元信息（时长/保存时间）。
 
 管理员（Bearer `ADMIN_TOKEN`）：

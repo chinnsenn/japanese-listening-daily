@@ -845,3 +845,31 @@ body.ai-open{overflow:hidden}
 .rec-self{margin-top:14px}
 .rec-self .segmented{flex-wrap:wrap}
 .rec-skip-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 0}
+/* AIチェック（自由産出の添削）と間違い記録 */
+.ai-check{margin:14px 0 4px}
+.ai-check-btn{min-height:44px}
+.ai-check-btn:disabled{opacity:.55}
+.ai-check-result{margin-top:12px;padding:14px 16px;border-radius:var(--r-sm);background:var(--card)}
+.ai-check-result .hint{margin:0}
+.ai-check-verdict{margin:0;font-weight:700;font-size:16px}
+.ai-check-verdict.ok{color:#1a7f37}
+.ai-check-verdict.minor{color:#b25e09}
+.ai-check-verdict.wrong{color:#c81e1e}
+.ai-err-list{margin:10px 0 0;padding:0;list-style:none}
+.ai-err-list li{padding:10px 0;border-top:1px solid var(--line);line-height:1.7}
+.ai-err-type{display:inline-block;margin-right:10px;padding:2px 10px;border-radius:999px;
+  background:var(--bg2);color:var(--muted);font-size:13px;font-weight:650}
+.ai-err-orig{text-decoration:line-through;text-decoration-thickness:1px}
+.ai-err-arrow{margin:0 6px;color:var(--muted)}
+.ai-err-fix{font-weight:650}
+.ai-err-why{margin:4px 0 0;color:var(--muted);font-size:14.5px;line-height:1.65}
+.ai-check-comment{margin:12px 0 0;line-height:1.7}
+.free-sentence{margin-top:8px}
+textarea.free-sentence{resize:vertical;line-height:1.7}
+.corr-counts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.corr-chip{padding:4px 12px;border-radius:999px;background:var(--card);
+  color:var(--muted);font-size:13.5px;font-weight:650}
+.corr-recent{padding:8px 0;border-top:1px solid var(--line)}
+.corr-recent p{margin:0;line-height:1.65;font-size:14.5px}
+.corr-orig{color:var(--muted)}
+.corr-fix{font-weight:650}

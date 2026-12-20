@@ -9,8 +9,10 @@ function makeDb() {
   const progress = new Map();
   const uncertain = [];
   const reviews = new Map();
+  const corrections = [];
   let nextEpisodeId = 1;
   let nextUncertainId = 1;
+  let nextCorrectionId = 1;
 
   function withStatus(row, email = "") {
     return { ...row, status: progress.get(`${row.id}:${email}`)?.status || null };
@@ -105,6 +107,18 @@ function makeDb() {
           return { results: [...episodes].sort((a, b) => a.date.localeCompare(b.date))
             .map((e) => ({ date: e.date, issue_no: e.issue_no, title: e.title })) };
         }
+        if (s.includes("FROM ai_corrections c")) {
+          return { results: corrections.filter((c) => c.user_email === args[0])
+            .sort((a, b) => b.id - a.id).slice(0, args[1])
+            .map((c) => { const ep = episodes.find((e) => e.id === c.episode_id);
+              return { ...c, date: ep.date, issue_no: ep.issue_no }; }) };
+        }
+        if (s.includes("GROUP BY error_type")) {
+          const byType = new Map();
+          for (const c of corrections.filter((c) => c.user_email === args[0]))
+            byType.set(c.error_type, (byType.get(c.error_type) || 0) + 1);
+          return { results: [...byType].map(([error_type, n]) => ({ error_type, n })) };
+        }
         if (s.includes("missed_words_text <> ''")) {
           return { results: [...progress.values()].filter((p) => p.user_email === args[0] && p.missed_words_text)
             .map((p) => ({
@@ -181,13 +195,30 @@ function makeDb() {
           if (row) Object.assign(row, { reading, meaning, difference, example, status: "已讲解" });
           return { meta: {} };
         }
+        if (s.startsWith("DELETE FROM ai_corrections")) {
+          for (let i = corrections.length - 1; i >= 0; i--) {
+            const c = corrections[i];
+            if (c.user_email === args[0] && c.episode_id === args[1] &&
+                c.kind === args[2] && c.original_text === args[3])
+              corrections.splice(i, 1);
+          }
+          return { meta: {} };
+        }
+        if (s.startsWith("INSERT INTO ai_corrections")) {
+          const [episode_id, user_email, kind, original_text, error_type,
+            error_original, corrected_text, explanation] = args;
+          corrections.push({ id: nextCorrectionId++, episode_id, user_email, kind,
+            original_text, error_type, error_original, corrected_text,
+            explanation, created_at: "now" });
+          return { meta: {} };
+        }
         throw new Error(`mock run() unhandled: ${s}`);
       },
     };
     return stmt;
   }
 
-  return { prepare, _state: { episodes, progress, uncertain, reviews } };
+  return { prepare, _state: { episodes, progress, uncertain, reviews, corrections } };
 }
 
 function makeR2() {
@@ -1122,4 +1153,129 @@ test("stepPrompts round-trip, shadow timestamp derived, survive rewrite", async 
   data = await res.json();
   assert.equal(data.episode.stepPrompts.apply.zh, "套到自己的工作");
   assert.equal(data.episode.stepPrompts.shadow[0].t, 300);
+});
+
+// ---- AIチェック（自由産出の添削）と間違い記録（2026-12-20）----
+
+test("ai check: structured feedback saved per email, counts, re-check replaces", async () => {
+  const e = env();
+  e.AI_BASE_URL = "https://ai.example.com/v1";
+  e.AI_API_KEY = "sk-test";
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, expressions: [{ text: "○○のために、○○をしました" }] },
+    { authorization: "Bearer test-admin" }), e);
+  const authA = { "cf-access-authenticated-user-email": "a@example.com" };
+  const authB = { "cf-access-authenticated-user-email": "b@example.com" };
+  const realFetch = globalThis.fetch;
+  let sentBody = null;
+  let reply = JSON.stringify({
+    verdict: "wrong",
+    errors: [
+      { type: "particle", original: "仕事をため", corrected: "仕事のため",
+        explanation: "「ため」の前は「の」です。" },
+      { type: "bogus", original: "行きましたです", corrected: "行きました",
+        explanation: "二重の丁寧です。" },
+    ],
+    corrected: "仕事のために、勉強をしました。",
+    comment: "框架用对了，只改助词。",
+  });
+  globalThis.fetch = async (url, opts) => {
+    sentBody = JSON.parse(opts.body);
+    return new Response(JSON.stringify(
+      { choices: [{ message: { content: reply } }] }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    // Unauthenticated: 401, nothing saved.
+    let res = await worker.fetch(jsonReq("/api/ai/check", "POST",
+      { date: "2026-12-17", kind: "frame", text: "仕事をために勉強しました" }), e);
+    assert.equal(res.status, 401);
+    // Empty text / bad kind: 400.
+    res = await worker.fetch(jsonReq("/api/ai/check", "POST",
+      { date: "2026-12-17", kind: "frame", text: "  " }, authA), e);
+    assert.equal(res.status, 400);
+    res = await worker.fetch(jsonReq("/api/ai/check", "POST",
+      { date: "2026-12-17", kind: "nope", text: "文です" }, authA), e);
+    assert.equal(res.status, 400);
+
+    res = await worker.fetch(jsonReq("/api/ai/check", "POST", {
+      date: "2026-12-17", kind: "frame", model: "m1",
+      text: "仕事をために、勉強をしましたです",
+      frameText: "○○のために、○○をしました", task: "自分の仕事のことで言ってください",
+    }, authA), e);
+    assert.equal(res.status, 200);
+    const checked = await res.json();
+    assert.equal(checked.verdict, "wrong");
+    assert.equal(checked.saved, 2);
+    assert.equal(checked.errors[1].type, "other"); // unknown type normalised
+    // Prompt construction: frame, task, sentence, JSON-only, no Chinese IT words rule.
+    const prompt = sentBody.messages.map((m) => m.content).join("\n");
+    assert.match(prompt, /○○のために、○○をしました/);
+    assert.match(prompt, /自分の仕事のことで言ってください/);
+    assert.match(prompt, /仕事をために、勉強をしましたです/);
+    assert.match(prompt, /只输出 JSON/);
+    assert.match(prompt, /不要混入中文 IT 词汇/);
+    assert.equal(sentBody.stream, false);
+
+    // Own list + counts; other email sees nothing; stats carries summary.
+    res = await worker.fetch(req("/api/corrections", { headers: authA }), e);
+    let list = await res.json();
+    assert.equal(list.total, 2);
+    assert.equal(list.byType.particle, 1);
+    assert.equal(list.corrections[0].originalText, "仕事をために、勉強をしましたです");
+    assert.equal(list.corrections[0].correctedText, "仕事のために、勉強をしました。");
+    res = await worker.fetch(req("/api/corrections", { headers: authB }), e);
+    assert.equal((await res.json()).total, 0);
+    res = await worker.fetch(req("/api/corrections"), e);
+    assert.equal(res.status, 401);
+    res = await worker.fetch(req("/api/stats", { headers: authA }), e);
+    assert.equal((await res.json()).corrections.total, 2);
+    // Public episode detail never carries corrections.
+    res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+    assert.ok(!(await res.text()).includes("仕事をために"));
+
+    // Re-check same sentence, now clean (fenced JSON): old errors replaced.
+    reply = "```json\n" + JSON.stringify({ verdict: "ok", errors: [],
+      corrected: "仕事をために、勉強をしましたです", comment: "大丈夫です。" }) + "\n```";
+    res = await worker.fetch(jsonReq("/api/ai/check", "POST", {
+      date: "2026-12-17", kind: "frame", model: "m1",
+      text: "仕事をために、勉強をしましたです",
+    }, authA), e);
+    assert.equal((await res.json()).saved, 0);
+    res = await worker.fetch(req("/api/corrections", { headers: authA }), e);
+    assert.equal((await res.json()).total, 0);
+
+    // Unparseable upstream reply: 502, nothing saved.
+    reply = "すみません、よく分かりません。";
+    res = await worker.fetch(jsonReq("/api/ai/check", "POST", {
+      date: "2026-12-17", kind: "retell", model: "m1", text: "カフェで働きました",
+    }, authA), e);
+    assert.equal(res.status, 502);
+    assert.equal(e.DB._state.corrections.length, 0);
+    // Retell prompt tells the model ASR homophones are not errors.
+    assert.match(sentBody.messages.map((m) => m.content).join("\n"),
+      /音声認識の文字起こし/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("pure: buildCheckRequest trims, caps, rejects empty/bad kind", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { buildCheckRequest, AI_ERROR_LABELS } = new Function(
+    `${block}; return { buildCheckRequest, AI_ERROR_LABELS };`)();
+  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "frame", text: " " }), null);
+  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "nope", text: "文" }), null);
+  assert.equal(buildCheckRequest({ kind: "frame", text: "文" }), null);
+  const req = buildCheckRequest({ date: "2026-12-17", kind: "review",
+    text: "  文です  ", task: "t", frameText: "f", model: "m" });
+  assert.deepEqual(req, { date: "2026-12-17", kind: "review", text: "文です",
+    task: "t", frameText: "f", model: "m" });
+  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "apply",
+    text: "あ".repeat(3000) }).text.length, 2000);
+  for (const t of ["particle", "tense", "conjugation", "collocation",
+                   "word_order", "meaning", "other"])
+    assert.ok(AI_ERROR_LABELS[t], t);
 });
