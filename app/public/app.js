@@ -124,6 +124,27 @@ function captureAtSec(now, segStart, segEnd) {
   if (!Number.isFinite(t) || !(segEnd > segStart)) return null;
   return Math.round(Math.min(segEnd, Math.max(segStart, t)));
 }
+// 速メモの自動一時停止：書き始めたら止め、保存／取消で、止める前に
+// 再生していたときだけ再開する。保存に失敗したら止めたまま（再試行できる）。
+// 手動で再生操作をしたら再開予約は消す（保存時に勝手に再生しない）。
+function memoPauseTransition(pendingResume, event) {
+  const pending = pendingResume === true;
+  switch (event?.type) {
+    case "start":
+      return event.playing
+        ? { pendingResume: true, pause: true, resume: false }
+        : { pendingResume: pending, pause: false, resume: false };
+    case "done":
+    case "cancel":
+      return { pendingResume: false, pause: false, resume: pending };
+    case "fail":
+      return { pendingResume: pending, pause: false, resume: false };
+    case "manual":
+      return { pendingResume: false, pause: false, resume: false };
+    default:
+      return { pendingResume: pending, pause: false, resume: false };
+  }
+}
 // 第5步合并去重：止まった言葉（missedWordsText）里与已记词重复的行不再重复显示/保存
 function dedupeMissedWords(missedWordsText, uncertainWords) {
   const known = new Set((uncertainWords || [])
@@ -142,6 +163,7 @@ const playerbar = document.getElementById("playerbar");
 let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
 let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null, pendingLine = null;
 let pbEnded = false, pbAutoSeekAt = 0; // 終了闩と自動seek冷却（qoe洪水防止） // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
+let memoPendingResume = false; // 速メモで止めた再生を、保存／取消で再開するか（2つのメモ欄で共有）
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
 function pbSeek(t, play) {
@@ -149,6 +171,26 @@ function pbSeek(t, play) {
   try { ytPlayer.seekTo(Math.min(segEnd, Math.max(segStart, t)), true); if (play) ytPlayer.playVideo(); } catch {}
 }
 function abActive() { return abA !== null && abB !== null; }
+// 速メモ用：再生中（バッファ中も含む）なら止めて再開を予約する。
+// 止める前に時刻を凍結できるよう、呼び出し側が先に pbNow() を読む。
+function memoPauseForTyping() {
+  let state = -1; try { state = ytPlayer?.getPlayerState?.(); } catch {}
+  const r = memoPauseTransition(memoPendingResume,
+    { type: "start", playing: state === 1 || state === 3 });
+  memoPendingResume = r.pendingResume;
+  if (r.pause) { try { ytPlayer.pauseVideo(); } catch {} pbUpdate(); }
+}
+function memoFinishTyping(type) { // "done" | "cancel" | "fail"
+  const r = memoPauseTransition(memoPendingResume, { type });
+  memoPendingResume = r.pendingResume;
+  if (r.resume && ytPlayer && ytReady) {
+    try { ytPlayer.playVideo(); } catch {}
+    startPbTimer(); pbUpdate();
+  }
+}
+function memoManualPlayback() {
+  memoPendingResume = memoPauseTransition(memoPendingResume, { type: "manual" }).pendingResume;
+}
 function renderAB() {
   const dur = Math.max(1, segEnd - segStart);
   const pct = (t) => `${Math.min(100, Math.max(0, ((t - segStart) / dur) * 100))}%`;
@@ -268,7 +310,7 @@ function setupPlayer(ep) {
   if (window.YT && YT.Player) init();
   else { window.onYouTubeIframeAPIReady = init;
     if (!document.getElementById("yt-api")) { const sc = document.createElement("script"); sc.id = "yt-api"; sc.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(sc); } }
-  pbEnded = false; pbAutoSeekAt = 0;
+  pbEnded = false; pbAutoSeekAt = 0; memoPendingResume = false;
   stopPbTimer(); startPbTimer();
 }
 function applyPendingLine() {
@@ -280,6 +322,7 @@ function applyPendingLine() {
   freeUntil = next; setTimeout(go, 350);
 }
 function togglePlay() {
+  memoManualPlayback();
   if (!ytPlayer || !ytReady) return;
   const state = ytPlayer.getPlayerState();
   if (state === 1) { ytPlayer.pauseVideo(); return; }
@@ -291,6 +334,7 @@ function togglePlay() {
   pbUpdate();
 }
 function skipBy(delta) {
+  memoManualPlayback();
   if (!ytPlayer || !ytReady) return;
   let t = pbNow() + delta;
   // AB 中は AB の中だけ動く。出たいときは「解除」を押す。
@@ -316,6 +360,7 @@ document.getElementById("pb-video-toggle").onclick = () => setVideoShown(!videoS
 setVideoShown(videoShown);
 document.addEventListener("click", (e) => {
   const btn = e.target.closest(".tstamp"); if (!btn || !ytPlayer || !ytReady) return;
+  memoManualPlayback();
   const t = Number(btn.dataset.t), next = Number(btn.dataset.next) || t + 15;
   const state = ytPlayer.getPlayerState(); const now = pbNow();
   if (state === 1 && now >= t && now < next) { ytPlayer.pauseVideo(); freeUntil = null; return; }
@@ -356,6 +401,7 @@ function bindSeekRange(el, timeId) {
     if (time) time.textContent = `${fmtClock(Number(el.value))} / ${fmtClock(segEnd - segStart)}`; });
   el.addEventListener("change", () => {
     pbSeeking = false;
+    memoManualPlayback();
     const target = segStart + Number(el.value);
     // AB の外へドラッグしたら AB を解除する（止めずにそのまま聞ける）
     if (abActive() && (target < abA || target > abB)) clearAB();
@@ -899,7 +945,7 @@ async function renderEpisode(date) {
         </div>
         <p class="lede lede-sm">3回聞きます。1回目は止めないで、全体の話と文の形だけ聞いてください。2回目は下の3つのカードの合図を聞いてください。3回目は止まったところだけ、下のプレーヤーのABボタンで聞き直してください。字幕はまだ見ないでください。分からなかったら、そのまま次へ進んでください。書き取りはしません。</p>
         <form class="quick-word" id="quick-word-form">
-          <label class="quick-word-label" for="quick-word-input">聞きながらメモ<span class="hint" lang="zh">边听边记：听到不懂的词就打下来回车，自动带上时间，不用暂停。记下的词会出现在第5步。</span></label>
+          <label class="quick-word-label" for="quick-word-input">聞きながらメモ<span class="hint" lang="zh">边听边记：开始打字会自动暂停，回车保存后继续播放，Esc 取消也继续。自动带上时间，记下的词会出现在第5步。</span></label>
           <div class="quick-word-row">
             <input type="text" id="quick-word-input" class="jp" autocomplete="off"
               placeholder="聞こえたまま書いて、Enter" ${dis}>
@@ -1362,8 +1408,9 @@ function renderUncertain() {
 }
 
 // ---- 边听边记：ステップ1とプレーヤーの速メモ ----
-// 入力を始めた瞬間の再生位置を凍結する（言葉はその前に聞こえたもの）。
-// 保存しても再生は止まらない。記した言葉はステップ5の同じ一覧に出る。
+// 入力を始めた瞬間の再生位置を凍結し、再生を止める（打字が間に合わないため）。
+// Enterで保存できたら再開、Escで取消しても再開。止める前に再生していなければ再開しない。
+// 記した言葉はステップ5の同じ一覧に出る。
 async function addQuickWord(heardText, atSec) {
   const text = String(heardText || "").trim().slice(0, 500);
   if (!text || !current?.episode) return false;
@@ -1421,26 +1468,57 @@ function bindQuickWordForm(formId, inputId, atId) {
   const input = document.getElementById(inputId);
   const atEl = document.getElementById(atId);
   let frozenAt = null;
-  const freeze = () => {
+  let suppressFocusOnce = false; // 保存後に戻すフォーカスで次の言葉の時刻を凍結しない
+  const clearFrozen = () => {
+    frozenAt = null;
+    if (atEl) atEl.textContent = "";
+  };
+  // 時刻を凍結してから止める（凍結時刻＝書き始めた瞬間の位置）。
+  const freezeAndPause = (event) => {
+    if (event?.type === "focus" && suppressFocusOnce) {
+      suppressFocusOnce = false;
+      return;
+    }
     if (frozenAt === null && current?.episode)
       frozenAt = captureAtSec(pbNow(), segStart, segEnd);
     if (atEl) atEl.textContent = frozenAt === null ? ""
       : fmtClock(Math.max(0, frozenAt - segStart));
+    memoPauseForTyping();
   };
-  input.addEventListener("focus", freeze);
-  input.addEventListener("input", freeze);
-  input.addEventListener("blur", () => {
-    if (!input.value.trim()) { frozenAt = null; if (atEl) atEl.textContent = ""; }
+  input.addEventListener("focus", freezeAndPause);
+  input.addEventListener("input", freezeAndPause);
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    input.value = "";
+    clearFrozen();
+    memoFinishTyping("cancel");
+  });
+  input.addEventListener("blur", (event) => {
+    // 再生ボタン等へ移るときは先に再開しない（クリックで二重に止まる）。
+    if (event.relatedTarget?.closest?.(
+      "#pb-play, #hero-play, .tstamp, #quick-word-input, #pb-quick-input, button[type='submit']"))
+      return;
+    // 空のまま離れたら取消扱い（止めたままにしない）。文字があれば止めたまま。
+    if (!input.value.trim()) { clearFrozen(); memoFinishTyping("cancel"); }
   });
   form.onsubmit = async (event) => {
     event.preventDefault();
+    if (!input.value.trim()) { // 空Enterは取消：再開して終わる
+      clearFrozen();
+      memoFinishTyping("cancel");
+      return;
+    }
     const atSec = frozenAt ?? (current?.episode
       ? captureAtSec(pbNow(), segStart, segEnd) : null);
     if (await addQuickWord(input.value, atSec)) {
       input.value = "";
-      frozenAt = null;
-      if (atEl) atEl.textContent = "";
-      input.focus(); // 続けて次の言葉をメモできる。再生はそのまま
+      clearFrozen();
+      memoFinishTyping("done"); // 止める前に再生していたら再開
+      if (document.activeElement !== input) suppressFocusOnce = true;
+      input.focus(); // 続けて次の言葉をメモできる（書き始めるとまた止まる）
+    } else {
+      memoFinishTyping("fail"); // 保存失敗：止めたまま再試行できる
     }
   };
 }

@@ -1387,12 +1387,12 @@ test("quick capture: atSec saved, duplicates merge, edit resets explanation", as
   assert.equal(res.status, 401);
 });
 
-test("pure: captureAtSec clamps to segment, dedupeMissedWords merges lists", () => {
+test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition", () => {
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { captureAtSec, dedupeMissedWords } = new Function(
-    `${block}; return { captureAtSec, dedupeMissedWords };`)();
+  const { captureAtSec, dedupeMissedWords, memoPauseTransition } = new Function(
+    `${block}; return { captureAtSec, dedupeMissedWords, memoPauseTransition };`)();
   assert.equal(captureAtSec(321.6, 295, 410), 322);
   assert.equal(captureAtSec(100, 295, 410), 295);  // before segment
   assert.equal(captureAtSec(999, 295, 410), 410);  // after segment
@@ -1404,4 +1404,23 @@ test("pure: captureAtSec clamps to segment, dedupeMissedWords merges lists", () 
     ["割り切って", "別の言葉"]);
   assert.deepEqual(dedupeMissedWords("", [{ heardText: "x" }]), []);
   assert.deepEqual(dedupeMissedWords("a\nb", []), ["a", "b"]);
+  // 记词自动暂停：播放中开始打字→暂停并预约恢复；保存/Esc→恢复
+  assert.deepEqual(memoPauseTransition(false, { type: "start", playing: true }),
+    { pendingResume: true, pause: true, resume: false });
+  assert.deepEqual(memoPauseTransition(true, { type: "done" }),
+    { pendingResume: false, pause: false, resume: true });
+  assert.deepEqual(memoPauseTransition(true, { type: "cancel" }),
+    { pendingResume: false, pause: false, resume: true });
+  // 暂停前没在播→不暂停、保存后也不恢复
+  assert.deepEqual(memoPauseTransition(false, { type: "start", playing: false }),
+    { pendingResume: false, pause: false, resume: false });
+  assert.deepEqual(memoPauseTransition(false, { type: "done" }),
+    { pendingResume: false, pause: false, resume: false });
+  // 保存失败保持暂停与预约；手动播放取消预约；重复 start 不丢预约
+  assert.deepEqual(memoPauseTransition(true, { type: "fail" }),
+    { pendingResume: true, pause: false, resume: false });
+  assert.deepEqual(memoPauseTransition(true, { type: "manual" }),
+    { pendingResume: false, pause: false, resume: false });
+  assert.deepEqual(memoPauseTransition(true, { type: "start", playing: false }),
+    { pendingResume: true, pause: false, resume: false });
 });
