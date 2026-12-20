@@ -21,8 +21,8 @@
     "note": "提前备好。逐字稿只在 Cloudflare 私有字段。",
     "platform": "youtube",
     "segment": {
-      "start": "1:42",
-      "end": "3:47"
+      "end": "3:47",
+      "start": "1:42"
     },
     "title": "#237 仕事始め",
     "url": "https://www.youtube.com/watch?v=ge2mJzufXSU"
@@ -35,8 +35,8 @@
     "note": "提前备好。逐字稿只在 Cloudflare 私有字段。",
     "platform": "youtube",
     "segment": {
-      "start": "4:36",
-      "end": "7:32"
+      "end": "7:32",
+      "start": "4:36"
     },
     "title": "転職のアドバイス / Career advice",
     "url": "https://www.youtube.com/watch?v=JGjE9GhuLDk"
@@ -49,10 +49,24 @@
     "note": "提前备好。逐字稿只在 Cloudflare 私有字段。",
     "platform": "youtube",
     "segment": {
-      "start": "0:14",
-      "end": "2:26"
+      "end": "2:26",
+      "start": "0:14"
     },
     "title": "仕事と人生 Japanese Listening Practice N3・N2レベル【中級】Ep.681",
     "url": "https://www.youtube.com/watch?v=bGSIxgnNITk"
+  },
+  {
+    "channel": "あかね的日本語教室",
+    "date": "2026-12-21",
+    "episode": 5,
+    "file": "episodes/2026-12-21-akane-hakone-odawara.md",
+    "note": "旅行话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "6:54",
+      "start": "5:05"
+    },
+    "title": "箱根と小田原の旅日記",
+    "url": "https://www.youtube.com/watch?v=7blV5oj3tmA"
   }
 ]
