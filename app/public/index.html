@@ -24,22 +24,21 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/tokens.css?v=59">
-<link rel="stylesheet" href="/components.css?v=59">
-<link rel="stylesheet" href="/styles.css?v=59">
+<link rel="stylesheet" href="/tokens.css?v=61">
+<link rel="stylesheet" href="/components.css?v=61">
+<link rel="stylesheet" href="/styles.css?v=61">
 </head>
 <body>
 <header class="jl-topnav"><div class="topbar-in">
   <div class="logo"><span class="mark">精聴<b>ノート</b></span><small>DAILY LISTENING</small></div>
   <nav class="jl-nav" aria-label="画面の切り替え">
-    <button type="button" data-view="today" class="tab jl-nav-item on" aria-current="page">今日の練習</button>
-    <button type="button" data-view="review" class="tab jl-nav-item">復習</button>
+    <button type="button" data-view="today" class="tab jl-nav-item on" aria-current="page">今日</button>
+    <button type="button" data-view="practice" class="tab jl-nav-item">練習</button>
     <button type="button" data-view="records" class="tab jl-nav-item">記録</button>
   </nav>
   <span class="jl-seg" role="group" aria-label="表示"><button type="button" data-theme-choice="light">ライト</button><button type="button" data-theme-choice="dark">ダーク</button></span>
   <button type="button" class="theme-toggle jl-icon-btn" id="theme-toggle" aria-label="表示を切り替える">◐</button>
   <span class="streak-chip jl-tag jl-tag--lg" id="streak-chip" hidden aria-label="連続日数"></span>
-  <button type="button" class="howto-btn jl-btn jl-btn--ghost" id="howto-btn">使い方</button>
   <button type="button" class="ai-open-btn jl-btn jl-btn--primary" id="ai-open-btn">AIに聞く</button>
   <span class="auth" id="auth-area"></span>
 </div></header>
@@ -58,6 +57,7 @@
       <div class="jl-track-ab" id="pb-ab-zone" hidden></div>
       <span class="jl-ab-marker" id="pb-marker-a" hidden>A</span>
       <span class="jl-ab-marker" id="pb-marker-b" hidden>B</span>
+      <span class="pb-checkpoints" id="pb-checkpoints" aria-hidden="true"></span>
       <input type="range" id="pb-range" min="0" max="100" step="0.1" value="0" aria-label="区間の位置">
     </div>
     <span class="jl-ab-status" id="pb-ab-status" aria-live="polite"></span>
@@ -72,6 +72,7 @@
     <button type="button" class="jl-capsule jl-ab-btn" id="pb-set-a" aria-label="Aの位置を決める" title="今の位置をAにする">A</button>
     <button type="button" class="jl-capsule jl-ab-btn" id="pb-set-b" aria-label="Bの位置を決める" title="今の位置をBにする。AからBまで繰り返します">B</button>
     <button type="button" class="jl-capsule jl-clear" id="pb-clear-ab" aria-label="AとBを解除する" title="AとBを解除する" style="visibility:hidden">解除</button>
+    <button type="button" class="jl-capsule pb-memo-btn" id="pb-memo-btn" aria-expanded="false" aria-controls="memo-window">✎ メモ <span id="pb-memo-count" hidden>0</span></button>
     <span class="jl-spacer"></span>
     <button type="button" class="jl-capsule jl-rate" id="pb-rate" aria-label="再生の速さ：1倍。押すと変わります" title="押すと速さが変わります">1×</button>
     <button type="button" class="jl-capsule jl-video-toggle" id="pb-video-toggle" aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
@@ -100,24 +101,17 @@
   </section>
 </div>
 
-<footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
-  <button type="button" class="dock-replay jl-icon-btn" id="dock-replay" aria-label="区間のはじめから聞く">↺</button>
-  <span class="spacer"></span>
-  <span class="save-state" id="save-state"></span>
-  <button type="button" class="jl-btn jl-btn--secondary" id="prev-btn">戻る</button>
-  <button type="button" class="jl-btn jl-btn--primary" id="next-btn">次へ</button>
-</div></footer>
 
 <nav class="jl-tabbar" aria-label="画面の切り替え">
   <button type="button" data-view="today" class="tab jl-tab on" aria-current="page"><span class="jl-tab-glyph" aria-hidden="true">◎</span>今日</button>
-  <button type="button" data-view="review" class="tab jl-tab"><span class="jl-tab-glyph" aria-hidden="true">復</span>復習</button>
+  <button type="button" data-view="practice" class="tab jl-tab"><span class="jl-tab-glyph" aria-hidden="true">練</span>練習</button>
   <button type="button" data-view="records" class="tab jl-tab"><span class="jl-tab-glyph" aria-hidden="true">▦</span>記録</button>
 </nav>
 <div class="ai-scrim" id="ai-scrim" hidden></div>
 <div class="ai-panel" id="ai-panel" hidden role="dialog" aria-modal="true" aria-label="AIに聞く">
   <div class="ai-head">
     <div class="ai-head-text"><p class="ai-title">AIに聞く</p><p class="ai-sub" id="ai-sub">今日の練習について質問できます。</p></div>
-    <div class="ai-head-actions">
+    <div class="ai-head-actions"><button type="button" class="jl-btn jl-btn--ghost howto-btn" id="howto-btn">使い方</button>
       <button type="button" class="ai-gear" id="ai-gear" aria-label="設定（モデル・プロンプト）" title="設定" aria-expanded="false" aria-controls="ai-settings" hidden><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg></button>
       <button type="button" class="ai-close" id="ai-close" aria-label="閉じる"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
     </div>
@@ -176,6 +170,6 @@
   </div>
 </div>
 <div class="jl-toast" id="toast" role="status"><span id="toast-text"></span><button type="button" class="jl-toast-action" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=59"></script>
+<script src="/app.js?v=61"></script>
 </body>
 </html>
