@@ -46,3 +46,4 @@
 - 逐字稿与片段起止同步、焦点卡与复述角度不剧透、每步题目/提示基于真实文本（stepPrompts）：内容约定，靠每日任务自查，代码无法验证。
 - PNG 图标内嵌 base64 是因为 GitHub 快照推送纯 UTF-8；若以后改用 git 直推，可删内嵌改走 Static Assets。
 - APP_PASSWORD 密码登录（POST /api/login）前端无入口，是 Access 故障时的备用通道，保留勿删。
+26. 设计 token 与基础控件（issue #11）：颜色只来自 `public/tokens.css`（浅/深两套主题定义全部颜色 token，`data-theme` 切换不变）；`styles.css` 与 `components.css` 不写裸十六进制/`rgb(`（白名单只有 `#fff` 开关/轨道滑块），旧变量别名（--bg2/--card/--muted/--blue/--btn/--bad/--nav/--dock/--shadow/--r-*）已删。`index.html` 按 tokens→components→styles 顺序带同一 `?v=` 加载，`_headers` 三者 immutable（第12条）；控件页 `public/ui.html` 静态列全部 16 个 jl- 控件变体/状态、noindex、不进导航。对比度修正：--good 浅色 #007a29、输入框/开关/未选控件边框 --line-strong、无 #8e8e93 文字。播放条只换 jl- 类名样式，`#player` 与播放逻辑不动（第14条），Memo 自动暂停不变（第19条）。静态测试钉住 token 完整性、加载顺序、裸颜色与控件清单。

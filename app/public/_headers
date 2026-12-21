@@ -1,6 +1,10 @@
 # Versioned assets (?v=NN in index.html): cache forever, bump v on release.
 /app.js
   Cache-Control: public, max-age=31536000, immutable
+/tokens.css
+  Cache-Control: public, max-age=31536000, immutable
+/components.css
+  Cache-Control: public, max-age=31536000, immutable
 /styles.css
   Cache-Control: public, max-age=31536000, immutable
 /icon.svg
@@ -10,4 +14,6 @@
 /
   Cache-Control: no-cache
 /index.html
+  Cache-Control: no-cache
+/ui.html
   Cache-Control: no-cache

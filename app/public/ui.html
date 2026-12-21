@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>控件页｜精聴ノート</title>
+<script>
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("jld-theme"); } catch (e) {}
+    var dark = saved ? saved === "dark"
+      : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  })();
+</script>
+<link rel="stylesheet" href="/tokens.css?v=59">
+<link rel="stylesheet" href="/components.css?v=59">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-sans);
+    font-size:17px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  .ui-wrap{max-width:1024px;margin:0 auto;padding:32px 40px 96px}
+  .ui-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:8px}
+  .ui-head h1{font-size:34px;line-height:1.25;margin:0;letter-spacing:-.015em}
+  .ui-head .jl-seg{margin-left:auto}
+  .ui-lede{color:var(--ink-muted);margin:0 0 40px;max-width:38em}
+  section{margin:0 0 48px}
+  section>h2{font-size:20px;line-height:1.4;margin:0 0 4px}
+  section>p{color:var(--ink-muted);font-size:15px;line-height:1.6;margin:0 0 16px;max-width:42em}
+  .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px}
+  .row .cap{flex:none;width:104px;color:var(--ink-muted);font-size:13px;font-weight:700}
+  .col{display:grid;gap:12px;max-width:420px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+  .phone{max-width:390px;border:1px solid var(--line);border-radius:var(--radius-lg);
+    overflow:hidden}
+  .phone .jl-tabbar{border-top:none}
+  .toast-demo{position:relative;height:96px;border:1px dashed var(--line-strong);
+    border-radius:var(--radius-md)}
+  .toast-demo .jl-toast{position:absolute;bottom:20px}
+  .sheet-demo{position:relative;height:220px;border:1px dashed var(--line-strong);
+    border-radius:var(--radius-md);overflow:hidden}
+  .sheet-demo .jl-sheet{position:absolute}
+  .dialog-demo{position:relative;height:300px;border:1px dashed var(--line-strong);
+    border-radius:var(--radius-md);overflow:hidden}
+  .dialog-demo .jl-dialog{position:absolute}
+  .skel-line{height:17px}
+  .skel-title{height:38px}
+  .type-row{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin:0 0 8px}
+  .type-row .cap{flex:none;width:104px;color:var(--ink-muted);font-size:13px;font-weight:700}
+  @media (max-width:719px){.ui-wrap{padding:24px 20px 72px}.row .cap,.type-row .cap{width:100%}}
+</style>
+</head>
+<body>
+<div class="ui-wrap">
+  <div class="ui-head">
+    <h1>控件页</h1>
+    <span class="jl-seg" role="group" aria-label="表示">
+      <button type="button" data-theme-choice="light" aria-pressed="true">ライト</button>
+      <button type="button" data-theme-choice="dark" aria-pressed="false">ダーク</button>
+    </span>
+  </div>
+  <p class="ui-lede">このページはデザインの確認用です。16の控件の全部の形と状態が、ここで見られます。上のボタンで、ライトとダークを切り替えられます。</p>
+
+  <section aria-labelledby="h-type">
+    <h2 id="h-type">文字の大きさ</h2>
+    <p>文字の大きさは、tokens.css のクラスで決まります。</p>
+    <div class="type-row"><span class="cap">.display</span><span class="display">今日の練習です</span></div>
+    <div class="type-row"><span class="cap">.title</span><span class="title">聞き取りの記録です</span></div>
+    <div class="type-row"><span class="cap">.title-sm</span><span class="title-sm">結果を見ます</span></div>
+    <div class="type-row"><span class="cap">.heading</span><span class="heading">カードの題です</span></div>
+    <div class="type-row"><span class="cap">.body-lg</span><span class="body-lg">聞いたことを、自分の言葉で言ってください。</span></div>
+    <div class="type-row"><span class="cap">.body</span><span class="body">毎朝6時に、新しい回が届きます。</span></div>
+    <div class="type-row"><span class="cap">.body-sm</span><span class="body-sm">カードの説明です。短く書きます。</span></div>
+    <div class="type-row"><span class="cap">.caption</span><span class="caption">2026年12月21日・2分</span></div>
+    <div class="type-row"><span class="cap">.label</span><span class="label">ステップ 01</span></div>
+    <div class="type-row"><span class="cap">.numeral</span><span class="numeral">82</span></div>
+    <div class="type-row"><span class="cap">.transcript</span><span class="transcript">字幕と逐字稿は、この大きさで読みます。</span></div>
+    <div class="type-row"><span class="cap">.scaffold-zh</span><span class="scaffold-zh" lang="zh">中文只用于理解脚手架。</span></div>
+  </section>
+
+  <section aria-labelledby="h-btn">
+    <h2 id="h-btn">1. Button（.jl-btn）</h2>
+    <p>一つの画面に、primary は一つだけです。押すと少し小さくなります。</p>
+    <div class="row"><span class="cap">通常</span>
+      <button type="button" class="jl-btn jl-btn--primary">次へ進みます</button>
+      <button type="button" class="jl-btn jl-btn--secondary">戻ります</button>
+      <button type="button" class="jl-btn jl-btn--ghost">スキップします</button>
+      <button type="button" class="jl-btn jl-btn--danger">削除します</button>
+      <button type="button" class="jl-btn jl-btn--inverse">もう一段を聞きます</button>
+    </div>
+    <div class="row"><span class="cap">大きさ</span>
+      <button type="button" class="jl-btn jl-btn--secondary jl-btn--sm">小さいです</button>
+      <button type="button" class="jl-btn jl-btn--primary">普通です</button>
+      <button type="button" class="jl-btn jl-btn--primary jl-btn--lg">大きいです</button>
+    </div>
+    <div class="row"><span class="cap">状態</span>
+      <button type="button" class="jl-btn jl-btn--primary is-hover">ホバーです</button>
+      <button type="button" class="jl-btn jl-btn--primary is-active">押しています</button>
+      <button type="button" class="jl-btn jl-btn--primary is-focus">フォーカスです</button>
+      <button type="button" class="jl-btn jl-btn--primary" disabled>使えません</button>
+      <button type="button" class="jl-btn jl-btn--primary" aria-busy="true">読み込んでいます</button>
+    </div>
+    <div class="col"><button type="button" class="jl-btn jl-btn--primary jl-btn--lg jl-btn--block">全幅のボタンです</button></div>
+  </section>
+
+  <section aria-labelledby="h-icon">
+    <h2 id="h-icon">2. IconButton（.jl-icon-btn）</h2>
+    <p>切り替えのボタンは、押した状態が色で分かります。名前は aria-label で付けます。</p>
+    <div class="row"><span class="cap">通常</span>
+      <button type="button" class="jl-icon-btn" aria-label="閉じます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <button type="button" class="jl-icon-btn jl-icon-btn--outline" aria-label="設定を開きます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></button>
+      <button type="button" class="jl-icon-btn jl-icon-btn--play" aria-label="再生します"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+      <button type="button" class="jl-icon-btn" aria-label="繰り返します" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5 21 6.5l-4 4"/><path d="M3 12.5v-1a5 5 0 0 1 5-5h13"/><path d="m7 21.5-4-4 4-4"/><path d="M21 11.5v1a5 5 0 0 1-5 5H3"/></svg></button>
+    </div>
+    <div class="row"><span class="cap">状態</span>
+      <button type="button" class="jl-icon-btn is-hover" aria-label="ホバーの例です"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      <button type="button" class="jl-icon-btn is-active" aria-label="押している例です"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/></svg></button>
+      <button type="button" class="jl-icon-btn is-focus" aria-label="フォーカスの例です"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg></button>
+      <button type="button" class="jl-icon-btn" aria-label="使えない例です" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <button type="button" class="jl-icon-btn" aria-label="読み込んでいる例です" aria-busy="true"></button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-rec">
+    <h2 id="h-rec">3. RecordButton（.jl-rec）</h2>
+    <p>押している間、録音します。離すと止まります。0.5秒より短い録音は、保存しません。</p>
+    <div class="row"><span class="cap">待っています</span>
+      <button type="button" class="jl-rec" aria-pressed="false" aria-label="押している間、録音します">録音</button>
+      <button type="button" class="jl-rec jl-rec--shadow" aria-pressed="false" aria-label="シャドーイングを録音します">シャドーイング</button>
+    </div>
+    <div class="row"><span class="cap">録音中です</span>
+      <button type="button" class="jl-rec" aria-pressed="true" aria-label="録音しています。離すと止まります"><span class="jl-rec-dot" aria-hidden="true"></span><span class="jl-rec-time">0:12</span></button>
+    </div>
+    <div class="row"><span class="cap">処理中・完了</span>
+      <button type="button" class="jl-rec is-processing" aria-label="処理しています" aria-busy="true"></button>
+      <button type="button" class="jl-rec is-done" aria-label="録音が終わりました"><svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12.5 5 5L20 6.5"/></svg></button>
+    </div>
+    <div class="row"><span class="cap">使えません</span>
+      <button type="button" class="jl-rec" disabled aria-label="録音できません">録音</button>
+      <span class="jl-rec-reason">マイクの許可がありません。ブラウザの設定で許可してください。</span>
+    </div>
+    <div class="row"><span class="cap">状態</span>
+      <button type="button" class="jl-rec jl-rec--shadow is-hover" aria-pressed="false">ホバー</button>
+      <button type="button" class="jl-rec jl-rec--shadow is-active" aria-pressed="false">押下</button>
+      <button type="button" class="jl-rec jl-rec--shadow is-focus" aria-pressed="false">フォーカス</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-field">
+    <h2 id="h-field">4. TextField（.jl-field）</h2>
+    <p>入力の枠は、はっきり見える色です。文字は16px以上です。</p>
+    <div class="col">
+      <div class="jl-field">
+        <label class="jl-field-label" for="f-word">聞こえた言葉</label>
+        <input class="jl-input" id="f-word" type="text" value="聞き取り" aria-describedby="f-word-hint">
+        <p class="jl-field-hint" id="f-word-hint">聞こえたまま書いてください。</p>
+      </div>
+      <div class="jl-field">
+        <label class="jl-field-label" for="f-hover">ホバーの例</label>
+        <input class="jl-input is-hover" id="f-hover" type="text" value="枠が濃くなります">
+      </div>
+      <div class="jl-field">
+        <label class="jl-field-label" for="f-focus">フォーカスの例</label>
+        <input class="jl-input is-focus" id="f-focus" type="text" value="青い枠が出ます">
+      </div>
+      <div class="jl-field">
+        <label class="jl-field-label" for="f-error">エラーの例</label>
+        <input class="jl-input" id="f-error" type="text" value="" aria-invalid="true" aria-describedby="f-error-msg">
+        <p class="jl-field-error" id="f-error-msg">言葉を書いてください。空のままでは保存できません。</p>
+      </div>
+      <div class="jl-field">
+        <label class="jl-field-label" for="f-area">答え</label>
+        <textarea class="jl-textarea" id="f-area" rows="3">自分の言葉で書きます。</textarea>
+      </div>
+      <div class="jl-field">
+        <label class="jl-field-label" for="f-disabled">使えない例</label>
+        <input class="jl-input" id="f-disabled" type="text" value="今は書けません" disabled>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-switch">
+    <h2 id="h-switch">5. Switch（.jl-switch）</h2>
+    <p>スペースキーでも切り替えられます。入っているときは緑色です。</p>
+    <div class="col">
+      <button type="button" class="jl-switch" role="switch" aria-checked="true"><span class="jl-switch-track" aria-hidden="true"></span>今の文についていきます</button>
+      <button type="button" class="jl-switch" role="switch" aria-checked="false"><span class="jl-switch-track" aria-hidden="true"></span>字幕を見せます</button>
+      <button type="button" class="jl-switch is-hover" role="switch" aria-checked="false"><span class="jl-switch-track" aria-hidden="true"></span>ホバーの例です</button>
+      <button type="button" class="jl-switch is-focus" role="switch" aria-checked="true"><span class="jl-switch-track" aria-hidden="true"></span>フォーカスの例です</button>
+      <button type="button" class="jl-switch" role="switch" aria-checked="false" disabled><span class="jl-switch-track" aria-hidden="true"></span>今は切り替えられません</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-seg">
+    <h2 id="h-seg">6. Segmented（.jl-seg）</h2>
+    <p>選んだものは、白い底と太い文字で分かります。</p>
+    <div class="row"><span class="cap">表示</span>
+      <span class="jl-seg" role="group" aria-label="表示">
+        <button type="button" aria-pressed="true">ライト</button>
+        <button type="button" aria-pressed="false">ダーク</button>
+      </span>
+    </div>
+    <div class="row"><span class="cap">自分の評価</span>
+      <span class="jl-seg" role="group" aria-label="自分の評価">
+        <button type="button" aria-pressed="false">まだです</button>
+        <button type="button" aria-pressed="true">だいたい言えました</button>
+        <button type="button" aria-pressed="false">よく言えました</button>
+      </span>
+    </div>
+    <div class="row"><span class="cap">状態</span>
+      <span class="jl-seg" role="group" aria-label="状態の例">
+        <button type="button" class="is-hover" aria-pressed="false">ホバー</button>
+        <button type="button" class="is-active" aria-pressed="false">押下</button>
+        <button type="button" class="is-focus" aria-pressed="false">フォーカス</button>
+        <button type="button" aria-pressed="false" disabled>使えません</button>
+      </span>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-chip">
+    <h2 id="h-chip">7. Chip（.jl-chip）</h2>
+    <p>いくつでも選べます。見た目は36pxですが、押せる範囲は44pxあります。</p>
+    <div class="row"><span class="cap">絞り込み</span>
+      <button type="button" class="jl-chip" aria-pressed="true">仕事</button>
+      <button type="button" class="jl-chip" aria-pressed="false">面接</button>
+      <button type="button" class="jl-chip" aria-pressed="true">コンビニ</button>
+      <button type="button" class="jl-chip" aria-pressed="false">生活</button>
+    </div>
+    <div class="row"><span class="cap">状態</span>
+      <button type="button" class="jl-chip is-hover" aria-pressed="false">ホバー</button>
+      <button type="button" class="jl-chip is-active" aria-pressed="false">押下</button>
+      <button type="button" class="jl-chip is-focus" aria-pressed="false">フォーカス</button>
+      <button type="button" class="jl-chip" aria-pressed="false" disabled>使えません</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-tag">
+    <h2 id="h-tag">8. Tag（.jl-tag）</h2>
+    <p>タグは押せません。状態を見せるだけです。</p>
+    <div class="row"><span class="cap">種類</span>
+      <span class="jl-tag">N3</span>
+      <span class="jl-tag jl-tag--accent">今日の回です</span>
+      <span class="jl-tag jl-tag--good">終わりました</span>
+      <span class="jl-tag jl-tag--kicker">止まりました</span>
+      <span class="jl-tag jl-tag--record">録音中です</span>
+      <span class="jl-tag jl-tag--lg">5日続いています</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-card">
+    <h2 id="h-card">9. Card（.jl-card）</h2>
+    <p>カードに影は付けません。反色のカードは、一つの画面に一つだけです。</p>
+    <div class="grid">
+      <div class="jl-card"><p class="heading" style="margin:0 0 8px">普通のカードです</p><p class="body-sm" style="margin:0">分区の底色で、内容を分けます。</p></div>
+      <div class="jl-card jl-card--outline"><p class="heading" style="margin:0 0 8px">枠のあるカードです</p><p class="body-sm" style="margin:0">白い底に、細い枠があります。</p></div>
+      <div class="jl-card jl-card--inverse"><p class="heading" style="margin:0 0 8px">もう一段を聞きますか</p><p class="body-sm" style="margin:0">反色のカードは、ここだけです。</p></div>
+      <div class="jl-card jl-card--sm"><p class="heading" style="margin:0 0 8px">小さいカードです</p><p class="body-sm" style="margin:0">スマホでは、余白が少し狭くなります。</p></div>
+      <button type="button" class="jl-card jl-card--outline"><p class="heading" style="margin:0 0 8px">押せるカードです</p><p class="body-sm" style="margin:0">全体がボタンになっています。</p></button>
+      <button type="button" class="jl-card jl-card--outline is-hover"><p class="heading" style="margin:0 0 8px">ホバーの例です</p><p class="body-sm" style="margin:0">底色が少し濃くなります。</p></button>
+      <button type="button" class="jl-card jl-card--outline is-focus"><p class="heading" style="margin:0 0 8px">フォーカスの例です</p><p class="body-sm" style="margin:0">青い輪が出ます。</p></button>
+      <button type="button" class="jl-card jl-card--outline" disabled><p class="heading" style="margin:0 0 8px">使えない例です</p><p class="body-sm" style="margin:0">薄く見えます。</p></button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-rounds">
+    <h2 id="h-rounds">10. RoundProgress（.jl-rounds / .jl-bars）</h2>
+    <p>終わった段だけ、押して戻れます。今の段には印が付きます。</p>
+    <div class="row"><span class="cap">デスクトップ</span>
+      <span class="jl-rounds" aria-label="練習の進み方">
+        <button type="button" class="jl-round jl-round--done" aria-label="1回目に戻ります">✓</button>
+        <button type="button" class="jl-round jl-round--current" aria-current="step" aria-label="今は2回目です">2</button>
+        <button type="button" class="jl-round" aria-label="3回目はまだです" disabled>3</button>
+        2回目です
+      </span>
+    </div>
+    <div class="col"><span class="cap">スマホ</span>
+      <div class="jl-bars" aria-label="練習の進み方">
+        <button type="button" class="jl-bar jl-bar--done" aria-label="1回目に戻ります"></button>
+        <button type="button" class="jl-bar jl-bar--current" aria-current="step" aria-label="今は2回目です"></button>
+        <button type="button" class="jl-bar" aria-label="3回目はまだです" disabled></button>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-score">
+    <h2 id="h-score">11. ScoreChart（.jl-score / .jl-chart）</h2>
+    <p>聞き取りは実線です。アウトプットは破線です。</p>
+    <div class="row">
+      <span class="jl-score"><span class="jl-score-num">82</span><span class="jl-score-label">聞き取り</span></span>
+      <span class="jl-score"><span class="jl-score-num">64</span><span class="jl-score-label">アウトプット</span></span>
+    </div>
+    <div class="col" style="max-width:560px">
+      <svg class="jl-chart" viewBox="0 0 248 84" role="img" aria-label="聞き取りは上がっています。アウトプットも少し上がっています。">
+        <line x1="8" y1="42" x2="240" y2="42" class="jl-chart-grid"/>
+        <polyline points="8,62 66,54 124,44 182,34 240,26" class="jl-chart-listen"/>
+        <polyline points="8,72 66,68 124,60 182,56 240,48" class="jl-chart-output"/>
+        <circle cx="240" cy="26" r="3.5" class="jl-chart-dot-listen"/>
+        <circle cx="240" cy="48" r="3.5" class="jl-chart-dot-output"/>
+      </svg>
+      <p class="jl-chart-empty">2回練習すると線になります。</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-player">
+    <h2 id="h-player">12. PlayerControls（.jl-player）</h2>
+    <p>復述の点は、終わったところだけ押せます。AからBまでは、色の帯で見えます。</p>
+    <div class="jl-player">
+      <div class="jl-player-row">
+        <span class="jl-time">0:42 / 2:00</span>
+        <div class="jl-track">
+          <div class="jl-track-ab" style="left:18%;width:34%"></div>
+          <button type="button" class="jl-cp jl-cp--done" style="left:25%" aria-label="1つ目の復述に戻ります">1</button>
+          <button type="button" class="jl-cp jl-cp--current" style="left:52%" aria-current="step" aria-label="今は2つ目の復述です">2</button>
+          <button type="button" class="jl-cp jl-cp--todo" style="left:79%" aria-label="3つ目の復述はまだです" disabled>3</button>
+          <input type="range" min="0" max="100" value="35" aria-label="区間の位置">
+        </div>
+      </div>
+      <div class="jl-controls">
+        <button type="button" class="jl-icon-btn" aria-label="5秒戻ります"><span aria-hidden="true">−5</span></button>
+        <button type="button" class="jl-icon-btn jl-icon-btn--play" aria-label="再生します"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+        <button type="button" class="jl-icon-btn" aria-label="5秒進みます"><span aria-hidden="true">+5</span></button>
+        <button type="button" class="jl-capsule" aria-pressed="true">A–B</button>
+        <span class="jl-spacer"></span>
+        <button type="button" class="jl-capsule">✎ メモ</button>
+        <button type="button" class="jl-capsule" aria-label="再生の速さは1倍です">1×</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:16px"><span class="cap">状態</span>
+      <span class="jl-controls">
+        <button type="button" class="jl-capsule is-hover">ホバー</button>
+        <button type="button" class="jl-capsule is-active">押下</button>
+        <button type="button" class="jl-capsule is-focus">フォーカス</button>
+        <button type="button" class="jl-capsule" disabled>使えません</button>
+      </span>
+    </div>
+    <p class="body-sm">読み込んでいる間は、軌道が骨架になります。</p>
+    <div class="jl-player jl-player--mini" style="max-width:560px">
+      <div class="jl-skel skel-line" aria-hidden="true"></div>
+      <p class="caption" style="margin:8px 0 0">音声を読み込んでいます。</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-lines">
+    <h2 id="h-lines">13. SubtitleLine（.jl-lines）</h2>
+    <p>文は、初めは隠れています。今読んでいる文だけ、色が付きます。</p>
+    <div class="jl-lines" style="max-width:640px">
+      <p class="jl-line"><span class="jl-line-time">0:03</span><span class="jl-line-text">朝の電車は、とても混んでいました。</span></p>
+      <p class="jl-line" aria-current="true"><span class="jl-line-time">0:09</span><span class="jl-line-text">でも、<span class="jl-mark">窓の外</span>は晴れていました。</span></p>
+      <p class="jl-line jl-line--hidden"><span class="jl-line-time">0:15</span><span class="jl-line-text" aria-hidden="true">この文は隠れています。聞いてから見てください。</span><span class="caption">文は隠れています</span></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-nav">
+    <h2 id="h-nav">14. Navigation（.jl-topnav / .jl-tabbar）</h2>
+    <p>入口は三つだけです。今日と復習と記録です。</p>
+    <div class="phone" style="max-width:720px">
+      <div class="jl-topnav">
+        <strong>精聴ノート</strong>
+        <nav aria-label="画面の切り替え" style="display:flex;gap:8px;margin-left:auto">
+          <button type="button" class="jl-nav-item" aria-current="page">今日</button>
+          <button type="button" class="jl-nav-item">復習</button>
+          <button type="button" class="jl-nav-item">記録</button>
+          <button type="button" class="jl-nav-item is-hover">ホバー</button>
+          <button type="button" class="jl-nav-item is-focus">フォーカス</button>
+          <button type="button" class="jl-nav-item" disabled>使えません</button>
+        </nav>
+      </div>
+    </div>
+    <div class="phone" style="margin-top:16px">
+      <nav class="jl-tabbar" aria-label="画面の切り替え">
+        <button type="button" class="jl-tab" aria-current="page"><span class="jl-tab-glyph" aria-hidden="true">◎</span>今日</button>
+        <button type="button" class="jl-tab"><span class="jl-tab-glyph" aria-hidden="true">復</span>復習</button>
+        <button type="button" class="jl-tab"><span class="jl-tab-glyph" aria-hidden="true">▦</span>記録</button>
+      </nav>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-toast">
+    <h2 id="h-toast">15. Toast（.jl-toast）</h2>
+    <p>知らせは一つだけ出ます。操作があるときは、長く出ます。</p>
+    <div class="toast-demo">
+      <div class="jl-toast on" role="status"><span>保存しました。</span><button type="button" class="jl-toast-action">戻します</button></div>
+    </div>
+    <div class="toast-demo" style="margin-top:16px">
+      <div class="jl-toast jl-toast--good on" role="status"><span>今日の練習が終わりました。</span></div>
+    </div>
+    <div class="row" style="margin-top:16px"><span class="cap">状態</span>
+      <button type="button" class="jl-btn jl-btn--secondary" id="toast-show">知らせを出します</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-dialog">
+    <h2 id="h-dialog">16. Dialog / BottomSheet / States</h2>
+    <p>開くと、焦点は題へ移ります。Escで閉じると、焦点はボタンへ戻ります。</p>
+    <div class="row">
+      <button type="button" class="jl-btn jl-btn--primary" id="dialog-open">ダイアログを開きます</button>
+    </div>
+    <div class="sheet-demo" aria-label="底部弹层的例です">
+      <div class="jl-sheet" role="dialog" aria-modal="false" aria-label="メモの例です">
+        <div class="jl-sheet-grip" aria-hidden="true"></div>
+        <p class="heading" style="margin:0 0 8px">聞きながらメモ</p>
+        <div class="jl-field">
+          <label class="jl-field-label" for="f-memo">聞こえた言葉</label>
+          <input class="jl-input" id="f-memo" type="text" placeholder="聞こえたまま書いてください">
+        </div>
+      </div>
+    </div>
+    <div class="grid" style="margin-top:24px">
+      <div class="jl-state">
+        <p class="jl-state-title">まだ記録がありません</p>
+        <p>練習をすると、ここに記録が出ます。</p>
+        <button type="button" class="jl-btn jl-btn--primary">今日の練習を始めます</button>
+      </div>
+      <div class="jl-state jl-state--error">
+        <p class="jl-state-title">読み込めませんでした</p>
+        <p>通信を確認して、もう一度試してください。</p>
+        <button type="button" class="jl-btn jl-btn--secondary">もう一度読み込む</button>
+      </div>
+      <div aria-label="読み込んでいる例です">
+        <div class="jl-skel skel-title" aria-hidden="true"></div>
+        <div class="jl-skel skel-line" aria-hidden="true"></div>
+        <div class="jl-skel skel-line" aria-hidden="true" style="width:72%"></div>
+        <p class="caption">読み込んでいます。10秒より長くなったら、エラーを見せます。</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="jl-scrim" id="dialog-scrim" hidden></div>
+<div class="jl-dialog" id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" hidden>
+  <h2 class="title-sm" id="dialog-title" tabindex="-1" style="margin:0 0 12px">本当に削除しますか</h2>
+  <p class="body" style="margin:0 0 24px">削除すると、元に戻せません。よろしいですか。</p>
+  <div class="row" style="margin:0">
+    <button type="button" class="jl-btn jl-btn--secondary" id="dialog-cancel">やめます</button>
+    <button type="button" class="jl-btn jl-btn--danger" id="dialog-ok">削除します</button>
+  </div>
+</div>
+<div class="jl-toast" id="live-toast" role="status"><span>保存しました。</span><button type="button" class="jl-toast-action" id="live-toast-action">戻します</button></div>
+
+<script>
+  // Theme toggle (this page only).
+  var themeBtns = document.querySelectorAll("[data-theme-choice]");
+  themeBtns.forEach(function (x) {
+    x.setAttribute("aria-pressed",
+      String(x.dataset.themeChoice === document.documentElement.dataset.theme));
+  });
+  themeBtns.forEach(function (b) {
+    b.onclick = function () {
+      document.documentElement.dataset.theme = b.dataset.themeChoice;
+      themeBtns.forEach(function (x) {
+        x.setAttribute("aria-pressed", String(x === b));
+      });
+    };
+  });
+  // Switch / Segmented / Chip toggles (demo behaviour).
+  document.querySelectorAll(".jl-switch:not([disabled])").forEach(function (el) {
+    el.onclick = function () {
+      el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
+    };
+  });
+  document.querySelectorAll(".jl-seg").forEach(function (seg) {
+    if (seg.querySelector("[data-theme-choice]")) return;
+    seg.querySelectorAll("button:not([disabled])").forEach(function (b) {
+      b.onclick = function () {
+        seg.querySelectorAll("button").forEach(function (x) {
+          x.setAttribute("aria-pressed", String(x === b));
+        });
+      };
+    });
+  });
+  document.querySelectorAll(".jl-chip:not([disabled])").forEach(function (el) {
+    el.onclick = function () {
+      el.setAttribute("aria-pressed", String(el.getAttribute("aria-pressed") !== "true"));
+    };
+  });
+  // Dialog: focus the title, trap Tab, Esc/scrim closes, focus returns.
+  var dialog = document.getElementById("dialog");
+  var scrim = document.getElementById("dialog-scrim");
+  var opener = document.getElementById("dialog-open");
+  function openDialog() {
+    dialog.hidden = false; scrim.hidden = false;
+    document.getElementById("dialog-title").focus();
+  }
+  function closeDialog() {
+    dialog.hidden = true; scrim.hidden = true;
+    opener.focus();
+  }
+  opener.onclick = openDialog;
+  scrim.onclick = closeDialog;
+  document.getElementById("dialog-cancel").onclick = closeDialog;
+  document.getElementById("dialog-ok").onclick = closeDialog;
+  document.addEventListener("keydown", function (e) {
+    if (dialog.hidden) return;
+    if (e.key === "Escape") { closeDialog(); return; }
+    if (e.key !== "Tab") return;
+    var items = dialog.querySelectorAll("button");
+    var first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+  // Toast demo: 6s because it has an action; hover/focus pauses the timer.
+  var toast = document.getElementById("live-toast");
+  var toastTimer = null, toastLeft = 6000, toastStart = 0;
+  function armToast() {
+    toastStart = Date.now();
+    toastTimer = setTimeout(function () { toast.classList.remove("on"); }, toastLeft);
+  }
+  function pauseToast() {
+    if (!toastTimer) return;
+    clearTimeout(toastTimer); toastTimer = null;
+    toastLeft -= Date.now() - toastStart;
+  }
+  document.getElementById("toast-show").onclick = function () {
+    toastLeft = 6000;
+    toast.classList.add("on");
+    clearTimeout(toastTimer); armToast();
+  };
+  document.getElementById("live-toast-action").onclick = function () {
+    clearTimeout(toastTimer); toastTimer = null;
+    toast.classList.remove("on");
+  };
+  toast.addEventListener("mouseenter", pauseToast);
+  toast.addEventListener("mouseleave", function () { if (toast.classList.contains("on")) armToast(); });
+  toast.addEventListener("focusin", pauseToast);
+  toast.addEventListener("focusout", function () { if (toast.classList.contains("on")) armToast(); });
+</script>
+</body>
+</html>

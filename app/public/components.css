@@ -1,0 +1,405 @@
+/* 精聴ノート 基础控件（jl- 前缀，issue #11）。
+   颜色只来自 tokens.css：这里只引用 var(--…) 与 color-mix，
+   不写裸十六进制/rgb（白名单：#fff 开关滑块与轨道滑块）。
+   状态模拟类 .is-hover/.is-active/.is-focus 只在控件页 /ui.html 用。 */
+
+/* ---------- 通用 ---------- */
+.jl-btn,.jl-icon-btn,.jl-rec,.jl-chip,.jl-switch,.jl-seg>button,
+.jl-nav-item,.jl-tab,.jl-toast-action,.jl-cp{font-family:var(--font-sans)}
+.jl-btn:focus-visible,.jl-icon-btn:focus-visible,.jl-rec:focus-visible,
+.jl-chip:focus-visible,.jl-switch:focus-visible,.jl-seg>button:focus-visible,
+.jl-nav-item:focus-visible,.jl-tab:focus-visible,.jl-toast-action:focus-visible,
+.jl-card:focus-visible,.jl-input:focus-visible,.jl-textarea:focus-visible,
+.jl-btn.is-focus,.jl-icon-btn.is-focus,.jl-rec.is-focus,.jl-chip.is-focus,
+.jl-switch.is-focus,.jl-seg>button.is-focus,.jl-nav-item.is-focus,
+.jl-tab.is-focus,.jl-toast-action.is-focus,.jl-card.is-focus{
+  outline:none;box-shadow:var(--focus-ring)}
+@keyframes jl-spin{to{transform:rotate(360deg)}}
+@keyframes jl-blink{50%{opacity:.25}}
+@keyframes jl-skel{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+
+/* ---------- 1. Button ---------- */
+.jl-btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);
+  min-height:var(--control-md);padding:0 var(--space-6);border:1px solid transparent;
+  border-radius:var(--radius-pill);background:var(--bg-2);color:var(--ink);
+  font-size:15px;font-weight:650;line-height:1.2;cursor:pointer;white-space:nowrap;
+  transition:background var(--dur-sm) var(--ease-out),transform var(--dur-sm) var(--ease-out),
+    opacity var(--dur-sm) var(--ease-out)}
+.jl-btn--primary{background:var(--accent);color:var(--on-accent)}
+.jl-btn--secondary{background:var(--bg-2);color:var(--accent-ink)}
+.jl-btn--ghost{background:transparent;color:var(--accent-ink)}
+.jl-btn--danger{background:var(--record);color:var(--on-accent)}
+.jl-btn--inverse{background:var(--surface-inverse);color:var(--ink-inverse)}
+.jl-btn--sm{min-height:var(--control-sm);padding:0 var(--space-4);font-size:14px}
+.jl-btn--lg{min-height:var(--control-lg);padding:0 var(--space-8);font-size:17px}
+.jl-btn--block{display:flex;width:100%}
+@media (hover:hover){
+  .jl-btn--primary:hover{background:color-mix(in srgb,var(--accent) 88%,var(--ink))}
+  .jl-btn--secondary:hover{background:color-mix(in srgb,var(--bg-2) 82%,var(--line))}
+  .jl-btn--ghost:hover{background:var(--bg-2)}
+  .jl-btn--danger:hover{background:color-mix(in srgb,var(--record) 88%,var(--ink))}
+  .jl-btn--inverse:hover{background:color-mix(in srgb,var(--surface-inverse) 88%,var(--ink-inverse))}
+}
+.jl-btn--primary.is-hover{background:color-mix(in srgb,var(--accent) 88%,var(--ink))}
+.jl-btn--secondary.is-hover{background:color-mix(in srgb,var(--bg-2) 82%,var(--line))}
+.jl-btn--ghost.is-hover{background:var(--bg-2)}
+.jl-btn--danger.is-hover{background:color-mix(in srgb,var(--record) 88%,var(--ink))}
+.jl-btn--inverse.is-hover{background:color-mix(in srgb,var(--surface-inverse) 88%,var(--ink-inverse))}
+.jl-btn:active,.jl-btn.is-active{transform:scale(.97)}
+.jl-btn:disabled,.jl-btn[aria-disabled="true"]{opacity:.4;cursor:default;transform:none}
+.jl-btn[aria-busy="true"]{cursor:progress}
+.jl-btn[aria-busy="true"]::before{content:"";flex:none;width:16px;height:16px;
+  border-radius:50%;border:2px solid color-mix(in srgb,currentColor 35%,transparent);
+  border-top-color:currentColor;animation:jl-spin .8s linear infinite}
+.jl-btn svg{width:18px;height:18px;flex:none}
+
+/* ---------- 2. IconButton ---------- */
+.jl-icon-btn{display:inline-grid;place-items:center;width:var(--control-md);
+  height:var(--control-md);flex:none;border:1px solid transparent;border-radius:50%;
+  background:transparent;color:var(--ink);cursor:pointer;
+  transition:background var(--dur-sm) var(--ease-out),transform var(--dur-sm) var(--ease-out)}
+.jl-icon-btn svg{width:20px;height:20px}
+.jl-icon-btn--outline{border-color:var(--line-strong);background:var(--surface)}
+.jl-icon-btn--play{width:56px;height:56px;background:var(--accent);color:var(--on-accent)}
+@media (hover:hover){
+  .jl-icon-btn:hover{background:var(--bg-2)}
+  .jl-icon-btn--play:hover{background:color-mix(in srgb,var(--accent) 88%,var(--ink))}
+}
+.jl-icon-btn.is-hover{background:var(--bg-2)}
+.jl-icon-btn--play.is-hover{background:color-mix(in srgb,var(--accent) 88%,var(--ink))}
+.jl-icon-btn:active,.jl-icon-btn.is-active{transform:scale(.97)}
+.jl-icon-btn[aria-pressed="true"],.jl-icon-btn.on{background:var(--accent-soft);
+  border-color:var(--accent);color:var(--accent-ink)}
+.jl-icon-btn:disabled{opacity:.4;cursor:default;transform:none}
+.jl-icon-btn[aria-busy="true"]{cursor:progress}
+.jl-icon-btn[aria-busy="true"]::after{content:"";width:16px;height:16px;border-radius:50%;
+  border:2px solid color-mix(in srgb,currentColor 35%,transparent);
+  border-top-color:currentColor;animation:jl-spin .8s linear infinite}
+
+/* ---------- 3. RecordButton ---------- */
+/* 按住录、松开停；不足 0.5 秒不保存是逻辑层规则（#10 接入时实现）。
+   touch-action:none 防滚动，禁止选中与 iOS 长按菜单。 */
+.jl-rec{position:relative;display:inline-grid;place-items:center;flex:none;
+  width:var(--record-desktop);height:var(--record-desktop);border:none;border-radius:50%;
+  background:var(--record);color:var(--on-accent);font-size:15px;font-weight:700;
+  cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;
+  -webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;
+  transition:transform var(--dur-sm) var(--ease-out),box-shadow var(--dur-sm) var(--ease-out),
+    background var(--dur-sm) var(--ease-out)}
+.jl-rec--mobile{width:var(--record-mobile);height:var(--record-mobile)}
+.jl-rec--shadow{width:112px;height:112px}
+@media (hover:hover){.jl-rec:hover{background:color-mix(in srgb,var(--record) 88%,var(--ink))}}
+.jl-rec.is-hover{background:color-mix(in srgb,var(--record) 88%,var(--ink))}
+.jl-rec:active,.jl-rec.is-active{transform:scale(.97)}
+.jl-rec[aria-pressed="true"],.jl-rec.is-recording{transform:scale(1.04);
+  box-shadow:0 0 0 10px var(--record-soft)}
+.jl-rec .jl-rec-dot{display:none;width:14px;height:14px;border-radius:50%;
+  background:var(--on-accent);animation:jl-blink 1.2s var(--ease-out) infinite}
+.jl-rec[aria-pressed="true"] .jl-rec-dot,.jl-rec.is-recording .jl-rec-dot{display:block}
+.jl-rec .jl-rec-time{font-variant-numeric:tabular-nums}
+.jl-rec.is-processing{background:var(--bg-2);color:var(--ink-muted);cursor:progress}
+.jl-rec.is-processing::after{content:"";width:28px;height:28px;border-radius:50%;
+  border:3px solid color-mix(in srgb,currentColor 30%,transparent);
+  border-top-color:currentColor;animation:jl-spin .8s linear infinite}
+.jl-rec.is-done{background:var(--good);color:var(--on-accent)}
+.jl-rec:disabled{background:var(--bg-2);color:var(--ink-muted);cursor:default;transform:none}
+.jl-rec-reason{color:var(--ink-muted);font-size:13px;line-height:1.5}
+
+/* ---------- 4. TextField ---------- */
+.jl-field{display:block}
+.jl-field-label{display:block;margin-bottom:var(--space-2);font-size:13px;
+  font-weight:700;color:var(--ink-muted)}
+.jl-input,.jl-textarea{display:block;width:100%;box-sizing:border-box;
+  min-height:var(--control-md);padding:10px 14px;border:1px solid var(--line-strong);
+  border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);
+  font-family:var(--font-sans);font-size:16px;line-height:1.5;
+  transition:border-color var(--dur-sm) var(--ease-out),box-shadow var(--dur-sm) var(--ease-out)}
+.jl-textarea{resize:vertical}
+@media (hover:hover){.jl-input:hover,.jl-textarea:hover{border-color:var(--ink-muted)}}
+.jl-input.is-hover,.jl-textarea.is-hover{border-color:var(--ink-muted)}
+.jl-input:focus,.jl-textarea:focus,.jl-input.is-focus,.jl-textarea.is-focus{
+  outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.jl-input[aria-invalid="true"],.jl-textarea[aria-invalid="true"]{border-color:var(--record)}
+.jl-input[aria-invalid="true"]:focus,.jl-textarea[aria-invalid="true"]:focus{
+  box-shadow:0 0 0 3px var(--record-soft)}
+.jl-input:disabled,.jl-textarea:disabled{opacity:.4;cursor:default}
+.jl-field-hint{margin:var(--space-2) 0 0;color:var(--ink-muted);font-size:13px;line-height:1.5}
+.jl-field-error{margin:var(--space-2) 0 0;
+  color:color-mix(in srgb,var(--record) 60%,var(--ink));font-size:13px;
+  font-weight:650;line-height:1.5}
+
+/* ---------- 5. Switch ---------- */
+.jl-switch{display:inline-flex;align-items:center;gap:var(--space-3);
+  min-height:var(--control-md);padding:0;border:none;background:none;color:var(--ink);
+  font-size:15px;cursor:pointer}
+.jl-switch-track{position:relative;flex:none;width:51px;height:31px;border-radius:var(--radius-pill);
+  background:var(--surface);border:1px solid var(--line-strong);box-sizing:border-box;
+  transition:background var(--dur-sm) var(--ease-out),border-color var(--dur-sm) var(--ease-out)}
+.jl-switch-track::after{content:"";position:absolute;top:2px;left:2px;width:25px;height:25px;
+  border-radius:50%;background:#fff;box-shadow:var(--shadow-knob);
+  transition:transform var(--dur-sm) var(--ease-out-strong)}
+.jl-switch[aria-checked="true"] .jl-switch-track{background:var(--good);border-color:var(--good)}
+.jl-switch[aria-checked="true"] .jl-switch-track::after{transform:translateX(20px)}
+@media (hover:hover){.jl-switch:hover .jl-switch-track{border-color:var(--ink-muted)}}
+.jl-switch.is-hover .jl-switch-track{border-color:var(--ink-muted)}
+.jl-switch:active .jl-switch-track::after,.jl-switch.is-active .jl-switch-track::after{width:29px}
+.jl-switch:disabled,.jl-switch[aria-disabled="true"]{opacity:.4;cursor:default}
+
+/* ---------- 6. Segmented ---------- */
+.jl-seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:var(--radius-pill);
+  background:var(--bg-2)}
+.jl-seg>button{min-height:38px;padding:0 16px;border:none;border-radius:var(--radius-pill);
+  background:transparent;color:var(--ink-muted);font-size:14px;cursor:pointer;
+  transition:background var(--dur-sm) var(--ease-out),color var(--dur-sm) var(--ease-out)}
+@media (hover:hover){.jl-seg>button:hover{color:var(--ink)}}
+.jl-seg>button.is-hover{color:var(--ink)}
+.jl-seg>button:active,.jl-seg>button.is-active{transform:scale(.97)}
+.jl-seg>button[aria-pressed="true"],.jl-seg>button.on{background:var(--surface);
+  color:var(--ink);font-weight:700;box-shadow:var(--shadow-knob)}
+.jl-seg>button:disabled{opacity:.4;cursor:default;transform:none}
+
+/* ---------- 7. Chip ---------- */
+.jl-chip{position:relative;display:inline-flex;align-items:center;gap:var(--space-2);
+  min-height:36px;padding:0 16px;border:1px solid var(--line-strong);
+  border-radius:var(--radius-pill);background:var(--surface);color:var(--ink);
+  font-size:14px;cursor:pointer;
+  transition:background var(--dur-sm) var(--ease-out),border-color var(--dur-sm) var(--ease-out)}
+/* 视觉 36 高，可点外框扩到 44（手机触控） */
+.jl-chip::after{content:"";position:absolute;inset:-4px 0}
+@media (hover:hover){.jl-chip:hover{border-color:var(--ink-muted)}}
+.jl-chip.is-hover{border-color:var(--ink-muted)}
+.jl-chip:active,.jl-chip.is-active{transform:scale(.97)}
+.jl-chip[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);
+  color:var(--accent-ink);font-weight:700}
+.jl-chip:disabled{opacity:.4;cursor:default;transform:none}
+
+/* ---------- 8. Tag（不可点） ---------- */
+.jl-tag{display:inline-flex;align-items:center;gap:var(--space-1);min-height:26px;
+  padding:0 10px;border-radius:var(--radius-pill);background:var(--bg-2);
+  color:var(--ink-muted);font-size:12.5px;font-weight:700;line-height:1.4;white-space:nowrap}
+.jl-tag--accent{background:var(--accent-soft);color:var(--accent-ink)}
+.jl-tag--good{background:var(--good-soft);color:var(--good-ink)}
+.jl-tag--kicker{background:color-mix(in srgb,var(--output) 14%,var(--bg));
+  color:var(--kicker)}
+.jl-tag--record{background:var(--record-soft);
+  color:color-mix(in srgb,var(--record) 60%,var(--ink))}
+.jl-tag--lg{min-height:32px;padding:0 14px;font-size:13.5px}
+
+/* ---------- 9. Card ---------- */
+.jl-card{display:block;padding:var(--space-6);border-radius:var(--radius-lg);
+  background:var(--bg-2);color:var(--ink);text-decoration:none}
+.jl-card--outline{background:var(--surface);
+  border:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.jl-card--inverse{background:var(--surface-inverse);color:var(--ink-inverse)}
+.jl-card--sm{padding:var(--space-4) var(--space-5);border-radius:var(--radius-md)}
+a.jl-card,button.jl-card{cursor:pointer;text-align:left;font:inherit;width:100%;
+  transition:background var(--dur-sm) var(--ease-out)}
+@media (hover:hover){
+  a.jl-card:hover,button.jl-card:hover{background:color-mix(in srgb,var(--bg-2) 82%,var(--line))}
+  a.jl-card--outline:hover,button.jl-card--outline:hover{background:var(--bg-2)}
+  a.jl-card--inverse:hover,button.jl-card--inverse:hover{
+    background:color-mix(in srgb,var(--surface-inverse) 88%,var(--ink-inverse))}
+}
+a.jl-card.is-hover,button.jl-card.is-hover{background:color-mix(in srgb,var(--bg-2) 82%,var(--line))}
+a.jl-card:active,button.jl-card:active,a.jl-card.is-active,button.jl-card.is-active{transform:scale(.99)}
+a.jl-card[aria-disabled="true"],button.jl-card:disabled{opacity:.4;cursor:default;transform:none}
+
+/* ---------- 10. RoundProgress ---------- */
+.jl-rounds{display:inline-flex;align-items:center;gap:var(--space-2);min-height:30px;
+  padding:0 14px;border-radius:var(--radius-pill);background:var(--bg-2);
+  font-size:13px;font-weight:650;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+.jl-rounds .jl-round{display:inline-grid;place-items:center;width:22px;height:22px;
+  border-radius:50%;border:1.5px solid var(--line-strong);color:var(--ink-muted);
+  font-size:11.5px;background:transparent;cursor:default;padding:0}
+.jl-rounds .jl-round--done{background:var(--good);border-color:var(--good);color:var(--on-accent);cursor:pointer}
+.jl-rounds .jl-round--current{border-color:var(--accent);color:var(--accent-ink);
+  background:var(--accent-soft)}
+.jl-bars{display:flex;gap:var(--space-1)}
+.jl-bars .jl-bar{flex:1;height:4px;border-radius:var(--radius-pill);background:var(--line);
+  border:none;padding:0;cursor:default}
+.jl-bars .jl-bar--done{background:var(--good);cursor:pointer}
+.jl-bars .jl-bar--current{background:var(--accent)}
+
+/* ---------- 11. ScoreChart ---------- */
+.jl-score{display:flex;align-items:baseline;gap:var(--space-3)}
+.jl-score .jl-score-num{font-size:44px;line-height:1.1;font-weight:700;
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.jl-score .jl-score-label{color:var(--ink-muted);font-size:13px;font-weight:700}
+.jl-chart{display:block;width:100%;height:auto}
+.jl-chart .jl-chart-grid{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}
+.jl-chart .jl-chart-listen{fill:none;stroke:var(--listen);stroke-width:2.5;
+  stroke-linejoin:round;stroke-linecap:round}
+.jl-chart .jl-chart-output{fill:none;stroke:var(--output);stroke-width:2.5;
+  stroke-dasharray:6 5;stroke-linejoin:round;stroke-linecap:round}
+.jl-chart .jl-chart-dot-listen{fill:var(--listen)}
+.jl-chart .jl-chart-dot-output{fill:var(--output)}
+.jl-chart-empty{color:var(--ink-muted);font-size:14px;line-height:1.6}
+
+/* ---------- 12. PlayerControls ---------- */
+.jl-player{width:340px;max-width:100%;padding:var(--space-4) var(--space-5);
+  border-radius:var(--radius-lg);background:var(--surface);color:var(--ink);
+  border:1px solid color-mix(in srgb,var(--line) 60%,transparent);
+  box-shadow:var(--shadow-float)}
+.jl-player--mini{width:auto;border-radius:var(--radius-pill);
+  background:var(--nav-glass);backdrop-filter:saturate(180%) blur(20px);
+  -webkit-backdrop-filter:saturate(180%) blur(20px)}
+.jl-track{position:relative;height:40px}
+.jl-track::before{content:"";position:absolute;left:0;right:0;top:17px;height:6px;
+  border-radius:var(--radius-pill);background:var(--line)}
+.jl-track-ab{position:absolute;top:17px;height:6px;border-radius:var(--radius-pill);
+  background:var(--output);opacity:.85}
+.jl-track input[type="range"]{position:absolute;inset:0;width:100%;height:40px;margin:0;
+  -webkit-appearance:none;appearance:none;background:transparent;cursor:pointer}
+.jl-track input[type="range"]::-webkit-slider-runnable-track{background:transparent}
+.jl-track input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;
+  width:19px;height:19px;margin-top:11px;border-radius:50%;background:var(--accent);
+  border:2.5px solid #fff;box-shadow:var(--shadow-knob)}
+.jl-track input[type="range"]::-moz-range-track{background:transparent}
+.jl-track input[type="range"]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;
+  background:var(--accent);border:2.5px solid #fff;box-shadow:var(--shadow-knob)}
+.jl-track input[type="range"]:focus-visible{outline:none}
+.jl-track input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:var(--focus-ring)}
+.jl-track input[type="range"]:disabled{opacity:.4;cursor:default}
+.jl-cp{position:absolute;top:10px;transform:translateX(-50%);width:20px;height:20px;
+  padding:0;border-radius:50%;border:1.5px solid var(--line-strong);background:var(--surface);
+  color:var(--ink-muted);font-size:10.5px;font-weight:700;display:grid;place-items:center;
+  cursor:default;font-variant-numeric:tabular-nums}
+.jl-cp--done{background:var(--good);border-color:var(--good);color:var(--on-accent);cursor:pointer}
+.jl-cp--current{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
+.jl-cp--todo{color:var(--ink-muted)}
+.jl-controls{display:flex;align-items:center;gap:var(--space-1)}
+.jl-controls .jl-spacer{flex:1}
+.jl-controls .jl-capsule{display:inline-flex;align-items:center;gap:var(--space-1);
+  min-height:36px;padding:0 14px;border:1px solid var(--line);border-radius:var(--radius-pill);
+  background:var(--bg-2);color:var(--ink);font-size:13.5px;font-weight:650;cursor:pointer;
+  font-variant-numeric:tabular-nums}
+@media (hover:hover){.jl-controls .jl-capsule:hover{border-color:var(--ink-muted)}}
+.jl-controls .jl-capsule.is-hover{border-color:var(--ink-muted)}
+.jl-controls .jl-capsule:active,.jl-controls .jl-capsule.is-active{transform:scale(.97)}
+.jl-controls .jl-capsule[aria-pressed="true"],.jl-controls .jl-capsule.on{background:var(--accent-soft);
+  border-color:var(--accent);color:var(--accent-ink)}
+.jl-controls .jl-capsule:disabled{opacity:.4;cursor:default;transform:none}
+.jl-player .jl-time{color:var(--ink-muted);font-size:13px;font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+
+/* ---------- 13. SubtitleLine ---------- */
+.jl-lines{display:grid}
+.jl-line{display:flex;gap:var(--space-3);align-items:baseline;padding:var(--space-2);
+  border-radius:var(--radius-xs);line-height:1.9}
+.jl-line-time{flex:none;width:56px;color:var(--accent-ink);font-size:13px;font-weight:650;
+  font-variant-numeric:tabular-nums;text-align:right}
+.jl-line-text{font-family:var(--font-jp);font-size:17px;overflow-wrap:anywhere}
+.jl-line[aria-current="true"],.jl-line--now{background:var(--accent-soft);font-weight:700}
+.jl-line--hidden .jl-line-text{color:transparent;background:var(--bg-2);
+  border-radius:var(--radius-xs);user-select:none}
+.jl-mark{border-bottom:2px solid var(--kicker);padding-bottom:1px}
+
+/* ---------- 14. Navigation ---------- */
+.jl-topnav{position:sticky;top:0;z-index:var(--z-nav);min-height:56px;
+  display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-5);
+  background:var(--nav-glass);backdrop-filter:saturate(180%) blur(20px);
+  -webkit-backdrop-filter:saturate(180%) blur(20px);
+  border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.jl-nav-item{min-height:36px;padding:0 16px;border:none;border-radius:var(--radius-pill);
+  background:transparent;color:var(--ink);font-size:14px;cursor:pointer;opacity:.82;
+  transition:opacity var(--dur-sm) var(--ease-out),background var(--dur-sm) var(--ease-out)}
+@media (hover:hover){.jl-nav-item:hover{opacity:1}}
+.jl-nav-item.is-hover{opacity:1}
+.jl-nav-item:active,.jl-nav-item.is-active{transform:scale(.97)}
+.jl-nav-item[aria-current="page"],.jl-nav-item.on{opacity:1;font-weight:700;background:var(--bg-2)}
+.jl-nav-item:disabled{opacity:.4;cursor:default;transform:none}
+.jl-tabbar{display:flex;align-items:stretch;gap:var(--space-1);
+  padding:4px 4px calc(4px + env(safe-area-inset-bottom));
+  background:var(--nav-glass);backdrop-filter:saturate(180%) blur(20px);
+  -webkit-backdrop-filter:saturate(180%) blur(20px);
+  border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.jl-tab{flex:1;min-height:58px;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:1px;border:none;border-radius:var(--radius-pill);
+  background:transparent;color:var(--ink-muted);font-size:11px;cursor:pointer;
+  transition:background var(--dur-sm) var(--ease-out),color var(--dur-sm) var(--ease-out)}
+.jl-tab svg{width:22px;height:22px}
+.jl-tab .jl-tab-glyph{font-size:17px;line-height:1.15}
+@media (hover:hover){.jl-tab:hover{color:var(--ink)}}
+.jl-tab.is-hover{color:var(--ink)}
+.jl-tab:active,.jl-tab.is-active{transform:scale(.97)}
+.jl-tab[aria-current="page"],.jl-tab.on{color:var(--ink);font-weight:700;background:var(--bg-2)}
+.jl-tab:disabled{opacity:.4;cursor:default;transform:none}
+
+/* ---------- 15. Toast ---------- */
+/* 同时只一条；4 秒（有操作 6 秒），悬停/聚焦暂停计时是逻辑层规则。 */
+.jl-toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));
+  transform:translate(-50%,14px);z-index:var(--z-toast);max-width:min(420px,calc(100vw - 32px));
+  display:flex;align-items:center;gap:var(--space-2);padding:10px 12px 10px 22px;
+  border-radius:var(--radius-pill);background:var(--surface-inverse);color:var(--ink-inverse);
+  box-shadow:var(--shadow-float);font-size:15px;font-weight:600;overflow:hidden;
+  opacity:0;pointer-events:none;
+  transition:opacity var(--dur-md) var(--ease-out),transform var(--dur-md) var(--ease-out-strong)}
+.jl-toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.jl-toast--good{background:var(--good-soft);color:var(--good-ink)}
+.jl-toast-action{flex:none;min-height:36px;padding:0 14px;border:none;
+  border-radius:var(--radius-pill);background:transparent;color:inherit;
+  font-size:15px;font-weight:700;cursor:pointer}
+@media (hover:hover){.jl-toast-action:hover{background:color-mix(in srgb,currentColor 14%,transparent)}}
+.jl-toast-action.is-hover{background:color-mix(in srgb,currentColor 14%,transparent)}
+.jl-toast-action:active,.jl-toast-action.is-active{transform:scale(.97)}
+
+/* ---------- 16. Dialog / BottomSheet / States ---------- */
+.jl-scrim{position:fixed;inset:0;z-index:var(--z-dialog);background:var(--scrim)}
+.jl-dialog{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+  z-index:calc(var(--z-dialog) + 1);width:min(360px,calc(100vw - 32px));
+  padding:var(--space-6);border-radius:var(--radius-lg);background:var(--surface);
+  color:var(--ink);box-shadow:var(--shadow-float)}
+.jl-sheet{position:fixed;left:0;right:0;bottom:0;z-index:var(--z-sheet);
+  max-height:80vh;overflow-y:auto;padding:var(--space-3) var(--space-5)
+    calc(var(--space-6) + env(safe-area-inset-bottom));
+  border-radius:var(--radius-lg) var(--radius-lg) 0 0;background:var(--surface);
+  color:var(--ink);box-shadow:var(--shadow-float)}
+.jl-sheet-grip{width:40px;height:5px;margin:0 auto var(--space-4);border-radius:var(--radius-pill);
+  background:var(--line-strong)}
+.jl-state{max-width:320px;margin:0 auto;text-align:center;color:var(--ink-muted);
+  font-size:15px;line-height:1.65}
+.jl-state .jl-state-title{color:var(--ink);font-size:20px;font-weight:700;margin:0 0 var(--space-2)}
+.jl-state--error .jl-state-title{color:color-mix(in srgb,var(--record) 60%,var(--ink))}
+.jl-skel{border-radius:var(--radius-sm);background:var(--bg-2);position:relative;overflow:hidden}
+.jl-skel::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(100deg,transparent 30%,
+    color-mix(in srgb,var(--line) 45%,transparent) 50%,transparent 70%);
+  animation:jl-skel 1.2s linear infinite}
+
+/* ---------- 手机尺寸（--bp-tablet 720px 以下） ---------- */
+@media (max-width:719px){
+  .jl-btn--sm{min-height:var(--control-md)}
+  .jl-seg>button{min-height:var(--control-md)} /* 手机触控 ≥44 */
+  .jl-nav-item{min-height:var(--control-md)} /* sm 只在桌面次要操作 */
+  .jl-rec{width:var(--record-mobile);height:var(--record-mobile)}
+  .jl-rec--shadow{width:112px;height:112px}
+  .jl-rec[aria-pressed="true"],.jl-rec.is-recording{box-shadow:0 0 0 14px var(--record-soft)}
+  .jl-card--sm{padding:var(--space-4) var(--space-5)}
+  .jl-score .jl-score-num{font-size:34px}
+  .jl-player{width:100%}
+  .jl-player--mini{border-radius:var(--radius-lg)}
+  .jl-cp{width:14px;height:14px;font-size:0;top:13px}
+  .jl-line-time{width:48px}
+  .jl-tabbar{min-height:76px}
+  .jl-dialog{width:calc(100vw - 32px)}
+}
+
+/* ---------- 减少动态 ---------- */
+@media (prefers-reduced-motion:reduce){
+  .jl-btn,.jl-icon-btn,.jl-rec,.jl-chip,.jl-seg>button,.jl-nav-item,.jl-tab,
+  .jl-toast,.jl-toast-action,a.jl-card,button.jl-card,.jl-switch-track,
+  .jl-switch-track::after{transition:none}
+  .jl-btn:active,.jl-btn.is-active,.jl-icon-btn:active,.jl-icon-btn.is-active,
+  .jl-rec:active,.jl-rec.is-active,.jl-rec[aria-pressed="true"],.jl-rec.is-recording,
+  .jl-chip:active,.jl-chip.is-active,.jl-seg>button:active,.jl-seg>button.is-active,
+  .jl-nav-item:active,.jl-nav-item.is-active,.jl-tab:active,.jl-tab.is-active,
+  .jl-toast{transform:none}
+  .jl-toast{transform:translate(-50%,0)}
+  .jl-rec .jl-rec-dot{animation:none}
+  .jl-btn[aria-busy="true"]::before,.jl-icon-btn[aria-busy="true"]::after,
+  .jl-rec.is-processing::after,.jl-skel::after{animation:none}
+}
+@media (prefers-reduced-transparency:reduce){
+  .jl-topnav,.jl-tabbar,.jl-player--mini{backdrop-filter:none;
+    -webkit-backdrop-filter:none;background:var(--bg)}
+}

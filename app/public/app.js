@@ -805,14 +805,14 @@ function studyHtml(ep) {
   const exprs = Array.isArray(sn.expressions) ? sn.expressions : [];
   const vocab = Array.isArray(sn.vocab) ? sn.vocab : [];
   if (!patterns.length && !exprs.length && !vocab.length) return "";
-  const badge = (lv) => lv ? `<span class="lv lv-${esc(String(lv).slice(0, 2).toLowerCase())}">${esc(lv)}</span>` : "";
+  const badge = (lv) => lv ? `<span class="lv jl-tag lv-${esc(String(lv).slice(0, 2).toLowerCase())}">${esc(lv)}</span>` : "";
   return `
-        <details class="study">
+        <details class="study jl-card jl-card--outline">
           <summary>詳しい解説（5つのステップが終わってから見てください）<span class="study-count">文型 ${patterns.length}・表現 ${exprs.length}・言葉 ${vocab.length}</span></summary>
           <p class="hint">JLPTのレベルに合わせた文型と、よく使う表現です。覚えなくて大丈夫です。見たことがある、で十分です。元の文は1つだけ載せています。例文を自分の生活に変えて、声に出して言ってみてください。</p>
           ${patterns.length ? `<h3 class="section-title">文型</h3>
           ${patterns.map((x) => `
-          <div class="study-item">
+          <div class="study-item jl-card jl-card--sm">
             <p class="study-head">${badge(x.level)}<span class="jp study-pattern">${esc(x.pattern)}</span></p>
             ${x.connection ? `<p class="study-sub">使い方：<span class="jp">${esc(x.connection)}</span></p>` : ""}
             <p class="study-mean" lang="zh">${esc(x.meaning)}</p>
@@ -821,14 +821,14 @@ function studyHtml(ep) {
           </div>`).join("")}` : ""}
           ${exprs.length ? `<h3 class="section-title">よく使う表現</h3>
           ${exprs.map((x) => `
-          <div class="study-item">
+          <div class="study-item jl-card jl-card--sm">
             <p class="study-head"><span class="jp study-pattern">${esc(x.text)}</span>${x.reading ? `<span class="study-reading jp">${esc(x.reading)}</span>` : ""}</p>
             <p class="study-mean" lang="zh">${esc(x.meaning)}</p>
             ${x.example ? `<p class="study-ex jp">例：${esc(x.example)}</p>` : ""}
           </div>`).join("")}` : ""}
           ${vocab.length ? `<h3 class="section-title">大切な言葉（読めれば大丈夫です）</h3>
           <div class="vocab-grid">
-          ${vocab.map((x) => `<p class="vocab-item">${badge(x.level)}<span class="jp vocab-word">${esc(x.word)}</span><span class="jp study-reading">${esc(x.reading || "")}</span><span class="vocab-mean" lang="zh">${esc(x.meaning)}</span></p>`).join("")}
+          ${vocab.map((x) => `<p class="vocab-item jl-card jl-card--sm">${badge(x.level)}<span class="jp vocab-word">${esc(x.word)}</span><span class="jp study-reading">${esc(x.reading || "")}</span><span class="vocab-mean" lang="zh">${esc(x.meaning)}</span></p>`).join("")}
           </div>` : ""}
         </details>`;
 }
@@ -887,15 +887,15 @@ renderThemeBtn();
 // ---- shared UI helpers: skeleton / empty / error / toast ----
 function skeletonToday() {
   return `<div class="wrap" aria-hidden="true">
-    <div class="skel skel-line" style="width:22%"></div>
-    <div class="skel skel-title" style="width:62%"></div>
-    <div class="skel skel-line" style="width:38%"></div>
-    <div class="skel skel-line" style="width:80%"></div>
-    <div class="skel skel-card"></div></div>`;
+    <div class="jl-skel skel-line" style="width:22%"></div>
+    <div class="jl-skel skel-title" style="width:62%"></div>
+    <div class="jl-skel skel-line" style="width:38%"></div>
+    <div class="jl-skel skel-line" style="width:80%"></div>
+    <div class="jl-skel skel-card"></div></div>`;
 }
 function skeletonSheet(cards = 4) {
-  return `<div class="sheet" aria-hidden="true"><div class="skel skel-title" style="width:40%"></div>${
-    Array.from({ length: cards }, () => `<div class="skel skel-card"></div>`).join("")}</div>`;
+  return `<div class="sheet" aria-hidden="true"><div class="jl-skel skel-title" style="width:40%"></div>${
+    Array.from({ length: cards }, () => `<div class="jl-skel skel-card"></div>`).join("")}</div>`;
 }
 function emptyState(glyph, title, text, actionsHtml = "") {
   return `<div class="empty-state view-in"><p class="glyph">${glyph}</p>
@@ -904,8 +904,8 @@ function emptyState(glyph, title, text, actionsHtml = "") {
 }
 function errorState(err, retryId) {
   return emptyState("!", "このページを開けませんでした", `${esc(err.message)} 記録は消えていません。`,
-    `<button type="button" class="btn" id="${retryId}">もう一度試す</button>
-     <button type="button" class="btn ghost" data-go-today>今日の練習に戻る</button>`);
+    `<button type="button" class="jl-btn jl-btn--primary" id="${retryId}">もう一度試す</button>
+     <button type="button" class="jl-btn jl-btn--secondary" data-go-today>今日の練習に戻る</button>`);
 }
 function bindEmptyActions(retryFn) {
   const retry = app.querySelector("[id$='-retry']");
@@ -1027,8 +1027,8 @@ function deleteWordWithUndo(btn, id, onChange) {
 
 function renderAuth() {
   authArea.innerHTML = loggedIn
-    ? `<span class="who">${esc(userEmail)}</span><button type="button" class="icon-btn" id="logout-btn">ログアウト</button>`
-    : `<button type="button" class="icon-btn" id="login-btn">ログイン</button>`;
+    ? `<span class="who">${esc(userEmail)}</span><button type="button" class="jl-btn jl-btn--ghost" id="logout-btn">ログアウト</button>`
+    : `<button type="button" class="jl-btn jl-btn--ghost" id="login-btn">ログイン</button>`;
   const loginBtn = document.getElementById("login-btn");
   if (loginBtn) loginBtn.onclick = () => { location.href = "/api/login"; };
   const logoutBtn = document.getElementById("logout-btn");
@@ -1047,7 +1047,7 @@ function recordsNavHtml(active) {
   const items = [["calendar", "カレンダー"], ["history", "これまでの回"],
     ["words", "聞き取れなかった言葉"]];
   return `<nav class="records-nav" aria-label="記録の切り替え">${items.map(([v, label]) =>
-    `<button type="button" data-records="${v}" class="${v === active ? "on" : ""}"
+    `<button type="button" data-records="${v}" class="jl-chip ${v === active ? "on" : ""}"
       aria-pressed="${v === active}">${label}</button>`).join("")}</nav>`;
 }
 function bindRecordsNav() {
@@ -1075,9 +1075,13 @@ function showView(view, arg) {
     freeState = null;
   }
   document.body.classList.toggle("view-today", view === "today");
-  document.querySelectorAll(".tab").forEach((t) =>
-    t.classList.toggle("on", t.dataset.view === view ||
-      (view === "free" && t.dataset.view === "records")));
+  document.querySelectorAll(".tab").forEach((t) => {
+    const on = t.dataset.view === view ||
+      (view === "free" && t.dataset.view === "records");
+    t.classList.toggle("on", on);
+    if (on) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
+  });
   bottombar.hidden = view !== "today";
   if (view !== "today") hideMemoFloat();
   if (view !== "today" && view !== "review" && view !== "free") {
@@ -1155,10 +1159,10 @@ function updateStepsFade() {
   const mq = window.matchMedia("(max-width: 880px)");
   const prev = document.getElementById("prev-btn");
   const next = document.getElementById("next-btn");
-  const row = document.querySelector(".pb-row-btns");
+  const row = document.querySelector(".jl-controls");
   const dockIn = document.querySelector(".bottombar-in");
   if (!prev || !next || !row || !dockIn) return;
-  prev.classList.add("pb-step-btn"); next.classList.add("pb-step-btn");
+  prev.classList.add("jl-step-btn"); next.classList.add("jl-step-btn");
   const place = () => {
     if (mq.matches) { row.append(prev, next); }
     else { dockIn.append(prev, next); }
@@ -1211,7 +1215,7 @@ function focusCardsHtml(ep) {
 }
 function focusCardsListHtml(cards) {
   const list = pickFocusCards(cards, GENERIC_FOCUS);
-  return list.map((c) => `<div><p class="q jp">${esc(c.title)}</p><p class="jp">${esc(c.hint)}</p>${c.zh ? `<p class="focus-zh" lang="zh">${esc(c.zh)}</p>` : ""}</div>`).join("");
+  return list.map((c) => `<div class="jl-card jl-card--outline"><p class="q jp">${esc(c.title)}</p><p class="jp">${esc(c.hint)}</p>${c.zh ? `<p class="focus-zh" lang="zh">${esc(c.zh)}</p>` : ""}</div>`).join("");
 }
 
 const GENERIC_RETELL = [
@@ -1253,12 +1257,12 @@ function frameAnswerHtml(ep, i) {
           <p class="frame-label">声で答える</p>
           <p class="frame-question jp">${esc(q.jp)}${q.zh ? `<br><span class="hint" lang="zh">${esc(q.zh)}</span>` : ""}</p>
           <div class="rec-row">
-            <button type="button" class="btn ghost frame-answer-btn" id="frame-answer-btn-${i}">● 声で答える</button>
+            <button type="button" class="jl-btn jl-btn--secondary frame-answer-btn" id="frame-answer-btn-${i}">● 声で答える</button>
             <span class="rec-time" id="frame-answer-time-${i}" aria-live="polite"></span>
           </div>
           <p class="rec-msg" id="frame-answer-msg-${i}" aria-live="polite"></p>
           <label class="field-label" for="frame-answer-text-${i}">答え（文字起こしです。直してもいいです）</label>
-          <textarea class="free-sentence jp" id="frame-answer-text-${i}" rows="2"
+          <textarea class="jl-textarea free-sentence jp" id="frame-answer-text-${i}" rows="2"
             placeholder="声で答えると、ここに文字が出ます。書いて答えてもいいです。">${esc(freeDraftLoad(ep.date, "answer", i))}</textarea>
           ${aiCheckHtml(`ai-check-answer-${i}`)}
         </div>`;
@@ -1267,20 +1271,20 @@ function frameAnswerHtml(ep, i) {
 // 区切り復述カードとシャドーイング箱は、今日の練習と自由練習で共用する。
 function chunkCardHtml() {
   return `
-  <div class="chunk-card" id="chunk-card" hidden>
+  <div class="chunk-card jl-card jl-card--outline" id="chunk-card" hidden>
     <p class="chunk-card-head"><span id="chunk-card-count"></span>
       <span lang="zh">暂停一下，用一句话说刚听到的</span></p>
     <p class="chunk-card-prompt jp" id="chunk-card-prompt"></p>
     <p class="hint" id="chunk-card-zh" lang="zh"></p>
     <div class="rec-row">
-      <button type="button" class="btn" id="chunk-rec-btn">● 録音を始める</button>
+      <button type="button" class="jl-btn jl-btn--primary" id="chunk-rec-btn">● 録音を始める</button>
       <span class="rec-time" id="chunk-rec-time" aria-live="polite"></span>
     </div>
     <p class="rec-msg" id="chunk-rec-msg" aria-live="polite"></p>
     <p class="rec-transcript jp" id="chunk-transcript"></p>
     <div class="chunk-card-actions">
-      <button type="button" class="btn" id="chunk-next-btn">次へ</button>
-      <button type="button" class="btn ghost" id="chunk-skip-btn">スキップ</button>
+      <button type="button" class="jl-btn jl-btn--primary" id="chunk-next-btn">次へ</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="chunk-skip-btn">スキップ</button>
     </div>
   </div>
   `;
@@ -1288,22 +1292,22 @@ function chunkCardHtml() {
 
 function shadowBoxHtml(ep) {
   return `
-  <div class="shadow-box" id="shadow-box">
+  <div class="shadow-box jl-card jl-card--outline" id="shadow-box">
     <h3 class="section-title">3回目：この区間をシャドーイング</h3>
     <p class="hint">プレーヤーのABで止まった文を選んで、真似して録音します。30秒までです。</p>
     ${(ep.stepPrompts && Array.isArray(ep.stepPrompts.shadow) ? ep.stepPrompts.shadow.filter((l) => l && l.text && typeof l.t === "number") : []).map((l, i) => `
-    <button type="button" class="btn ghost shadow-line-btn" data-shadow-line="${i}" data-t="${l.t}" data-next="${l.next || l.t + 15}">
+    <button type="button" class="jl-btn jl-btn--secondary shadow-line-btn" data-shadow-line="${i}" data-t="${l.t}" data-next="${l.next || l.t + 15}">
       <span class="jp">${esc(l.text)}</span><span class="hint">${fmtClock(Math.max(0, l.t - ep.segmentStartSec))}</span>
     </button>`).join("")}
     <div class="rec-row">
-      <button type="button" class="btn" id="shadow-rec-btn" disabled>● この区間をシャドーイング</button>
+      <button type="button" class="jl-btn jl-btn--primary" id="shadow-rec-btn" disabled>● この区間をシャドーイング</button>
       <span class="rec-time" id="shadow-rec-time" aria-live="polite"></span>
     </div>
     <p class="hint" id="shadow-hint" aria-live="polite"></p>
     <p class="rec-msg" id="shadow-msg" aria-live="polite"></p>
     <div class="shadow-after" id="shadow-after" hidden>
-      <button type="button" class="btn" id="shadow-compare-btn">原音→自分</button>
-      <button type="button" class="btn ghost" id="shadow-again-btn">もう一度録る</button>
+      <button type="button" class="jl-btn jl-btn--primary" id="shadow-compare-btn">原音→自分</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="shadow-again-btn">もう一度録る</button>
       <audio id="shadow-audio" controls preload="none" hidden></audio>
     </div>
     <ul class="shadow-list" id="shadow-list"></ul>
@@ -1326,7 +1330,7 @@ async function renderEpisode(date) {
   if (!data) {
     hideMemoFloat();
     app.innerHTML = emptyState("◎", "まだ練習がありません", "毎朝6時に新しい回が届きます。明日また来てください。",
-      `<button type="button" class="btn ghost" data-go-today>更新する</button>`);
+      `<button type="button" class="jl-btn jl-btn--secondary" data-go-today>更新する</button>`);
     bindEmptyActions(null);
     return;
   }
@@ -1387,9 +1391,9 @@ async function renderEpisode(date) {
           <span class="no">${s.no}</span><span class="t">${s.name}</span><span class="m">${s.min}</span>
         </button>`).join("")}
       </nav>
-      <div id="stats-entry" ${deriveStatus(p) === "done" ? "" : "hidden"}>${loggedIn && deriveStatus(p) === "done" ? `<div class="skel slot-skel" aria-hidden="true"></div>` : ""}</div>
+      <div id="stats-entry" ${deriveStatus(p) === "done" ? "" : "hidden"}>${loggedIn && deriveStatus(p) === "done" ? `<div class="jl-skel slot-skel" aria-hidden="true"></div>` : ""}</div>
       <div class="extra-entry-slot"></div>
-      <div id="review-entry"><div class="skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
+      <div id="review-entry"><div class="jl-skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
     </aside>
 
     <main>
@@ -1400,7 +1404,7 @@ async function renderEpisode(date) {
         ${howHtml("1回目は止めないで、全体の話と文の形だけ聞きます。2回目は下の3つのカードの合図を聞きます。3回目は止まったところだけ、プレーヤーのABボタンで聞き直します。書き取りはしません。")}
         <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモ窓へ。書く間、音声は止まります。</p>
         <div class="chunk-mode-row">
-          <button type="button" class="btn ghost chunk-mode-btn" id="chunk-mode-btn"
+          <button type="button" class="jl-btn jl-btn--secondary chunk-mode-btn" id="chunk-mode-btn"
             aria-pressed="${chunkModeOn}">2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}</button>
           <span class="hint" id="chunk-summary"></span>
         </div>
@@ -1411,7 +1415,7 @@ async function renderEpisode(date) {
         </ul>
         <div class="self-rate">
           <p class="self-rate-q">1回目で、どのくらい分かりましたか。</p>
-          <div class="segmented self-rate-seg" role="group" aria-label="1回目の理解">
+          <div class="jl-seg self-rate-seg" role="group" aria-label="1回目の理解">
             ${[[10, "ほとんど分からない"], [30, "少し"], [50, "半分くらい"], [70, "だいたい"], [90, "ほぼ全部"]]
               .map(([v, label]) => `<button type="button" data-rate="${v}"
                 class="${p.firstListenPct === v ? "on" : ""}" aria-pressed="${p.firstListenPct === v}" ${dis}>${label}</button>`).join("")}
@@ -1430,7 +1434,7 @@ async function renderEpisode(date) {
         <h2>自分の言葉で言います</h2>
         <p class="lede">聞いた話を、自分の言葉で言ってください。</p>
         ${howHtml("問題の前に言います。言葉が出ないときは、形や使い方を説明して先へ進みます。辞書は見ません。参考は言い終わってから開きます。")}
-        ${ep.expressions.length ? `<details class="frame-quick">
+        ${ep.expressions.length ? `<details class="frame-quick jl-card jl-card--outline">
           <summary>フレームを見る（言い終わってから開いてください）</summary>
           ${ep.expressions.map((e, i) => `
           <div class="frame-quick-item">
@@ -1446,19 +1450,19 @@ async function renderEpisode(date) {
         </ul>
         <div class="timer-row">
           <span class="timer" id="timer">1:00</span>
-          <button type="button" class="btn ghost" id="timer-btn">60秒で話し始める</button>
-          <button type="button" class="replay" id="replay-btn-2">↺ もう一度この区間を聞く</button>
+          <button type="button" class="jl-btn jl-btn--secondary" id="timer-btn">60秒で話し始める</button>
+          <button type="button" class="jl-btn jl-btn--ghost" id="replay-btn-2">↺ もう一度この区間を聞く</button>
         </div>
 
-        <div class="recorder" id="recorder">
+        <div class="recorder jl-card jl-card--outline" id="recorder">
           <h3 class="section-title">録音します</h3>
           <p class="hint">15秒以上でこの回を完了にできます。${loggedIn ? "" : "ログインすると保存されます。"}</p>
           ${howHtml("録音はこの回に1つだけ残り、新しい録音で上書きされます。文字起こしをAIにチェックしてもらえます。間違いは記録に残ります。")}
           <p class="rec-gate" id="rec-gate" aria-live="polite"></p>
           <div class="rec-row">
-            <button type="button" class="btn" id="rec-btn">● 録音を始める</button>
+            <button type="button" class="jl-btn jl-btn--primary" id="rec-btn">● 録音を始める</button>
             <span class="rec-time" id="rec-time" aria-live="polite"></span>
-            <button type="button" class="btn ghost" id="rec-orig-btn" hidden>原音で確かめる</button>
+            <button type="button" class="jl-btn jl-btn--secondary" id="rec-orig-btn" hidden>原音で確かめる</button>
           </div>
           <p class="rec-msg" id="rec-msg" aria-live="polite"></p>
           <div class="rec-play" id="rec-play" hidden>
@@ -1471,14 +1475,14 @@ async function renderEpisode(date) {
           </div>
           <div class="rec-self" id="rec-self" hidden>
             <p class="hint" lang="zh">这个浏览器没有语音转写，按时长和自评打分。刚才说得怎么样？</p>
-            <div class="segmented" role="group" aria-label="自分の評価">
+            <div class="jl-seg" role="group" aria-label="自分の評価">
               ${[[30, "少しだけ言えました"], [60, "半分くらい言えました"], [90, "だいたい言えました"]]
                 .map(([v, label]) => `<button type="button" data-self-rate="${v}" aria-pressed="false">${label}</button>`).join("")}
             </div>
           </div>
           ${aiCheckHtml("ai-check-retell")}
           <p class="rec-skip-row">
-            <button type="button" class="replay" id="rec-skip">今日はスキップ</button>
+            <button type="button" class="jl-btn jl-btn--ghost" id="rec-skip">今日はスキップ</button>
             <span class="hint">回数は記録に残ります</span>
           </p>
         </div>
@@ -1496,7 +1500,7 @@ async function renderEpisode(date) {
         ${howHtml("言葉ではなく形を覚えます。○○に簡単な言葉を入れると、自分のことが言えます。")}
         ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<p class="hint jp">${esc(ep.stepPrompts.apply.jp)}${ep.stepPrompts.apply.zh ? `<br><span lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</p>` : ""}
         ${ep.expressions.map((e, i) => `
-        <div class="frame">
+        <div class="frame jl-card jl-card--outline">
           <span class="frame-no">FRAME ${i + 1}</span>
           <p class="frame-text jp">${frameHtml(e.text)}</p>
           ${e.reading ? `<p class="frame-mean jp">${esc(e.reading)}</p>` : ""}
@@ -1505,7 +1509,7 @@ async function renderEpisode(date) {
           ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
           <p class="hint">${esc((ep.stepPrompts && Array.isArray(ep.stepPrompts.frameTasks) && ep.stepPrompts.frameTasks[i]) || "声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。")}</p>
           <label class="field-label" for="frame-sentence-${i}">自分の文</label>
-          <input type="text" class="free-sentence jp" id="frame-sentence-${i}" data-i="${i}"
+          <input type="text" class="jl-input free-sentence jp" id="frame-sentence-${i}" data-i="${i}"
             value="${esc(freeDraftLoad(ep.date, "frame", i))}"
             placeholder="このフレームで自分のことを言ってください">
           ${aiCheckHtml(`ai-check-frame-${i}`)}
@@ -1520,7 +1524,7 @@ async function renderEpisode(date) {
         ${howHtml("誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。解説は中国語です。")}
         <div id="questions"></div>
         <div class="score-line">
-          <button type="button" class="btn" id="check-answers">答えを見る</button>
+          <button type="button" class="jl-btn jl-btn--primary" id="check-answers">答えを見る</button>
           <span class="score" id="score"></span>
         </div>
         ${transcriptBlock}
@@ -1539,18 +1543,18 @@ async function renderEpisode(date) {
         <div id="uncertain-list"></div>
         <div class="status-grid">
           <div><span class="field-label">メモ</span>
-            <input type="text" id="notes" value="${esc(p.notes)}"
+            <input type="text" class="jl-input" id="notes" value="${esc(p.notes)}"
               placeholder="例：かかった時間、止まったところ" ${dis}></div>
         </div>
         <div class="save-feedback" id="save-feedback" aria-live="polite"></div>
-        <div class="finish"><h3>今日はここまでです。</h3><p id="day-score"></p><p>次の回は明日の朝6時です。</p>
+        <div class="finish jl-card jl-card--outline"><h3>今日はここまでです。</h3><p id="day-score"></p><p>次の回は明日の朝6時です。</p>
           <div class="extra-entry-slot"></div>
         </div>
         ${studyHtml(ep)}
       </section>
 
       <section class="extra-view" id="extra-view" hidden>
-        <button type="button" class="btn ghost" id="extra-back-btn">今日の区間に戻る</button>
+        <button type="button" class="jl-btn jl-btn--secondary" id="extra-back-btn">今日の区間に戻る</button>
         <p class="panel-kicker">もう一段</p>
         <h2 id="extra-title">もう一段を聞きます</h2>
         <p class="lede lede-sm">同じ動画の続きです。字幕なしで2回聞いて、区切りごとに言って、大切な文を真似します。問題はありません。</p>
@@ -1564,7 +1568,7 @@ async function renderEpisode(date) {
         </ul>
         <div id="extra-shadow-slot"></div>
         <div class="extra-finish">
-          <button type="button" class="btn" id="extra-finish-btn" disabled>もう一段を終わる</button>
+          <button type="button" class="jl-btn jl-btn--primary" id="extra-finish-btn" disabled>もう一段を終わる</button>
           <p class="hint" id="extra-finish-msg" aria-live="polite"></p>
         </div>
       </section>
@@ -1587,7 +1591,7 @@ async function renderEpisode(date) {
 }
 
 // ---- 記録：連続日数・1回目の自己評価の線・録音の一覧 ----
-function ratingChartHtml(ratings, label = "1回目の理解", emptyText) {
+function ratingChartHtml(ratings, label = "1回目の理解", emptyText, kind = "listen") {
   if (!ratings.length)
     return `<p class="stats-sub">${emptyText || "1回目の自己評価を付けると、ここに線が出ます。"}</p>`;
   const W = 248, H = 84, pad = 8;
@@ -1596,11 +1600,11 @@ function ratingChartHtml(ratings, label = "1回目の理解", emptyText) {
   const y = (pct) => H - pad - (Math.max(0, Math.min(100, pct)) / 100) * (H - pad * 2);
   const pts = ratings.map((r, i) => `${x(i).toFixed(1)},${y(r.pct).toFixed(1)}`).join(" ");
   const last = ratings[ratings.length - 1];
-  return `<svg class="stats-chart" viewBox="0 0 ${W} ${H}" role="img"
+  return `<svg class="stats-chart jl-chart" viewBox="0 0 ${W} ${H}" role="img"
       aria-label="${label}。最新は第${last.issueNo}回で${last.pct}%です">
-    <line x1="${pad}" y1="${y(50)}" x2="${W - pad}" y2="${y(50)}" class="stats-grid"/>
-    ${ratings.length > 1 ? `<polyline points="${pts}" class="stats-line"/>` : ""}
-    ${ratings.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(r.pct).toFixed(1)}" r="3.5" class="stats-dot"><title>第${r.issueNo}回 ${r.pct}%</title></circle>`).join("")}
+    <line x1="${pad}" y1="${y(50)}" x2="${W - pad}" y2="${y(50)}" class="jl-chart-grid"/>
+    ${ratings.length > 1 ? `<polyline points="${pts}" class="jl-chart-${kind}"/>` : ""}
+    ${ratings.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(r.pct).toFixed(1)}" r="3.5" class="jl-chart-dot-${kind}"><title>第${r.issueNo}回 ${r.pct}%</title></circle>`).join("")}
   </svg>
   <p class="stats-sub">${label}・最新 第${last.issueNo}回 ${last.pct}%</p>`;
 }
@@ -1612,7 +1616,7 @@ function correctionCountsHtml(byType) {
   if (!entries.length) return "";
   return `<p class="corr-counts">${entries.map(([type, n]) => {
     const [jp, zh] = AI_ERROR_LABELS[type] || AI_ERROR_LABELS.other;
-    return `<span class="corr-chip">${jp}・<span lang="zh">${zh}</span> ${n}回</span>`;
+    return `<span class="corr-chip jl-tag">${jp}・<span lang="zh">${zh}</span> ${n}回</span>`;
   }).join("")}</p>`;
 }
 function correctionsStatsHtml(c) {
@@ -1653,14 +1657,14 @@ async function loadStatsEntry() {
       todayOutput ? `アウトプットは${todayOutput.score}点です。` : "",
     ].join("");
   if (!done) { slot.innerHTML = ""; return; }
-  slot.innerHTML = `<section class="stats-card" aria-label="記録">
+  slot.innerHTML = `<section class="stats-card jl-card jl-card--outline" aria-label="記録">
     <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
     <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
     <p class="stats-sub">今週の自由練習 ${data.freeThisWeek || 0}回</p>
     ${ratingChartHtml((data.listenScores || []).map((r) => ({ ...r, pct: r.score })),
       "聞き取り", "1回目の自己評価か問題を確かめると、ここに聞き取りの線が出ます。")}
     ${ratingChartHtml((data.outputScores || []).map((r) => ({ ...r, pct: r.score })),
-      "アウトプット", "声に出すと、ここにアウトプットの線が出ます。")}
+      "アウトプット", "声に出すと、ここにアウトプットの線が出ます。", "output")}
     <p class="stats-sub" lang="zh">聞き取り = 第1遍自评 50% + 结构题 50%；アウトプット = 整段复述 30% + 分段复述 20% + 跟读 15% + 句型口头回答 15% + AI 批改 20%（回答与 AI 每错一处扣 20 分；缺的部分不计、按剩余权重折算）。</p>
     ${data.skipCount ? `<p class="stats-sub">声に出すのをスキップした回：${data.skipCount}回</p>` : ""}
     ${correctionsStatsHtml(data.corrections)}
@@ -1676,7 +1680,7 @@ async function loadStatsEntry() {
 // ---- AIチェック：自由に言った/書いた文を添削してもらい、間違いを記録する ----
 function aiCheckHtml(id) {
   return `<div class="ai-check" id="${id}">
-    <button type="button" class="btn ghost ai-check-btn">AIにチェックしてもらう</button>
+    <button type="button" class="jl-btn jl-btn--secondary ai-check-btn">AIにチェックしてもらう</button>
     <div class="ai-check-result" aria-live="polite" hidden></div>
   </div>`;
 }
@@ -1691,7 +1695,7 @@ function aiCheckResultHtml(r, kind) {
       : `<p class="ai-check-verdict wrong">✗ 直すところがあります</p>`;
   const errors = (r.errors || []).map((e) => {
     const [jp, zh] = AI_ERROR_LABELS[e.type] || AI_ERROR_LABELS.other;
-    return `<li><span class="ai-err-type">${jp}・<span lang="zh">${zh}</span></span>
+    return `<li><span class="ai-err-type jl-tag">${jp}・<span lang="zh">${zh}</span></span>
       ${e.original ? `<span class="jp ai-err-orig">${esc(e.original)}</span>` : ""}
       ${e.corrected ? `<span class="ai-err-arrow">→</span><span class="jp ai-err-fix">${esc(e.corrected)}</span>` : ""}
       ${e.explanation ? `<p class="ai-err-why" lang="zh">${esc(e.explanation)}</p>` : ""}</li>`;
@@ -1712,7 +1716,7 @@ function bindAiCheck(id, getPayload) {
   btn.onclick = async () => {
     if (!loggedIn) {
       out.hidden = false;
-      out.innerHTML = `<p class="hint">ログインするとAIにチェックしてもらえます。<button type="button" class="replay" data-go-login>ログイン</button></p>`;
+      out.innerHTML = `<p class="hint">ログインするとAIにチェックしてもらえます。<button type="button" class="jl-btn jl-btn--ghost" data-go-login>ログイン</button></p>`;
       bindEmptyActions(null);
       return;
     }
@@ -1832,7 +1836,7 @@ function renderUncertain() {
   if (!list || !current) return;
   const words = current.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id));
   if (!words.length) {
-    list.innerHTML = `<div class="empty-inline"><span>メモした言葉はまだありません。聞きながらメモ窓に書くと、ここで1つずつ確かめられます。</span></div>`;
+    list.innerHTML = `<div class="empty-inline jl-card jl-card--sm"><span>メモした言葉はまだありません。聞きながらメモ窓に書くと、ここで1つずつ確かめられます。</span></div>`;
     return;
   }
   if (queueIdx > words.length) queueIdx = words.length;
@@ -1842,7 +1846,7 @@ function renderUncertain() {
       <p class="queue-progress">${words.length} / ${words.length}</p>
       <div class="queue-bar"><i style="width:100%"></i></div>
       <p class="queue-done-text">全部終わりました。</p>
-      <button type="button" class="btn ghost" id="queue-restart">最初からもう一度</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="queue-restart">最初からもう一度</button>
     </div>`;
     list.querySelector("#queue-restart").onclick = () => {
       queueIdx = 0; queueShowText = false; renderUncertain();
@@ -1852,7 +1856,7 @@ function renderUncertain() {
   const w = words[queueIdx];
   const ctx = queueCtxCache.get(w.id);
   list.innerHTML = `
-  <div class="queue-card" data-word-id="${w.id}">
+  <div class="queue-card jl-card jl-card--outline" data-word-id="${w.id}">
     <div class="queue-top">
       <span class="queue-progress">${queueIdx + 1} / ${words.length}</span>
       <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}</span>
@@ -1881,24 +1885,24 @@ function renderUncertain() {
     </dl>` : ""}
     ${loggedIn ? `
     <div class="queue-actions">
-      <button type="button" class="btn ghost" id="queue-text-btn">${queueShowText ? "テキストを隠す" : "テキストを見る"}</button>
-      <button type="button" class="btn ghost" id="queue-ai">AIに聞く</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="queue-text-btn">${queueShowText ? "テキストを隠す" : "テキストを見る"}</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="queue-ai">AIに聞く</button>
       <button type="button" class="word-act" id="queue-edit">直す</button>
       <button type="button" class="delete-word" id="queue-del">消す</button>
     </div>
     <form class="word-edit-form" id="queue-edit-form" hidden>
-      <input type="text" class="jp" name="heard" value="${esc(w.heardText)}" aria-label="言葉" required>
-      <input type="text" name="context" value="${esc(w.context || "")}" placeholder="前後の文（書かなくても大丈夫です）" aria-label="前後の文">
+      <input type="text" class="jl-input jp" name="heard" value="${esc(w.heardText)}" aria-label="言葉" required>
+      <input type="text" class="jl-input" name="context" value="${esc(w.context || "")}" placeholder="前後の文（書かなくても大丈夫です）" aria-label="前後の文">
       <div class="word-actions">
-        <button type="submit" class="btn ghost">保存する</button>
+        <button type="submit" class="jl-btn jl-btn--secondary">保存する</button>
         <button type="button" class="word-act" id="queue-edit-cancel">やめる</button>
       </div>
       <p class="word-error" hidden></p>
     </form>
     <div class="queue-nav">
-      <button type="button" class="btn ghost" id="queue-prev" ${queueIdx === 0 ? "disabled" : ""}>前へ</button>
-      <button type="button" class="btn ghost" id="queue-skip">あとで</button>
-      <button type="button" class="btn" id="queue-done">分かりました・次へ</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="queue-prev" ${queueIdx === 0 ? "disabled" : ""}>前へ</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="queue-skip">あとで</button>
+      <button type="button" class="jl-btn jl-btn--primary" id="queue-done">分かりました・次へ</button>
     </div>` : `<p class="hint">ログインすると処理できます。</p>`}
   </div>`;
   const next = () => { queueIdx += 1; queueShowText = false; renderUncertain(); };
@@ -2035,7 +2039,7 @@ function renderQuickChips() {
           </span>` : ""}
         </div>
         ${loggedIn ? `<form class="memo-edit-form" hidden>
-          <input type="text" class="jp" name="heard" value="${esc(w.heardText)}" aria-label="言葉" required>
+          <input type="text" class="jl-input jp" name="heard" value="${esc(w.heardText)}" aria-label="言葉" required>
           <button type="submit" class="memo-act memo-edit-save">保存</button>
           <button type="button" class="memo-act memo-edit-cancel">やめる</button>
           <p class="word-error" hidden></p>
@@ -2362,13 +2366,13 @@ function renderExtraEntry() {
     return;
   }
   const extras = pickExtraSegments(current.episode);
-  const html = `<section class="extra-entry" aria-label="もう一段">
+  const html = `<section class="extra-entry jl-card jl-card--outline" aria-label="もう一段">
       <p class="extra-entry-head">もう少し聞きますか。</p>
       <p class="hint">同じ動画の続きを、短い流れで練習できます。聞き取りとアウトプットの点数には入りません。</p>
       ${extras.map((s, i) => {
         const entry = extraProgressEntry(current.progress.extraProgress, i);
         const dur = fmtClock(Number(s.endSec) - Number(s.startSec));
-        return `<button type="button" class="btn ghost extra-entry-btn" data-extra-i="${i}">
+        return `<button type="button" class="jl-btn jl-btn--secondary extra-entry-btn" data-extra-i="${i}">
           もう一段${extras.length > 1 ? ` ${i + 1}` : ""}${s.label ? `：${esc(s.label)}` : ""}（${dur}）${entry.doneAt ? " ✓" : ""}
         </button>`;
       }).join("")}
@@ -2519,7 +2523,7 @@ async function renderFree(date) {
     bindEmptyActions(() => renderFree(date));
     const back = document.createElement("button");
     back.type = "button";
-    back.className = "btn ghost";
+    back.className = "jl-btn jl-btn--secondary";
     back.textContent = "これまでの回に戻る";
     back.onclick = () => showView("records", "history");
     app.querySelector(".actions")?.append(back);
@@ -2528,7 +2532,7 @@ async function renderFree(date) {
   if (!data) {
     app.innerHTML = emptyState("◎", "この回はまだありません",
       "これまでの回から、前の回を選んでください。",
-      `<button type="button" class="btn" id="free-back-empty">これまでの回に戻る</button>`);
+      `<button type="button" class="jl-btn jl-btn--primary" id="free-back-empty">これまでの回に戻る</button>`);
     document.getElementById("free-back-empty").onclick =
       () => showView("records", "history");
     return;
@@ -2563,7 +2567,7 @@ async function renderFree(date) {
 
   app.innerHTML = `
   <div class="wrap view-in free-view">
-    <button type="button" class="btn ghost" id="free-back-btn">これまでの回に戻る</button>
+    <button type="button" class="jl-btn jl-btn--secondary" id="free-back-btn">これまでの回に戻る</button>
     <header class="ep-hero free-hero">
       <p class="issue-no">自由練習・第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
@@ -2571,10 +2575,10 @@ async function renderFree(date) {
       <p class="lede lede-sm">前の回をもう一度練習します。問題はありません。この回の記録と点数は変わりません。</p>
       ${loggedIn ? "" : `<p class="why">ログインすると、自由練習の回数が記録されます。</p>`}
     </header>
-    <section class="free-controls" aria-label="自由練習の記録">
+    <section class="free-controls jl-card jl-card--outline" aria-label="自由練習の記録">
       <div class="free-mode-row">
         <span class="field-label">今日のやり方</span>
-        <span class="segmented free-mode-seg" role="group" aria-label="自由練習のやり方">
+        <span class="jl-seg free-mode-seg" role="group" aria-label="自由練習のやり方">
           ${Object.keys(FREE_MODE_LABELS).map((mode) => `
           <button type="button" data-free-mode="${mode}"
             class="${mode === "listen" ? "on" : ""}"
@@ -2584,7 +2588,7 @@ async function renderFree(date) {
       <p class="hint" id="free-mode-hint">字幕なしで聞きます。下のカードの合図を聞いてください。</p>
       <div class="free-finish-row">
         <span class="free-elapsed">始めてから <b id="free-elapsed">0:00</b></span>
-        <button type="button" class="btn free-finish-btn">終わって記録する</button>
+        <button type="button" class="jl-btn jl-btn--primary free-finish-btn">終わって記録する</button>
       </div>
       <p class="hint" id="free-msg" aria-live="polite"></p>
     </section>
@@ -2592,7 +2596,7 @@ async function renderFree(date) {
       <h2 class="section-title">字幕なしで聞きます</h2>
       <p class="lede lede-sm">下のプレーヤーで聞きます。分からない言葉は過ぎてください。2回目は、区切りごとに一文で言います。</p>
       <div class="chunk-mode-row">
-        <button type="button" class="btn ghost chunk-mode-btn" id="chunk-mode-btn"
+        <button type="button" class="jl-btn jl-btn--secondary chunk-mode-btn" id="chunk-mode-btn"
           aria-pressed="${chunkModeOn}">2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}</button>
         <span class="hint" id="chunk-summary"></span>
       </div>
@@ -2605,8 +2609,8 @@ async function renderFree(date) {
       </ul>
       ${shadowBoxHtml(ep)}
       <div class="free-finish-row free-finish-bottom">
-        <button type="button" class="btn ghost" id="free-back-btn-2">これまでの回に戻る</button>
-        <button type="button" class="btn free-finish-btn">終わって記録する</button>
+        <button type="button" class="jl-btn jl-btn--secondary" id="free-back-btn-2">これまでの回に戻る</button>
+        <button type="button" class="jl-btn jl-btn--primary free-finish-btn">終わって記録する</button>
       </div>
     </section>
   </div>`;
@@ -2931,8 +2935,8 @@ function renderShadowList() {
     <li><span>${r.a >= segStart && r.a <= segEnd
       ? `${fmtClock(r.a - segStart)}${r.b ? `–${fmtClock(Math.max(0, r.b - segStart))}` : ""}`
       : `動画の${fmtClock(r.a)}`}・${r.durationSec || "?"}秒</span>
-      <button type="button" class="btn ghost shadow-play-btn" data-a="${r.a}">自分の録音を聞く</button>
-      <button type="button" class="btn ghost shadow-del-btn" data-a="${r.a}">消す</button></li>`).join("");
+      <button type="button" class="jl-btn jl-btn--secondary shadow-play-btn" data-a="${r.a}">自分の録音を聞く</button>
+      <button type="button" class="jl-btn jl-btn--secondary shadow-del-btn" data-a="${r.a}">消す</button></li>`).join("");
   list.querySelectorAll(".shadow-play-btn").forEach((b) => {
     b.onclick = () => {
       const au = document.getElementById("shadow-audio");
@@ -3388,14 +3392,14 @@ async function loadReviewEntry() {
   if (!slot.isConnected) return;
   if (data.due.length) {
     const late = data.due.filter((d) => d.overdueDays > 0).length;
-    slot.innerHTML = `<button type="button" class="review-entry due" id="review-entry-btn">
-      <span class="review-entry-title">復習が${data.due.length}回分あります</span>
-      <span class="review-entry-sub">約2分です。フレームと原音だけです。${late ? `遅れているものが${late}回分あります。` : ""}</span>
-      <span class="review-entry-go">復習する →</span></button>`;
+    slot.innerHTML = `<button type="button" class="review-entry jl-card jl-card--outline due" id="review-entry-btn">
+      <span class="review-entry jl-card jl-card--outline-title">復習が${data.due.length}回分あります</span>
+      <span class="review-entry jl-card jl-card--outline-sub">約2分です。フレームと原音だけです。${late ? `遅れているものが${late}回分あります。` : ""}</span>
+      <span class="review-entry jl-card jl-card--outline-go">復習する →</span></button>`;
   } else if (data.nextDueDate) {
-    slot.innerHTML = `<button type="button" class="review-entry" id="review-entry-btn">
-      <span class="review-entry-title">復習</span>
-      <span class="review-entry-sub">次は${fmtDate(data.nextDueDate)}です。今日はありません。</span></button>`;
+    slot.innerHTML = `<button type="button" class="review-entry jl-card jl-card--outline" id="review-entry-btn">
+      <span class="review-entry jl-card jl-card--outline-title">復習</span>
+      <span class="review-entry jl-card jl-card--outline-sub">次は${fmtDate(data.nextDueDate)}です。今日はありません。</span></button>`;
   } else {
     slot.innerHTML = "";
     return;
@@ -3438,9 +3442,9 @@ function drawReviews() {
       ${emptyState("復", "今日の復習はありません",
         data.nextDueDate ? `次は${fmtDate(data.nextDueDate)}です。その日に、フレームと原音が戻ってきます。`
           : "練習が終わると、3日後と7日後にここへ戻ってきます。",
-        `<button type="button" class="btn" data-go-today>今日の練習へ</button>`)}
+        `<button type="button" class="jl-btn jl-btn--primary" data-go-today>今日の練習へ</button>`)}
       ${data.upcoming.length ? `<h3 class="section-title">これからの復習</h3>
-        ${data.upcoming.map((u) => `<div class="history-item">
+        ${data.upcoming.map((u) => `<div class="history-item jl-card jl-card--sm">
           <p class="meta">${fmtDate(u.dueDate)}・第${u.issueNo}回・${u.round}回目</p>
           <p class="jp"><b>${esc(u.title)}</b></p></div>`).join("")}` : ""}
     </div>`;
@@ -3453,7 +3457,7 @@ function drawReviews() {
   <div class="sheet view-in">
     <h2>復習</h2>
     <p class="lede rev-lede">フレームを見て、自分の文を1つ言ってください。</p>
-    ${loggedIn ? "" : `<p class="caption-note">今は見るだけです。ログインすると、終わった記録と自分の文が保存されます。<button type="button" class="replay" data-go-login>ログイン</button></p>`}
+    ${loggedIn ? "" : `<p class="caption-note">今は見るだけです。ログインすると、終わった記録と自分の文が保存されます。<button type="button" class="jl-btn jl-btn--ghost" data-go-login>ログイン</button></p>`}
     <p class="meta rev-now">今の音声：第${active.issueNo}回 ${esc(active.title)}・区間 ${esc(active.segmentLabel)}。下のプレーヤーで聞いてください。</p>
     ${data.due.map((d) => {
       const key = reviewKey(d);
@@ -3463,16 +3467,16 @@ function drawReviews() {
         ...(d.uncertainWords || []).map((w) => w.heardText)];
       return `<section class="review-card${key === revState.activeKey ? " active" : ""}" data-key="${key}">
       <p class="meta">第${d.issueNo}回・${fmtDate(d.date)}・${esc(d.channel)}・復習${d.round}回目
-        ${d.overdueDays > 0 ? `<span class="due-badge late">遅れ ${d.overdueDays}日</span>`
-          : `<span class="due-badge">今日</span>`}</p>
+        ${d.overdueDays > 0 ? `<span class="due-badge jl-tag jl-tag--kicker">遅れ ${d.overdueDays}日</span>`
+          : `<span class="due-badge jl-tag jl-tag--accent">今日</span>`}</p>
       <h3 class="jp rev-title">${esc(d.title)}</h3>
       ${d.expressions.map((e, i) => `
-      <div class="frame rev-frame">
+      <div class="frame rev-frame jl-card jl-card--outline">
         <span class="frame-no">FRAME ${i + 1}</span>
         <p class="frame-text jp">${frameHtml(e.text)}</p>
         <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
         <div class="rev-actions">
-          ${typeof e.originalT === "number" ? `<button type="button" class="replay rev-tstamp"
+          ${typeof e.originalT === "number" ? `<button type="button" class="jl-btn jl-btn--ghost rev-tstamp"
             data-key="${key}" data-t="${e.originalT}" data-next="${e.originalNext || e.originalT + 15}"
             aria-label="原音を聞く ${fmtClock(e.originalT)}">▶ 原音 ${fmtClock(e.originalT)}</button>` : ""}
         </div>
@@ -3483,7 +3487,7 @@ function drawReviews() {
             <ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
         </details>
         <label class="field-label" for="rev-s-${key}-${i}">自分の文（声に出してから書いてください）</label>
-        <input type="text" class="rev-sentence jp" id="rev-s-${key}-${i}" data-key="${key}" data-i="${i}"
+        <input type="text" class="jl-input rev-sentence jp" id="rev-s-${key}-${i}" data-key="${key}" data-i="${i}"
           value="${esc(drafts[i] || "")}" placeholder="このフレームで自分のことを言ってください">
         ${aiCheckHtml(`ai-check-rev-${key}-${i}`)}
       </div>`).join("")}
@@ -3493,7 +3497,7 @@ function drawReviews() {
       ${words.length ? `<h4 class="section-title">止まった言葉</h4>
         <p class="rev-words">${words.map((w) => `<span class="jp">${esc(w)}</span>`).join("")}</p>` : ""}
       <div class="rev-complete-row">
-        <button type="button" class="btn rev-complete" data-key="${key}" ${loggedIn ? "" : "disabled"}>
+        <button type="button" class="jl-btn jl-btn--primary rev-complete" data-key="${key}" ${loggedIn ? "" : "disabled"}>
           この復習が終わりました</button>
         <span class="save-state rev-msg" aria-live="polite"></span>
       </div>
@@ -3632,9 +3636,9 @@ async function renderCalendar(monthArg, inRecords = false) {
   <div class="sheet view-in">
     ${inRecords ? recordsNavHtml("calendar") : ""}
     <div class="calendar-head">
-      <button type="button" class="btn ghost" id="cal-prev">前の月</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="cal-prev">前の月</button>
       <h2>${y} 年 ${m} 月</h2>
-      <button type="button" class="btn ghost" id="cal-next">次の月</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="cal-next">次の月</button>
     </div>
     <table class="calendar">
       <tr>${["日", "月", "火", "水", "木", "金", "土"].map((d) => `<th>${d}</th>`).join("")}</tr>
@@ -3651,15 +3655,15 @@ async function renderCalendar(monthArg, inRecords = false) {
       const task = byDate.get(btn.dataset.date);
       const detail = document.getElementById("cal-detail");
       if (!task) {
-        detail.innerHTML = `<div class="empty-inline"><span>${fmtDate(btn.dataset.date)}は、まだ練習がありません。</span><button type="button" data-go-today>今日の練習へ</button></div>`; bindEmptyActions(null);
+        detail.innerHTML = `<div class="empty-inline jl-card jl-card--sm"><span>${fmtDate(btn.dataset.date)}は、まだ練習がありません。</span><button type="button" data-go-today>今日の練習へ</button></div>`; bindEmptyActions(null);
         return;
       }
       detail.innerHTML = `
-        <div class="history-item">
+        <div class="history-item jl-card jl-card--sm">
           <p class="meta">第${task.issueNo}回・${fmtDate(task.date)}・${esc(task.channel)} · ${STATUS_LABEL[task.status] || ""}</p>
           <p class="jp"><b>${esc(task.title)}</b></p>
           <p class="meta">区間 ${esc(task.segmentLabel)}</p>
-          <button type="button" class="btn" id="cal-open">この回を開く</button>
+          <button type="button" class="jl-btn jl-btn--primary" id="cal-open">この回を開く</button>
         </div>`;
       document.getElementById("cal-open").onclick = () => showView("today", task.date);
     };
@@ -3679,7 +3683,7 @@ async function renderHistory(inRecords = false) {
   if (!episodes.length) {
     app.innerHTML = (inRecords ? `<div class="sheet">${recordsNavHtml("history")}</div>` : "") +
       emptyState("≡", "まだ前の回がありません", "今日の回が終わると、ここに記録が残ります。",
-      `<button type="button" class="btn" data-go-today>今日の練習へ</button>`);
+      `<button type="button" class="jl-btn jl-btn--primary" data-go-today>今日の練習へ</button>`);
     bindRecordsNav();
     bindEmptyActions(null);
     return;
@@ -3705,12 +3709,12 @@ async function renderHistory(inRecords = false) {
       <div><b>${streak}</b><span>続いている日</span></div>
     </div>
     ${episodes.map((e) => `
-      <div class="history-item">
+      <div class="history-item jl-card jl-card--sm">
         <p class="meta">第${e.issueNo}回・${fmtDate(e.date)}・${esc(e.channel)} · ${STATUS_LABEL[e.status] || ""}</p>
         <button type="button" class="open-episode jp" data-date="${e.date}">${esc(e.title)}</button>
         <p class="meta">区間 ${esc(e.segmentLabel)}</p>
         ${freeEntryVisible(e.date, todayStr()) ? `
-        <button type="button" class="btn ghost free-entry-btn" data-free-date="${e.date}">もう一度練習</button>
+        <button type="button" class="jl-btn jl-btn--secondary free-entry-btn" data-free-date="${e.date}">もう一度練習</button>
         <span class="hint">自由練習です。その回の記録は変わりません。</span>` : ""}
       </div>`).join("")}
   </div>`;
@@ -3727,8 +3731,8 @@ async function renderWords(inRecords = false) {
   if (!loggedIn) {
     app.innerHTML = (inRecords ? `<div class="sheet">${recordsNavHtml("words")}</div>` : "") +
       emptyState("あ", "ログインすると自分の記録が見られます", "聞き取れなかった言葉はメールアドレスごとに保存されます。ほかの人には見えません。",
-      `<button type="button" class="btn" data-go-login>ログイン</button>
-       <button type="button" class="btn ghost" data-go-today>先に今日の練習を見る</button>`);
+      `<button type="button" class="jl-btn jl-btn--primary" data-go-login>ログイン</button>
+       <button type="button" class="jl-btn jl-btn--secondary" data-go-today>先に今日の練習を見る</button>`);
     bindRecordsNav();
     bindEmptyActions(null);
     return;
@@ -3756,12 +3760,12 @@ async function renderWords(inRecords = false) {
     <h2>聞き取れなかった言葉</h2>
     <h3 class="section-title">止まった言葉</h3>
     ${missedLines.length ? missedLines.map((w) => `
-      <div class="word-entry"><div class="heard jp">${esc(w.text)}</div>
+      <div class="word-entry jl-card jl-card--sm"><div class="heard jp">${esc(w.text)}</div>
       <div class="ctx">${fmtDate(w.date)}</div></div>`).join("")
-      : `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
+      : `<div class="empty-inline jl-card jl-card--sm"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
     <h3 class="section-title">聞こえたけれど、意味が分からない言葉</h3>
     ${data.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id)).length ? data.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id)).map((w) => `
-      <div class="word-entry">
+      <div class="word-entry jl-card jl-card--sm">
         <span class="state">${esc(WORD_STATUS_LABEL[w.status] || w.status)}・${fmtDate(w.date)}${typeof w.atSec === "number" ? `・動画の${fmtClock(w.atSec)}のところ` : ""}</span>
         <div class="heard jp">${esc(w.heardText)}</div>
         ${w.context ? `<div class="ctx">${esc(w.context)}</div>` : ""}
@@ -3773,19 +3777,19 @@ async function renderWords(inRecords = false) {
           <dt>自分の文</dt><dd class="jp">${esc(w.example)}</dd>
         </dl>` : ""}
         <button type="button" class="delete-word" data-id="${w.id}">消す</button>
-      </div>`).join("") : `<div class="empty-inline"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
+      </div>`).join("") : `<div class="empty-inline jl-card jl-card--sm"><span>まだ記録がありません。練習で止まった言葉がここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
     <h3 class="section-title">AIチェックの間違い${corr.total ? `（合計${corr.total}件）` : ""}</h3>
     ${corr.total ? `${correctionCountsHtml(corr.byType)}
       ${corr.corrections.map((x) => {
         const [jp, zh] = AI_ERROR_LABELS[x.type] || AI_ERROR_LABELS.other;
-        return `<div class="word-entry">
+        return `<div class="word-entry jl-card jl-card--sm">
           <span class="state">${x.issueNo ? `第${x.issueNo}回・` : ""}${fmtDate(x.date)}・${AI_CHECK_KIND_LABELS[x.kind] || x.kind}・${jp}（<span lang="zh">${zh}</span>）</span>
           <div class="heard jp">${esc(x.originalText)}</div>
           ${x.correctedText ? `<div class="corr-fix jp">→ ${esc(x.correctedText)}</div>` : ""}
           ${x.explanation ? `<div class="ctx" lang="zh">${esc(x.explanation)}</div>` : ""}
         </div>`;
       }).join("")}`
-      : `<div class="empty-inline"><span>まだ記録がありません。自分の文をAIにチェックしてもらうと、間違いがここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
+      : `<div class="empty-inline jl-card jl-card--sm"><span>まだ記録がありません。自分の文をAIにチェックしてもらうと、間違いがここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
   </div>`;
   bindRecordsNav();
   app.querySelectorAll(".delete-word").forEach((btn) => {

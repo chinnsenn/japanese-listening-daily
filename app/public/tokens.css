@@ -1,0 +1,104 @@
+/* 精聴ノート tokens — 与设计规范同步 */
+:root, [data-theme="light"] {
+  --bg: #ffffff;
+  --bg-2: #f5f5f7;
+  --surface: #ffffff;
+  --surface-inverse: #1d1d1f;
+  --ink: #1d1d1f;
+  --ink-muted: #6e6e73;
+  --ink-inverse: #f5f5f7;
+  --line: #e5e5ea;
+  --line-strong: #86868b;
+  --accent: #0071e3;
+  --accent-ink: #0066cc;
+  --accent-soft: #e6f0fc;
+  --on-accent: #ffffff;
+  --listen: #0071e3;
+  --output: #c25000;
+  --kicker: #b64400;
+  --good: #007a29;
+  --good-soft: #e8f5ec;
+  --good-ink: #006b24;
+  --record: #d70015;
+  --record-soft: #fde3e5;
+  --nav-glass: rgba(251,251,253,0.82);
+  --scrim: rgba(0,0,0,0.32);
+  --shadow-float: 0 12px 40px rgba(0,0,0,0.08);
+  --shadow-knob: 0 1px 5px rgba(0,0,0,0.14);
+}
+[data-theme="dark"] {
+  --bg: #000000;
+  --bg-2: #161617;
+  --surface: #1d1d1f;
+  --surface-inverse: #f5f5f7;
+  --ink: #f5f5f7;
+  --ink-muted: #a1a1a6;
+  --ink-inverse: #1d1d1f;
+  --line: #2c2c2e;
+  --line-strong: #7c7c80;
+  --accent: #0071e3;
+  --accent-ink: #2997ff;
+  --accent-soft: #0a2440;
+  --on-accent: #ffffff;
+  --listen: #2997ff;
+  --output: #ff9f0a;
+  --kicker: #f56300;
+  --good: #30d158;
+  --good-soft: #0f2a17;
+  --good-ink: #30d158;
+  --record: #d70015;
+  --record-soft: #3a1214;
+  --nav-glass: rgba(22,22,23,0.82);
+  --scrim: rgba(0,0,0,0.6);
+  --shadow-float: 0 12px 40px rgba(0,0,0,0.5);
+  --shadow-knob: 0 1px 5px rgba(0,0,0,0.5);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+  --control-sm: 36px;
+  --control-md: 44px;
+  --control-lg: 56px;
+  --record-desktop: 104px;
+  --record-mobile: 148px;
+  --bp-tablet: 720px;
+  --bp-desktop: 1100px;
+  --z-nav: 20;
+  --z-memo: 40;
+  --z-sheet: 50;
+  --z-dialog: 60;
+  --z-toast: 70;
+  --font-sans: -apple-system, "SF Pro Text", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  --font-jp: "Hiragino Sans", "Noto Sans JP", sans-serif;
+  --font-zh: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+.display { font-family: var(--font-sans); font-size: 44px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
+.title { font-family: var(--font-sans); font-size: 34px; line-height: 1.25; font-weight: 700; letter-spacing: -0.015em; }
+.title-sm { font-family: var(--font-sans); font-size: 26px; line-height: 1.3; font-weight: 700; }
+.heading { font-family: var(--font-sans); font-size: 20px; line-height: 1.4; font-weight: 700; }
+.numeral { font-family: var(--font-sans); font-size: 44px; line-height: 1.1; font-weight: 700; }
+.body-lg { font-family: var(--font-sans); font-size: 18px; line-height: 1.6; font-weight: 400; }
+.body { font-family: var(--font-sans); font-size: 17px; line-height: 1.55; font-weight: 400; }
+.body-sm { font-family: var(--font-sans); font-size: 15px; line-height: 1.6; font-weight: 400; }
+.caption { font-family: var(--font-sans); font-size: 13px; line-height: 1.5; font-weight: 400; }
+.label { font-family: var(--font-sans); font-size: 13px; line-height: 1.4; font-weight: 700; letter-spacing: 0.04em; }
+.transcript { font-family: var(--font-jp); font-size: 17px; line-height: 2.05; font-weight: 400; }
+.scaffold-zh { font-family: var(--font-zh); font-size: 14px; line-height: 1.6; font-weight: 400; }
+:root {
+  --dur-sm: 180ms; --dur-md: 300ms; --dur-lg: 420ms;
+  --ease-out: cubic-bezier(0,0,.58,1); --ease-out-strong: cubic-bezier(.22,1,.36,1);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}
+@media (max-width: 719px) { .display { font-size: 30px; } .title { font-size: 28px; } .body-lg { font-size: 17px; } .numeral { font-size: 34px; } }
