@@ -408,12 +408,99 @@ function freeWeeklyCounts(dates, today) {
   }
   return buckets;
 }
+
+// ---- 今日の4段（issue #10）：①聞く→②聞いて言う→③真似する→確かめる ----
+// 旧データの blindDone/chunkRetells/answers/shadowing をそのまま段の完了に写す。
+// ①②で最小完了（issue #7）。③と確かめるは加点で、飛ばしても完了は残る。
+const ROUND_ORDER = ["start", "listen", "speak", "shadow", "check", "result"];
+function roundCheckpointTotal(episode) {
+  const list = episode && Array.isArray(episode.retellCheckpoints)
+    ? episode.retellCheckpoints : [];
+  return list.length >= 2 && list.length <= 4 ? list.length : 3;
+}
+function roundState(progress, episode) {
+  const p = progress || {};
+  const blind = Number(p.blindDone) || 0;
+  const chunks = Array.isArray(p.chunkRetells) ? p.chunkRetells : [];
+  const chunkRecorded = new Set(chunks.filter((c) => c && Number.isInteger(c.i))
+    .map((c) => c.i)).size;
+  const total = roundCheckpointTotal(episode);
+  const gate = Boolean(p.retellDone || p.retellSkipped || chunkGateDone(chunks));
+  const listen = blind >= 1;
+  // ②の完了：全ての合図に記録がある、全体を言った、スキップした、のどれか。
+  // 小復述1つだけでも関門は通る（最小完了）が、段としては途中。
+  const speak = Boolean(p.retellDone || p.retellSkipped || chunkRecorded >= total);
+  const shadow = blind >= 3 ||
+    (Array.isArray(p.shadowing) && p.shadowing.some(Boolean));
+  const qTotal = episode && Array.isArray(episode.questions) && episode.questions.length
+    ? episode.questions.length : 4;
+  const answered = Array.isArray(p.answers)
+    ? p.answers.filter((a) => a !== null && a !== undefined).length : 0;
+  const check = (p.score !== null && p.score !== undefined) || answered >= qTotal;
+  const done = { listen, speak, shadow, check };
+  const minimumDone = listen && gate;
+  let round = "start";
+  if (check) round = "result";
+  else if (shadow) round = "check";
+  else if (speak) round = "shadow";
+  else if (listen) round = "speak";
+  else if (blind > 0 || (p.firstListenPct !== null &&
+      p.firstListenPct !== undefined) || chunks.length) round = "listen";
+  return { round, done, minimumDone, gate, chunkRecorded,
+    checkpointTotal: total };
+}
+function canEnter(round, progress, episode) {
+  const st = roundState(progress, episode);
+  switch (round) {
+    case "start": case "listen": return true;
+    case "speak": return st.done.listen;
+    case "shadow": return st.done.speak || st.gate;
+    case "check": return st.done.shadow || st.done.check;
+    case "result": return st.minimumDone || st.done.check;
+    default: return false;
+  }
+}
+// ③で真似する文（最大2つ）：②で短く言った／言わなかった合図の近くを先に、
+// 次にメモした言葉の近く。どちらも無ければ大切な文の先頭から。
+function pickShadowTargets(o) {
+  const lines = (o && Array.isArray(o.shadowLines) ? o.shadowLines : [])
+    .filter((l) => l && typeof l.t === "number");
+  if (!lines.length) return [];
+  const checkpoints = o && Array.isArray(o.checkpoints) ? o.checkpoints : [];
+  const chunks = o && Array.isArray(o.chunkRetells) ? o.chunkRetells : [];
+  const words = o && Array.isArray(o.uncertainWords) ? o.uncertainWords : [];
+  const picked = [];
+  const addNear = (t, reason) => {
+    if (picked.length >= 2 || typeof t !== "number") return;
+    let best = null;
+    for (const l of lines) {
+      if (picked.some((x) => x.t === l.t)) continue;
+      const d = Math.abs(l.t - t);
+      if (!best || d < best.d) best = { line: l, d };
+    }
+    if (best) picked.push({ ...best.line, reason });
+  };
+  for (const c of chunks) {
+    if (!c || !(c.skipped || (Number(c.durationSec) || 0) < 4)) continue;
+    const cp = checkpoints[c.i];
+    if (cp) addNear(Number(cp.t), "chunk");
+  }
+  for (const w of words) addNear(w && w.atSec, "memo");
+  for (const l of lines) {
+    if (picked.length >= 2) break;
+    if (!picked.some((x) => x.t === l.t)) picked.push({ ...l, reason: "default" });
+  }
+  return picked.slice(0, 2);
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
 const authArea = document.getElementById("auth-area");
-const bottombar = document.getElementById("bottombar");
 const playerbar = document.getElementById("playerbar");
+function setPlayerbarVisible(visible) {
+  playerbar.hidden = !visible;
+  document.body.classList.toggle("player-open", Boolean(visible));
+}
 let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "", pbTimer = null, pbSeeking = false;
 let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null, pendingLine = null;
 let pbEnded = false, pbAutoSeekAt = 0; // 終了闩と自動seek冷却（qoe洪水防止） // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
@@ -424,6 +511,21 @@ let chunkActive = null; // { i, t, jp, zh } | null
 let chunkModeOn = true;
 // 3回目のシャドーイング（issue #3）：録音中・最後の録音・原音→自分再生中
 let shadowCapture = null, shadowPending = null, shadowLast = null, shadowCompare = null;
+let shadowHold = null, shadowKeysBound = false;
+function bindShadowKeysOnce() {
+  if (shadowKeysBound) return;
+  shadowKeysBound = true;
+  document.addEventListener("keydown", (e) => {
+    if (curRound !== "shadow" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const el = e.target;
+    if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+    if (e.key.toLowerCase() === "r") { e.preventDefault(); shadowHold?.start(e); }
+  });
+  document.addEventListener("keyup", (e) => {
+    if (curRound !== "shadow") return;
+    if (e.key.toLowerCase() === "r") { e.preventDefault(); shadowHold?.stop(); }
+  });
+}
 // もう一段（issue #5）：null＝今日の区間、0/1＝加練区間。
 // 切り替えは segStart/segEnd と再生位置だけ。iframe は作り直さない。
 let curExtra = null;
@@ -435,6 +537,44 @@ let freeBlind = 0; // 自由練習の盲听チェック数（ローカルだけ�
 let freeChunkList = []; // 自由練習の小さい復述（ローカルだけ）
 let freeState = null; // { date, mode, startedAt, timer } | null
 try { chunkModeOn = localStorage.getItem("jld-chunk-mode") !== "0"; } catch {}
+// 今日の4段（issue #10）の画面状態。進み具合そのものは progress が持つ。
+let curRound = "start";
+let unlockedRounds = new Set(["start", "listen"]);
+let listenPassActive = false, speakPassActive = false;
+let beepedCheckpoints = new Set();
+let shadowLoopCount = 0, shadowTargetIdx = 0;
+let resultInjectedFor = "";
+let pendingExtraIndex = null;
+let beepOn = true;
+try { beepOn = localStorage.getItem("jld-beep") !== "0"; } catch {}
+function playCheckpointBeep() {
+  if (!beepOn) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    playCheckpointBeep.ctx = playCheckpointBeep.ctx || new Ctx();
+    const ctx = playCheckpointBeep.ctx;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.14);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.16);
+  } catch {}
+}
+function renderCheckpointMarkers() {
+  const box = document.getElementById("pb-checkpoints");
+  if (!box || !current) return;
+  const dur = Math.max(1, segEnd - segStart);
+  const cps = chunkCheckpoints();
+  box.innerHTML = cps.map((cp, i) => {
+    const left = Math.min(100, Math.max(0, ((cp.t - segStart) / dur) * 100));
+    const cls = chunkDone.has(i) ? "jl-cp--done"
+      : chunkActive && chunkActive.i === i ? "jl-cp--current" : "jl-cp--todo";
+    return `<span class="jl-cp ${cls}" style="left:${left}%">${i + 1}</span>`;
+  }).join("");
+}
 function chunkCheckpoints() {
   const list = curExtra === null
     ? current?.episode?.retellCheckpoints
@@ -469,11 +609,16 @@ function chunkPass2() {
   if (curExtra !== null)
     return extraProgressEntry(current.progress.extraProgress, curExtra)
       .blindDone === 1;
-  return curStep === 0 && (current.progress.blindDone || 0) === 1;
+  return curRound === "speak" && speakPassActive;
 }
 function memoTypingNow() {
   // 「入力中」だけを見る。未保存の文字が残っているだけでは止めない
   // （残り文字で全ての区切り点が不発になるのを防ぐ）。
+  const side = document.getElementById("side-memo-list");
+  if (side) side.innerHTML = words.length
+    ? `<ul class="side-memo-items">${words.map((w) =>
+        `<li><span class="jp">${esc(w.heardText)}</span>${wordStampHtml(w)}</li>`).join("")}</ul>`
+    : `<p class="hint">まだありません。聞きながら書いてください。</p>`;
   const input = document.getElementById("memo-input");
   return Boolean(memoPendingResume ||
     (input && document.activeElement === input));
@@ -481,6 +626,8 @@ function memoTypingNow() {
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
 function pbSeek(t, play) {
+  beepedCheckpoints = new Set([...beepedCheckpoints]
+    .filter((i) => (chunkCheckpoints()[i]?.t ?? Infinity) <= t));
   if (!ytPlayer || !ytReady) return;
   try { ytPlayer.seekTo(Math.min(segEnd, Math.max(segStart, t)), true); if (play) ytPlayer.playVideo(); } catch {}
 }
@@ -566,6 +713,20 @@ function pbUpdate(fromTimer = false) {
             behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       } } }
   if (t < segEnd - 1.5) pbEnded = false; // 区間内に戻ったら終了闩を解く
+  if (state === 1 && curRound === "listen" && curExtra === null && !freeMode)
+    listenPassActive = true;
+  if (state === 1 && curRound === "speak" && curExtra === null && !freeMode)
+    speakPassActive = true;
+  // 合図の0.3秒前に短い提示音（設定で消せる。reduced-motionとは無関係）
+  if (fromTimer && state === 1 && chunkPass2() && !chunkActive) {
+    const cps = chunkCheckpoints();
+    cps.forEach((cp, i) => {
+      if (!chunkDone.has(i) && !beepedCheckpoints.has(i) &&
+          t >= cp.t - 0.35 && t < cp.t) {
+        beepedCheckpoints.add(i); playCheckpointBeep();
+      }
+    });
+  }
   // 2回目の区切り復述：点に届いたら止めてカードを開く（タイマー経由だけ）
   let openedChunk = false;
   if (fromTimer && state === 1 && freeUntil === null && !chunkActive &&
@@ -587,9 +748,14 @@ function pbUpdate(fromTimer = false) {
     cooldownOk: Date.now() - pbAutoSeekAt >= 900 });
   if (action) {
     pbAutoSeekAt = Date.now();
-    if (action === "ab") { pbSeek(abA, true); t = abA; }
+    if (action === "ab") { shadowLoopCount += 1; renderShadowLoopCount(); pbSeek(abA, true); t = abA; }
     else if (action === "loop") { pbSeek(segStart, true); t = segStart; }
-    else { pbEnded = true; try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd; }
+    else { pbEnded = true; try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segEnd, true); } catch {} t = segEnd;
+      if (curExtra === null && !freeMode && curRound === "listen" && listenPassActive)
+        completeListenPass();
+      if (curExtra === null && !freeMode && curRound === "speak" && speakPassActive)
+        completeSpeakPass();
+    }
   }
   // 再生していない間は輪詢を止める（再生開始はonStateChangeで再開）
   if (state !== 1 && state !== 3) stopPbTimer();
@@ -611,12 +777,13 @@ function setupPlayer(ep) {
   curExtra = null;
   segStart = ep.segmentStartSec; segEnd = ep.segmentEndSec;
   abA = null; abB = null; // AB は今の回だけ。回が変わったら解除（ステップ移動では消えない）
-  playerbar.hidden = false;
+  setPlayerbarVisible(true);
   const range = document.getElementById("pb-range");
   if (range) { range.max = Math.max(1, segEnd - segStart); range.value = 0; }
   const time = document.getElementById("pb-time");
   if (time) time.textContent = `0:00 / ${fmtClock(segEnd - segStart)}`;
   renderAB();
+  renderCheckpointMarkers();
   const init = () => {
     // iframe は index.html の播放条内に常驻し、画面の再描画で消えない。
     // 動画の表示/非表示は CSS の切り替えだけ（再構築しない＝再生が途切れない）。
@@ -756,7 +923,10 @@ document.addEventListener("keydown", (e) => {
   const el = e.target;
   if (el && (el.tagName === "INPUT" && el.type !== "range" || el.tagName === "TEXTAREA" ||
              el.tagName === "SELECT" || el.isContentEditable)) return;
+  if (chunkActive && e.code === "Space") return; // ②の長押し録音が扱う
   if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+  else if (curRound === "shadow" && e.key === "ArrowLeft") { e.preventDefault(); moveShadowTarget(-1); }
+  else if (curRound === "shadow" && e.key === "ArrowRight") { e.preventDefault(); moveShadowTarget(1); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); skipBy(-5); }
   else if (e.key === "ArrowRight") { e.preventDefault(); skipBy(5); }
 });
@@ -773,15 +943,12 @@ function fmtDate(date) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ""));
   return m ? `${m[1]}年${Number(m[2])}月${Number(m[3])}日` : String(date || "");
 }
-const STEPS = [
-  { no: "01", name: "字幕なしで聞く", min: "7分" },
-  { no: "02", name: "自分の言葉で言う", min: "4分" },
-  { no: "03", name: "文のフレーム", min: "3分" },
-  { no: "04", name: "構造の問題", min: "4分" },
-  { no: "05", name: "シャドーイングとメモ", min: "2分" },
+const ROUNDS = [
+  { id: "listen", no: "①", name: "聞く", min: "約2分" },
+  { id: "speak", no: "②", name: "聞いて言う", min: "約3分" },
+  { id: "shadow", no: "③", name: "真似する", min: "約3分" },
+  { id: "check", no: "✓", name: "確かめる", min: "約5分" },
 ];
-let curStep = 0;
-const visited = new Set([0]);
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -808,7 +975,7 @@ function studyHtml(ep) {
   const badge = (lv) => lv ? `<span class="lv jl-tag lv-${esc(String(lv).slice(0, 2).toLowerCase())}">${esc(lv)}</span>` : "";
   return `
         <details class="study jl-card jl-card--outline">
-          <summary>詳しい解説（5つのステップが終わってから見てください）<span class="study-count">文型 ${patterns.length}・表現 ${exprs.length}・言葉 ${vocab.length}</span></summary>
+          <summary>詳しい解説（結果で見てください）<span class="study-count">文型 ${patterns.length}・表現 ${exprs.length}・言葉 ${vocab.length}</span></summary>
           <p class="hint">JLPTのレベルに合わせた文型と、よく使う表現です。覚えなくて大丈夫です。見たことがある、で十分です。元の文は1つだけ載せています。例文を自分の生活に変えて、声に出して言ってみてください。</p>
           ${patterns.length ? `<h3 class="section-title">文型</h3>
           ${patterns.map((x) => `
@@ -1050,6 +1217,24 @@ function recordsNavHtml(active) {
     `<button type="button" data-records="${v}" class="jl-chip ${v === active ? "on" : ""}"
       aria-pressed="${v === active}">${label}</button>`).join("")}</nav>`;
 }
+function recordsFooterHtml() {
+  return `<div class="records-footer">
+    <div id="records-curves"></div>
+    <button type="button" class="jl-btn jl-btn--secondary" id="records-howto">使い方を見る</button>
+  </div>`;
+}
+async function loadRecordsCurves() {
+  const box = document.getElementById("records-curves");
+  const howto = document.getElementById("records-howto");
+  if (howto) howto.onclick = onboardOpen;
+  if (!box || !loggedIn) return;
+  try {
+    const data = await api(`/api/stats?today=${todayStr()}`);
+    if (!box.isConnected) return;
+    box.innerHTML = `<h3 class="section-title">聞き取りとアウトプット</h3>` +
+      twoSeriesChartHtml(data.listenScores, data.outputScores);
+  } catch { box.innerHTML = ""; }
+}
 function bindRecordsNav() {
   app.querySelectorAll("[data-records]").forEach((b) => {
     b.onclick = () => renderRecords(b.dataset.records);
@@ -1075,23 +1260,27 @@ function showView(view, arg) {
     freeState = null;
   }
   document.body.classList.toggle("view-today", view === "today");
+  if (view !== "today") {
+    document.body.classList.remove("practicing");
+    delete document.body.dataset.round;
+  }
   document.querySelectorAll(".tab").forEach((t) => {
     const on = t.dataset.view === view ||
-      (view === "free" && t.dataset.view === "records");
+      (view === "free" && t.dataset.view === "practice");
     t.classList.toggle("on", on);
     if (on) t.setAttribute("aria-current", "page");
     else t.removeAttribute("aria-current");
   });
-  bottombar.hidden = view !== "today";
-  if (view !== "today") hideMemoFloat();
-  if (view !== "today" && view !== "review" && view !== "free") {
+  if (view !== "today" && view !== "free") hideMemoFloat();
+  if (view !== "today" && view !== "practice" && view !== "free") {
     // 操作できない画面では止めて隠す（iframe 自体は常驻したまま）
     try { ytPlayer?.pauseVideo?.(); } catch {}
-    playerbar.hidden = true;
+    setPlayerbarVisible(false);
   }
   clearInterval(timerId);
   if (view === "today") renderEpisode(arg);
-  else if (view === "review") renderReviews();
+  else if (view === "practice") renderPractice();
+  else if (view === "review") renderPractice();
   else if (view === "records") renderRecords(arg);
   else if (view === "free") renderFree(arg);
 }
@@ -1115,92 +1304,128 @@ async function loadEpisode(date) {
   return api(`/api/episodes/${date}`);
 }
 
-function goStep(i, dir) {
-  curStep = Math.max(0, Math.min(STEPS.length - 1, i));
-  visited.add(curStep);
-  document.querySelectorAll(".panel").forEach((p) => {
-    const on = Number(p.dataset.step) === curStep;
-    p.classList.toggle("on", on);
-    p.classList.toggle("from-next", on && dir === "next");
-    p.classList.toggle("from-prev", on && dir === "prev");
-  });
-  document.querySelectorAll(".step-link").forEach((el, j) => {
-    el.classList.toggle("on", j === curStep);
-    el.classList.toggle("done", j !== curStep && visited.has(j));
-  });
-  const bar = document.getElementById("prog-bar");
-  if (bar) bar.style.width = `${((curStep + 1) / STEPS.length) * 100}%`;
-  document.getElementById("prog-wrap")?.setAttribute("aria-valuenow", String(curStep + 1));
-  const note = document.getElementById("prog-note");
-  if (note) note.textContent = `ステップ${curStep + 1} / 5`;
-  document.getElementById("prev-btn").style.visibility = curStep === 0 ? "hidden" : "visible";
-  document.getElementById("next-btn").textContent =
-    curStep === STEPS.length - 1 ? "今日は終わり" : "次へ";
-  window.scrollTo({ top: 0, behavior: "smooth" });
-  if (window.matchMedia("(max-width: 880px)").matches) {
-    const link = document.querySelectorAll(".step-link")[curStep];
-    const stepsEl = document.querySelector(".steps");
-    if (link && stepsEl) stepsEl.scrollTo({
-      left: link.offsetLeft - stepsEl.clientWidth / 2 + link.clientWidth / 2,
-      behavior: "smooth",
-    });
-    updateStepsFade();
-  }
+function roundLabel(round) {
+  const r = ROUNDS.find((x) => x.id === round);
+  return r ? `${r.no} ${r.name}` : round === "result" ? "結果" : "今日";
 }
-function updateStepsFade() {
-  const steps = document.querySelector(".steps");
-  if (!steps) return;
-  steps.classList.toggle("fade-l", steps.scrollLeft > 8);
-  steps.classList.toggle("fade-r", steps.scrollLeft < steps.scrollWidth - steps.clientWidth - 8);
-}
-// 手机端：步进按钮并入播放条一行，底部 dock 整条隐藏（2026-12-20）。
-// 桌面端按钮回 dock。只搬 DOM 节点，不重建播放器。
-(function mergeStepButtons() {
-  const mq = window.matchMedia("(max-width: 880px)");
-  const prev = document.getElementById("prev-btn");
-  const next = document.getElementById("next-btn");
-  const row = document.querySelector(".jl-controls");
-  const dockIn = document.querySelector(".bottombar-in");
-  if (!prev || !next || !row || !dockIn) return;
-  prev.classList.add("jl-step-btn"); next.classList.add("jl-step-btn");
-  const place = () => {
-    if (mq.matches) { row.append(prev, next); }
-    else { dockIn.append(prev, next); }
-  };
-  place();
-  mq.addEventListener?.("change", place);
-})();
-document.getElementById("dock-replay").onclick = () => { if (current) replaySegment(); };
-document.getElementById("prev-btn").onclick = () => goStep(curStep - 1, "prev");
-document.getElementById("next-btn").onclick = () => {
-  if (curStep === STEPS.length - 1) {
-    // 完了は自動判定：最小の完了は聞いた＋声に出した関門だけ（issue #7）。
-    // 問題とシャドーイングは加点。足りないステップへ戻す。
-    if (loggedIn && current) {
-      collectProgress();
-      const p = current.progress;
-      const missing =
-        (p.blindDone || 0) < 1 ? [0, "先にステップ1で1回聞いて、チェックを付けてください"] :
-        !retellGateOk(p, current.recording?.durationSec)
-          ? [1, "先に声に出してください。ステップ2で15秒以上言うか、区切り復述を1つするか、スキップしてください"] : null;
-      if (missing) { showToast(missing[1]); goStep(missing[0], "prev"); return; }
-      p.status = deriveStatus(p);
-    }
-    scheduleSave();
-    setTimeout(loadStatsEntry, 900); // 記録カードは完了後にだけ出す
-    if (loggedIn) {
-      document.body.classList.remove("celebrate");
-      void document.body.offsetWidth;
-      document.body.classList.add("celebrate");
-      const chip = document.getElementById("streak-chip");
-      if (chip && !chip.hidden) chip.classList.add("today-done");
-      showToast("✓ 今日の練習が終わりました");
-      setTimeout(() => document.body.classList.remove("celebrate"), 1600);
-    }
-    return;
+function renderRoundChrome() {
+  if (!current) return;
+  const st = roundState(current.progress, current.episode);
+  document.querySelectorAll(".round-bar").forEach((el) => {
+    const id = el.dataset.round;
+    el.classList.toggle("jl-bar--done", Boolean(st.done[id]));
+    el.classList.toggle("jl-bar--current", id === curRound);
+    el.disabled = !(canEnter(id, current.progress, current.episode) ||
+      unlockedRounds.has(id));
+    el.setAttribute("aria-label",
+      `${roundLabel(id)}${st.done[id] ? "（済みました）" : ""}`);
+  });
+  document.querySelectorAll(".round-menu-item").forEach((el) => {
+    const id = el.dataset.round;
+    el.classList.toggle("done", Boolean(st.done[id]));
+    el.disabled = !(canEnter(id, current.progress, current.episode) ||
+      unlockedRounds.has(id));
+    const state = el.querySelector(".round-menu-state");
+    if (state) state.textContent = st.done[id] ? "済みました"
+      : id === "shadow" || id === "check" ? "加点です" : "";
+  });
+  const note = document.getElementById("round-note");
+  if (note) {
+    note.textContent = curRound === "speak"
+      ? `② 聞いて言う ${Math.min(st.chunkRecorded + (chunkActive ? 1 : 0), st.checkpointTotal)} / ${st.checkpointTotal}`
+      : curRound === "start" ? "①②で今日は完了です"
+      : roundLabel(curRound);
   }
-  goStep(curStep + 1, "next");
-};
+  const banner = document.getElementById("minimum-banner");
+  if (banner) {
+    banner.hidden = !(st.minimumDone && curRound !== "start");
+    const streak = document.getElementById("streak-chip");
+    const days = streak && !streak.hidden
+      ? (streak.textContent.match(/(\d+)日/) || [])[1] : "";
+    banner.textContent = days
+      ? `今日の回は完了しました。連続 ${days} 日です。③と確かめるは加点です。`
+      : "今日の回は完了しました。③と確かめるは加点です。";
+  }
+  renderSaidList();
+  renderCheckpointMarkers();
+}
+function goRound(round, dir) {
+  if (!current || !ROUND_ORDER.includes(round)) return false;
+  if (curExtra !== null) return false;
+  const allowed = canEnter(round, current.progress, current.episode) ||
+    unlockedRounds.has(round);
+  if (!allowed) {
+    showToast(round === "speak"
+      ? "先に①を聞いてください。"
+      : "前の段が終わってから進んでください。");
+    return false;
+  }
+  const from = ROUND_ORDER.indexOf(curRound), to = ROUND_ORDER.indexOf(round);
+  curRound = round;
+  document.body.dataset.round = round;
+  document.body.classList.toggle("practicing",
+    ["listen", "speak", "shadow", "check"].includes(round));
+  document.querySelectorAll(".panel[data-round]").forEach((panel) => {
+    const on = panel.dataset.round === round;
+    panel.classList.toggle("on", on);
+    panel.classList.toggle("from-next", on && (dir === "next" || to > from));
+    panel.classList.toggle("from-prev", on && (dir === "prev" || to < from));
+  });
+  // 開始と結果ではプレーヤーを隠し、練習中だけ左欄／下のミニバーに出す。
+  // #player 自体は index.html に常駐し、作り直さない（不変条件14）。
+  setPlayerbarVisible(round !== "start" && round !== "result");
+  if (round === "result") {
+    injectResultMaterial();
+    loadResultExtras();
+  }
+  if (round === "shadow") renderShadowTargets();
+  renderRoundChrome();
+  renderExtraEntry();
+  window.scrollTo({ top: 0, behavior:
+    matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  return true;
+}
+function completeListenPass() {
+  listenPassActive = false;
+  if (!current) return;
+  current.progress.blindDone = Math.max(1, current.progress.blindDone || 0);
+  const box = document.getElementById("blind-1");
+  if (box) box.checked = true;
+  const rate = document.getElementById("self-rate-card");
+  if (rate) {
+    rate.hidden = false;
+    rate.querySelector("h3")?.focus?.({ preventScroll: false });
+  }
+  if (loggedIn) scheduleSave();
+  renderRoundChrome();
+}
+function completeSpeakPass() {
+  speakPassActive = false;
+  if (!current) return;
+  current.progress.blindDone = Math.max(2, current.progress.blindDone || 0);
+  const box = document.getElementById("blind-2");
+  if (box) box.checked = true;
+  if (loggedIn) { scheduleSave(); setTimeout(loadStatsEntry, 900); }
+  renderRoundChrome();
+  document.body.classList.remove("celebrate");
+  void document.body.offsetWidth;
+  document.body.classList.add("celebrate");
+  setTimeout(() => document.body.classList.remove("celebrate"), 1600);
+  showToast("✓ ②が終わりました。今日の回は完了です。");
+}
+function renderSaidList() {
+  const box = document.getElementById("said-list");
+  if (!box || !current) return;
+  const chunks = [...(current.progress.chunkRetells || [])]
+    .sort((a, b) => a.i - b.i);
+  const items = chunks.map((c) => c.skipped
+    ? `<li><span class="jl-tag">合図 ${c.i + 1}</span> 言いませんでした</li>`
+    : `<li><span class="jl-tag jl-tag--good">合図 ${c.i + 1}</span> <span class="jp">${esc(c.transcript || `${c.durationSec || 0}秒言いました`)}</span></li>`);
+  if (current.progress.retellTranscript)
+    items.push(`<li><span class="jl-tag jl-tag--good">全体</span> <span class="jp">${esc(current.progress.retellTranscript)}</span></li>`);
+  box.innerHTML = items.length ? `<ul class="said-items">${items.join("")}</ul>`
+    : `<p class="hint">②で言ったことが、ここに残ります。</p>`;
+}
 
 
 // Step-01 focus cards: per-episode listening targets generated from the
@@ -1272,19 +1497,30 @@ function frameAnswerHtml(ep, i) {
 function chunkCardHtml() {
   return `
   <div class="chunk-card jl-card jl-card--outline" id="chunk-card" hidden>
-    <p class="chunk-card-head"><span id="chunk-card-count"></span>
+    <p class="chunk-card-head"><span class="jl-tag jl-tag--kicker" id="chunk-card-count"></span>
       <span lang="zh">暂停一下，用一句话说刚听到的</span></p>
+    <h3 class="chunk-card-title" id="chunk-card-title" tabindex="-1">止まりました</h3>
+    <p class="sr-live" id="chunk-live" aria-live="polite"></p>
     <p class="chunk-card-prompt jp" id="chunk-card-prompt"></p>
     <p class="hint" id="chunk-card-zh" lang="zh"></p>
-    <div class="rec-row">
-      <button type="button" class="jl-btn jl-btn--primary" id="chunk-rec-btn">● 録音を始める</button>
-      <span class="rec-time" id="chunk-rec-time" aria-live="polite"></span>
+    <div class="hold-talk">
+      <button type="button" class="jl-rec" id="chunk-rec-btn"
+        aria-label="押している間、録音します" aria-pressed="false">
+        <span class="jl-rec-dot" aria-hidden="true"></span>
+        <span class="jl-rec-label">押して話す</span>
+        <span class="jl-rec-time" id="chunk-rec-time"></span>
+      </button>
+      <p class="hint">ボタンを押している間、話してください。離すと止まります。</p>
     </div>
     <p class="rec-msg" id="chunk-rec-msg" aria-live="polite"></p>
     <p class="rec-transcript jp" id="chunk-transcript"></p>
     <div class="chunk-card-actions">
-      <button type="button" class="jl-btn jl-btn--primary" id="chunk-next-btn">次へ</button>
-      <button type="button" class="jl-btn jl-btn--secondary" id="chunk-skip-btn">スキップ</button>
+      <button type="button" class="jl-btn jl-btn--secondary jl-btn--lg" id="chunk-replay-btn">↺ もう一度聞く</button>
+      <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="chunk-next-btn">続きを聞く ▶</button>
+    </div>
+    <div class="chunk-card-secondary">
+      <button type="button" class="jl-btn jl-btn--ghost" id="chunk-skip-btn">今回は言わない</button>
+      <button type="button" class="jl-btn jl-btn--ghost" id="chunk-skip-today-btn">今日はスキップ</button>
     </div>
   </div>
   `;
@@ -1293,17 +1529,28 @@ function chunkCardHtml() {
 function shadowBoxHtml(ep) {
   return `
   <div class="shadow-box jl-card jl-card--outline" id="shadow-box">
-    <h3 class="section-title">3回目：この区間をシャドーイング</h3>
-    <p class="hint">プレーヤーのABで止まった文を選んで、真似して録音します。30秒までです。</p>
-    ${(ep.stepPrompts && Array.isArray(ep.stepPrompts.shadow) ? ep.stepPrompts.shadow.filter((l) => l && l.text && typeof l.t === "number") : []).map((l, i) => `
-    <button type="button" class="jl-btn jl-btn--secondary shadow-line-btn" data-shadow-line="${i}" data-t="${l.t}" data-next="${l.next || l.t + 15}">
-      <span class="jp">${esc(l.text)}</span><span class="hint">${fmtClock(Math.max(0, l.t - ep.segmentStartSec))}</span>
-    </button>`).join("")}
-    <div class="rec-row">
-      <button type="button" class="jl-btn jl-btn--primary" id="shadow-rec-btn" disabled>● この区間をシャドーイング</button>
-      <span class="rec-time" id="shadow-rec-time" aria-live="polite"></span>
+    <h3 class="section-title">真似する文</h3>
+    <p class="hint">文は隠れています。まず聞いて、真似してください。見たいときだけ開いてください。</p>
+    <div id="shadow-targets"></div>
+    <div class="shadow-wave" id="shadow-wave" hidden>
+      <p class="wave-label">原音</p><div class="wave-bars wave-orig" id="wave-orig" aria-hidden="true"></div>
+      <p class="wave-label">自分</p><div class="wave-bars wave-self" id="wave-self" aria-hidden="true"></div>
     </div>
-    <p class="hint" id="shadow-hint" aria-live="polite"></p>
+    <div class="hold-talk">
+      <button type="button" class="jl-rec jl-rec--shadow" id="shadow-rec-btn" disabled
+        aria-label="押している間、真似して録音します" aria-pressed="false">
+        <span class="jl-rec-dot" aria-hidden="true"></span>
+        <span class="jl-rec-label">重ねて録音</span>
+        <span class="jl-rec-time" id="shadow-rec-time"></span>
+      </button>
+      <p class="hint">押している間、真似してください。パソコンでは R キーを長く押しても録音できます。</p>
+    </div>
+    <p class="hint"><span id="shadow-hint" aria-live="polite"></span>
+      <span id="shadow-loop-count"></span></p>
+    <div class="shadow-tools">
+      <button type="button" class="jl-btn jl-btn--secondary" id="shadow-rate-btn">速さ 1×</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="shadow-next-btn">次の文へ</button>
+    </div>
     <p class="rec-msg" id="shadow-msg" aria-live="polite"></p>
     <div class="shadow-after" id="shadow-after" hidden>
       <button type="button" class="jl-btn jl-btn--primary" id="shadow-compare-btn">原音→自分</button>
@@ -1314,10 +1561,140 @@ function shadowBoxHtml(ep) {
   </div>
   `;
 }
+function renderShadowLoopCount() {
+  const el = document.getElementById("shadow-loop-count");
+  if (el) el.textContent = shadowLoopCount
+    ? `ABを${shadowLoopCount}回繰り返しました。` : "";
+}
+function shadowTargets() {
+  if (!current) return [];
+  return pickShadowTargets({
+    shadowLines: shadowLines(),
+    checkpoints: chunkCheckpoints(),
+    chunkRetells: current.progress.chunkRetells || [],
+    uncertainWords: current.uncertainWords || [],
+  });
+}
+function renderShadowTargets() {
+  const box = document.getElementById("shadow-targets");
+  if (!box || !current) return;
+  const targets = shadowTargets();
+  if (!targets.length) {
+    box.innerHTML = `<p class="hint">この回には真似する文がありません。プレーヤーのABで区間を決めて真似してください。</p>`;
+    return;
+  }
+  shadowTargetIdx = Math.min(shadowTargetIdx, targets.length - 1);
+  box.innerHTML = targets.map((l, i) => `
+    <div class="shadow-target${i === shadowTargetIdx ? " on" : ""}">
+      <button type="button" class="jl-btn jl-btn--secondary shadow-target-btn"
+        data-shadow-target="${i}" aria-pressed="${i === shadowTargetIdx}">
+        文 ${i + 1}・${fmtClock(Math.max(0, l.t - segStart))}から聞く</button>
+      <details class="shadow-text-fold"><summary>文を見る</summary>
+        <p class="jp">${esc(l.text)}</p>
+        ${l.note ? `<p class="hint" lang="zh">${esc(l.note)}</p>` : ""}
+      </details>
+    </div>`).join("");
+  box.querySelectorAll("[data-shadow-target]").forEach((b) => {
+    b.onclick = () => selectShadowTarget(Number(b.dataset.shadowTarget), true);
+  });
+  const side = document.getElementById("side-shadow-list");
+  if (side) side.innerHTML = targets.map((l, i) =>
+    `<li><button type="button" class="jl-btn jl-btn--ghost" data-side-shadow="${i}">文 ${i + 1}・${fmtClock(Math.max(0, l.t - segStart))}</button></li>`).join("");
+  side?.querySelectorAll("[data-side-shadow]").forEach((b) => {
+    b.onclick = () => { goRound("shadow"); selectShadowTarget(Number(b.dataset.sideShadow), true); };
+  });
+}
+function selectShadowTarget(i, play) {
+  const targets = shadowTargets();
+  const l = targets[i];
+  if (!l) return;
+  shadowTargetIdx = i;
+  const next = Math.min(segEnd, Number(l.next) || l.t + 15);
+  if (next > l.t + 0.3) { abA = l.t; abB = next; renderAB(); }
+  renderShadowTargets();
+  if (play) pbSeek(abA ?? l.t, true);
+  const msg = document.getElementById("shadow-msg");
+  if (msg) msg.textContent = "この文の区間です。聞いて、真似してください。";
+}
+function moveShadowTarget(delta) {
+  const targets = shadowTargets();
+  if (!targets.length) return;
+  selectShadowTarget(
+    (shadowTargetIdx + delta + targets.length) % targets.length, true);
+}
+async function renderShadowWave(blob) {
+  const box = document.getElementById("shadow-wave");
+  const orig = document.getElementById("wave-orig");
+  const self = document.getElementById("wave-self");
+  if (!box || !orig || !self) return;
+  // 原音はYouTubeから取れないので、固定の目安の棒で並べる。
+  orig.innerHTML = Array.from({ length: 28 }, (_, i) =>
+    `<i style="height:${18 + ((i * 37) % 62)}%"></i>`).join("");
+  let peaks = Array.from({ length: 28 }, () => 12);
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const data = buf.getChannelData(0);
+    peaks = peaks.map((_, i) => {
+      const from = Math.floor(data.length * i / 28);
+      const to = Math.floor(data.length * (i + 1) / 28);
+      let max = 0;
+      for (let j = from; j < to; j += Math.max(1, Math.floor((to - from) / 200)))
+        max = Math.max(max, Math.abs(data[j]));
+      return Math.max(8, Math.round(max * 100));
+    });
+    ctx.close();
+  } catch { /* 波形が作れなくても録音は聞ける */ }
+  self.innerHTML = peaks.map((h) => `<i style="height:${h}%"></i>`).join("");
+  box.hidden = false;
+}
+
+function transcriptBlockHtml(ep) {
+  return `
+    <details>
+      <summary>スクリプト（聞き終わってから）</summary>
+      ${!ep.transcriptText ? `<p>${loggedIn
+        ? "このアカウントではスクリプトは表示されません。スクリプトは站長のメールアドレスでログインしたときだけ見えます。"
+        : "ログインするとスクリプトが見えます（站長のメールアドレスだけです）。"}</p>` : ""}
+      ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色が今日の区間。時間を押すと再生、もう一度で止まります。<label class="tfollow"><input type="checkbox" id="t-follow" ${localStorage.getItem("jld-t-follow")==="0"?"":"checked"}> 今の文についていく</label></p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
+        : ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
+      ${ep.transcriptLocator ? `<p>${esc(ep.transcriptLocator)}</p>` : ""}
+      ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ見てください。</p>` : ""}
+    </details>`;
+}
+function injectResultMaterial() {
+  if (!current || resultInjectedFor === current.episode.date) return;
+  resultInjectedFor = current.episode.date;
+  const t = document.getElementById("result-transcript");
+  if (t) t.innerHTML = `<h3 class="section-title">文字起こしと詳しい解説</h3>` + transcriptBlockHtml(current.episode);
+  const st = document.getElementById("result-study");
+  if (st) st.innerHTML = studyHtml(current.episode);
+}
+async function loadResultExtras() {
+  const box = document.getElementById("result-old");
+  if (!box || box.dataset.loaded || !current) return;
+  box.dataset.loaded = "1";
+  try {
+    const { episodes } = await api("/api/episodes");
+    const old = (episodes || []).filter((e) => e.date < current.episode.date).slice(0, 2);
+    box.innerHTML = old.length ? `<h3 class="section-title">前の回をもう一度</h3>` + old.map((e) => `
+      <div class="history-item jl-card jl-card--sm">
+        <p class="meta">第${e.issueNo}回・${fmtDate(e.date)}</p>
+        <p class="jp"><b>${esc(e.title)}</b></p>
+        <div class="practice-mode-row">
+          <button type="button" class="jl-btn jl-btn--secondary" data-result-free="${e.date}" data-free-mode="retell">聞いて言う</button>
+          <button type="button" class="jl-btn jl-btn--secondary" data-result-free="${e.date}" data-free-mode="shadow">真似する</button>
+        </div></div>`).join("") : "";
+    box.querySelectorAll("[data-result-free]").forEach((b) => {
+      b.onclick = () => showView("free", { date: b.dataset.resultFree, mode: b.dataset.freeMode, from: "today" });
+    });
+  } catch { box.innerHTML = ""; }
+}
 
 async function renderEpisode(date) {
   app.innerHTML = skeletonToday();
-  bottombar.hidden = true;
+  setPlayerbarVisible(false);
   let data;
   try {
     data = await loadEpisode(date);
@@ -1345,37 +1722,33 @@ async function renderEpisode(date) {
     recording: data.recording || null,
     checked: data.progress?.score !== null && data.progress?.score !== undefined,
   };
-  curStep = 0;
   curExtra = null;
-  document.getElementById("prev-btn").hidden = false;
-  document.getElementById("next-btn").hidden = false;
   chunkActive = null;
   chunkDone = new Set((current.progress.chunkRetells || []).map((c) => c.i));
-  visited.clear();
-  visited.add(0);
+  unlockedRounds = new Set(["start", "listen"]);
+  listenPassActive = false; speakPassActive = false;
+  beepedCheckpoints = new Set(); shadowLoopCount = 0; shadowTargetIdx = 0;
+  resultInjectedFor = "";
   const ep = current.episode;
   const p = current.progress;
   const watch = `https://www.youtube.com/watch?v=${encodeURIComponent(ep.videoId)}&t=${ep.segmentStartSec}s`;
   const dis = loggedIn ? "" : "disabled";
 
-  const transcriptBlock = `
-    <details>
-      <summary>スクリプト（聞き終わってから）</summary>
-      ${!ep.transcriptText ? `<p>${loggedIn
-        ? "このアカウントではスクリプトは表示されません。スクリプトは站長のメールアドレスでログインしたときだけ見えます。"
-        : "ログインするとスクリプトが見えます（站長のメールアドレスだけです）。"}</p>` : ""}
-      ${Array.isArray(ep.transcriptLines) && ep.transcriptLines.length ? `<p class="tlegend">黄色が今日の区間。時間を押すと再生、もう一度で止まります。<label class="tfollow"><input type="checkbox" id="t-follow" ${localStorage.getItem("jld-t-follow")==="0"?"":"checked"}> 今の文についていく</label></p><div class="transcript jp">${ep.transcriptLines.map((l, i, arr) => { const inSeg = l.t >= ep.segmentStartSec - 1 && l.t < ep.segmentEndSec; const next = arr[i + 1] ? arr[i + 1].t : l.t + 15; return `<p class="tline${inSeg ? " in-seg" : " out-seg"}" data-t="${l.t}"><button type="button" class="tstamp" data-t="${l.t}" data-next="${next}" aria-label="${fmtClock(l.t)}から再生">${fmtClock(l.t)}</button><span>${esc(l.text)}</span></p>`; }).join("")}</div>`
-        : ep.transcriptText ? `<p class="transcript jp">${esc(ep.transcriptText)}</p>` : ""}
-      ${ep.transcriptLocator ? `<p>${esc(ep.transcriptLocator)}</p>` : ""}
-      ${ep.transcriptUrl ? `<p><a href="${esc(ep.transcriptUrl)}" target="_blank" rel="noopener">公式のスクリプト</a>。止まったところだけ見てください。</p>` : ""}
-    </details>`;
-
+  const st0 = roundState(p, ep);
+  const startLabel = st0.done.check ? "結果を見る"
+    : st0.minimumDone ? "続きから始める"
+    : st0.round === "start" ? "始める" : "続きから始める";
   app.innerHTML = `
-  <div class="wrap view-in">
-    <div class="ep-progress-row">
-      <div class="ep-progress" role="progressbar" aria-label="今日の進み具合" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1" id="prog-wrap"><i id="prog-bar"></i></div>
-      <p class="progress-note" id="prog-note">ステップ1 / 5</p>
+  <div class="wrap view-in round-wrap">
+    <div class="round-head">
+      <button type="button" class="jl-btn jl-btn--ghost round-back" id="round-back" aria-label="今日の最初へ戻る">←</button>
+      <div class="jl-bars round-bars" role="group" aria-label="今日の進み具合">
+        ${ROUNDS.map((r) => `<button type="button" class="jl-bar round-bar" data-round="${r.id}" aria-label="${r.no} ${r.name}"></button>`).join("")}
+      </div>
+      <p class="round-note" id="round-note">①②で今日は完了です</p>
+      <span class="save-state" id="save-state" aria-live="polite"></span>
     </div>
+    <p class="minimum-banner" id="minimum-banner" hidden></p>
     <header class="ep-hero">
       <p class="issue-no">第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
@@ -1384,129 +1757,169 @@ async function renderEpisode(date) {
       ${loggedIn ? "" : `<p class="why">ログインすると記録が保存されます。</p>`}
     </header>
     <div class="ep-grid">
-    <aside class="rail">
-      <nav class="steps" id="step-nav" aria-label="ステップ">
-        ${STEPS.map((s, i) => `
-        <button type="button" class="step-link" data-i="${i}">
-          <span class="no">${s.no}</span><span class="t">${s.name}</span><span class="m">${s.min}</span>
-        </button>`).join("")}
-      </nav>
-      <div id="stats-entry" ${deriveStatus(p) === "done" ? "" : "hidden"}>${loggedIn && deriveStatus(p) === "done" ? `<div class="jl-skel slot-skel" aria-hidden="true"></div>` : ""}</div>
-      <div class="extra-entry-slot"></div>
-      <div id="review-entry"><div class="jl-skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
-    </aside>
-
     <main>
-      <section class="panel" data-step="0">
-        <p class="panel-kicker">STEP 01・約7分</p>
-        <h2>字幕なしで3回聞きます</h2>
-        <p class="lede lede-sm">下のプレーヤーで、字幕なしで3回聞きます。分からない言葉は過ぎてください。</p>
-        ${howHtml("1回目は止めないで、全体の話と文の形だけ聞きます。2回目は下の3つのカードの合図を聞きます。3回目は止まったところだけ、プレーヤーのABボタンで聞き直します。書き取りはしません。")}
-        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモ窓へ。書く間、音声は止まります。</p>
-        <div class="chunk-mode-row">
-          <button type="button" class="jl-btn jl-btn--secondary chunk-mode-btn" id="chunk-mode-btn"
-            aria-pressed="${chunkModeOn}">2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}</button>
-          <span class="hint" id="chunk-summary"></span>
+      <section class="panel" data-round="start">
+        <p class="panel-kicker">今日の練習</p>
+        <h2>聞いて、言って、真似します</h2>
+        <p class="lede lede-sm">①と②が終われば、今日は完了です。③と確かめるは加点です。</p>
+        <div class="round-menu">
+          ${ROUNDS.map((r) => `
+          <button type="button" class="round-menu-item jl-card jl-card--outline" data-round="${r.id}">
+            <span class="round-menu-no">${r.no}</span>
+            <span class="round-menu-name">${r.name}</span>
+            <span class="round-menu-min">${r.min}</span>
+            <span class="round-menu-state"></span>
+          </button>`).join("")}
         </div>
-        ${chunkCardHtml()}
-        <div class="listen-for">${focusCardsHtml(ep)}</div>
-        <ul class="checks">
-          <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
-        </ul>
-        <div class="self-rate">
-          <p class="self-rate-q">1回目で、どのくらい分かりましたか。</p>
+        <div class="round-settings">
+          <button type="button" class="jl-switch" id="chunk-mode-btn" role="switch"
+            aria-checked="${chunkModeOn}"><span class="jl-switch-track" aria-hidden="true"></span>②で区切りごとに止まる</button>
+          <button type="button" class="jl-switch" id="beep-btn" role="switch"
+            aria-checked="${beepOn}"><span class="jl-switch-track" aria-hidden="true"></span>止まる前に提示音を出す</button>
+        </div>
+        <button type="button" class="jl-btn jl-btn--primary jl-btn--lg jl-btn--block" id="start-btn">${startLabel}</button>
+      </section>
+
+      <section class="panel" data-round="listen">
+        <p class="panel-kicker">① 聞く・約2分</p>
+        <h2>字幕なしで聞きます</h2>
+        <p class="lede lede-sm">止めないで、全体の話と文の形だけ聞いてください。分からない言葉は過ぎてください。</p>
+        ${howHtml("右の3つのカードは、聞く合図です。内容の答えではありません。書き取りはしません。")}
+        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモへ。書く間、音声は止まります。</p>
+        <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="listen-play-btn">▶ 最初から聞く</button>
+        <div class="self-rate jl-card jl-card--outline" id="self-rate-card" ${p.blindDone >= 1 ? "" : "hidden"}>
+          <h3 class="section-title" tabindex="-1">1回目で、どのくらい分かりましたか。</h3>
           <div class="jl-seg self-rate-seg" role="group" aria-label="1回目の理解">
             ${[[10, "ほとんど分からない"], [30, "少し"], [50, "半分くらい"], [70, "だいたい"], [90, "ほぼ全部"]]
               .map(([v, label]) => `<button type="button" data-rate="${v}"
                 class="${p.firstListenPct === v ? "on" : ""}" aria-pressed="${p.firstListenPct === v}" ${dis}>${label}</button>`).join("")}
           </div>
-          
+          <div class="round-actions">
+            <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="listen-next-btn"
+              ${p.firstListenPct === null || p.firstListenPct === undefined ? "disabled" : ""}>次へ</button>
+          </div>
         </div>
-        <ul class="checks">
-          <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
-          <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
-        </ul>
-        ${shadowBoxHtml(ep)}
-      </section>
-
-      <section class="panel" data-step="1">
-        <p class="panel-kicker">STEP 02・約4分</p>
-        <h2>自分の言葉で言います</h2>
-        <p class="lede">聞いた話を、自分の言葉で言ってください。</p>
-        ${howHtml("問題の前に言います。言葉が出ないときは、形や使い方を説明して先へ進みます。辞書は見ません。参考は言い終わってから開きます。")}
-        ${ep.expressions.length ? `<details class="frame-quick jl-card jl-card--outline">
-          <summary>フレームを見る（言い終わってから開いてください）</summary>
-          ${ep.expressions.map((e, i) => `
-          <div class="frame-quick-item">
-            <span class="frame-no">FRAME ${i + 1}</span>
-            <p class="frame-quick-text jp">${frameHtml(e.text)}</p>
-            <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
-            ${e.original ? `<details class="frame-quick-orig"><summary>音声の文を見る</summary><p class="frame-orig jp">${esc(e.original)}</p></details>` : ""}
-          </div>`).join("")}
-        </details>` : ""}
-        <ul class="prompt-list">
-          ${pickRetellPrompts(ep.stepPrompts).map((x, i) => `<li><span class="no">${i + 1}</span><span><span class="jp">${esc(x.jp)}</span>${x.zh ? `<br><span class="hint" lang="zh">${esc(x.zh)}</span>` : ""}</span></li>`).join("")}
-          ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<li><span class="no">＋</span><span><span class="jp">${esc(ep.stepPrompts.apply.jp)}</span>${ep.stepPrompts.apply.zh ? `<br><span class="hint" lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</span></li>` : ""}
-        </ul>
-        <div class="timer-row">
-          <span class="timer" id="timer">1:00</span>
-          <button type="button" class="jl-btn jl-btn--secondary" id="timer-btn">60秒で話し始める</button>
-          <button type="button" class="jl-btn jl-btn--ghost" id="replay-btn-2">↺ もう一度この区間を聞く</button>
-        </div>
-
-        <div class="recorder jl-card jl-card--outline" id="recorder">
-          <h3 class="section-title">録音します</h3>
-          <p class="hint">15秒以上でこの回を完了にできます。${loggedIn ? "" : "ログインすると保存されます。"}</p>
-          ${howHtml("録音はこの回に1つだけ残り、新しい録音で上書きされます。文字起こしをAIにチェックしてもらえます。間違いは記録に残ります。")}
-          <p class="rec-gate" id="rec-gate" aria-live="polite"></p>
-          <div class="rec-row">
-            <button type="button" class="jl-btn jl-btn--primary" id="rec-btn">● 録音を始める</button>
-            <span class="rec-time" id="rec-time" aria-live="polite"></span>
-            <button type="button" class="jl-btn jl-btn--secondary" id="rec-orig-btn" hidden>原音で確かめる</button>
-          </div>
-          <p class="rec-msg" id="rec-msg" aria-live="polite"></p>
-          <div class="rec-play" id="rec-play" hidden>
-            <audio id="rec-audio" controls preload="none"></audio>
-            <span class="meta" id="rec-meta"></span>
-          </div>
-          <div class="rec-score" id="rec-score" hidden>
-            <p class="rec-score-head"><b id="rec-score-num"></b><span lang="zh" id="rec-score-feedback"></span></p>
-            <p class="rec-transcript jp" id="rec-transcript"></p>
-          </div>
-          <div class="rec-self" id="rec-self" hidden>
-            <p class="hint" lang="zh">这个浏览器没有语音转写，按时长和自评打分。刚才说得怎么样？</p>
-            <div class="jl-seg" role="group" aria-label="自分の評価">
-              ${[[30, "少しだけ言えました"], [60, "半分くらい言えました"], [90, "だいたい言えました"]]
-                .map(([v, label]) => `<button type="button" data-self-rate="${v}" aria-pressed="false">${label}</button>`).join("")}
-            </div>
-          </div>
-          ${aiCheckHtml("ai-check-retell")}
-          <p class="rec-skip-row">
-            <button type="button" class="jl-btn jl-btn--ghost" id="rec-skip">今日はスキップ</button>
-            <span class="hint">回数は記録に残ります</span>
-          </p>
-        </div>
-        <details>
-          <summary>参考（自分で言い終わってから開いてください）</summary>
-          <p class="jp">${esc(ep.retellText)}</p>
-          <p lang="zh">${esc(ep.applyText)}</p>
+        <details class="how"><summary>聞いた記録を直す</summary>
+          <ul class="checks">
+            <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました</label></li>
+          </ul>
         </details>
       </section>
 
-      <section class="panel" data-step="2">
-        <p class="panel-kicker">STEP 03・約3分</p>
-        <h2>文のフレーム</h2>
-        <p class="lede">文の形を持って帰ってください。</p>
-        ${howHtml("言葉ではなく形を覚えます。○○に簡単な言葉を入れると、自分のことが言えます。")}
-        ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<p class="hint jp">${esc(ep.stepPrompts.apply.jp)}${ep.stepPrompts.apply.zh ? `<br><span lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</p>` : ""}
+      <section class="panel" data-round="speak">
+        <p class="panel-kicker">② 聞いて言う・約3分</p>
+        <h2>合図で止まって、一文で言います</h2>
+        <p class="lede lede-sm">もう一度聞きます。合図のところで自動で止まります。押している間、一文で言ってください。</p>
+        <p class="hint" id="chunk-summary"></p>
+        <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="speak-play-btn">▶ もう一度聞く</button>
+        ${chunkCardHtml()}
+        <details class="how"><summary>聞いた記録を直す</summary>
+          <ul class="checks">
+            <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました</label></li>
+          </ul>
+        </details>
+        <details class="whole-retell jl-card jl-card--outline">
+          <summary>全体を自分の言葉で言う（できれば）</summary>
+          <ul class="prompt-list">
+            ${pickRetellPrompts(ep.stepPrompts).map((x, i) => `<li><span class="no">${i + 1}</span><span><span class="jp">${esc(x.jp)}</span>${x.zh ? `<br><span class="hint" lang="zh">${esc(x.zh)}</span>` : ""}</span></li>`).join("")}
+            ${ep.stepPrompts && ep.stepPrompts.apply && ep.stepPrompts.apply.jp ? `<li><span class="no">＋</span><span><span class="jp">${esc(ep.stepPrompts.apply.jp)}</span>${ep.stepPrompts.apply.zh ? `<br><span class="hint" lang="zh">${esc(ep.stepPrompts.apply.zh)}</span>` : ""}</span></li>` : ""}
+          </ul>
+          <div class="timer-row">
+            <span class="timer" id="timer">1:00</span>
+            <button type="button" class="jl-btn jl-btn--secondary" id="timer-btn">60秒で話し始める</button>
+            <button type="button" class="jl-btn jl-btn--ghost" id="replay-btn-2">↺ もう一度この区間を聞く</button>
+          </div>
+          <div class="recorder" id="recorder">
+            <h3 class="section-title">録音します</h3>
+            <p class="hint">15秒以上でこの回を完了にできます。${loggedIn ? "" : "ログインすると保存されます。"}</p>
+            ${howHtml("録音はこの回に1つだけ残り、新しい録音で上書きされます。文字起こしをAIにチェックしてもらえます。間違いは記録に残ります。")}
+            <p class="rec-gate" id="rec-gate" aria-live="polite"></p>
+            <div class="rec-row">
+              <button type="button" class="jl-btn jl-btn--primary" id="rec-btn">● 録音を始める</button>
+              <span class="rec-time" id="rec-time" aria-live="polite"></span>
+              <button type="button" class="jl-btn jl-btn--secondary" id="rec-orig-btn" hidden>原音で確かめる</button>
+            </div>
+            <p class="rec-msg" id="rec-msg" aria-live="polite"></p>
+            <div class="rec-play" id="rec-play" hidden>
+              <audio id="rec-audio" controls preload="none"></audio>
+              <span class="meta" id="rec-meta"></span>
+            </div>
+            <div class="rec-score" id="rec-score" hidden>
+              <p class="rec-score-head"><b id="rec-score-num"></b><span lang="zh" id="rec-score-feedback"></span></p>
+              <p class="rec-transcript jp" id="rec-transcript"></p>
+            </div>
+            <div class="rec-self" id="rec-self" hidden>
+              <p class="hint" lang="zh">这个浏览器没有语音转写，按时长和自评打分。刚才说得怎么样？</p>
+              <div class="jl-seg" role="group" aria-label="自分の評価">
+                ${[[30, "少しだけ言えました"], [60, "半分くらい言えました"], [90, "だいたい言えました"]]
+                  .map(([v, label]) => `<button type="button" data-self-rate="${v}" aria-pressed="false">${label}</button>`).join("")}
+              </div>
+            </div>
+            ${aiCheckHtml("ai-check-retell")}
+            <p class="rec-skip-row">
+              <button type="button" class="jl-btn jl-btn--ghost" id="rec-skip">今日はスキップ</button>
+              <span class="hint">回数は記録に残ります</span>
+            </p>
+          </div>
+          ${ep.expressions.length ? `<details class="frame-quick">
+            <summary>フレームを見る（言い終わってから開いてください）</summary>
+            ${ep.expressions.map((e, i) => `
+            <div class="frame-quick-item">
+              <span class="frame-no">FRAME ${i + 1}</span>
+              <p class="frame-quick-text jp">${frameHtml(e.text)}</p>
+              <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
+              ${e.original ? `<details class="frame-quick-orig"><summary>音声の文を見る</summary><p class="frame-orig jp">${esc(e.original)}</p></details>` : ""}
+            </div>`).join("")}
+          </details>` : ""}
+          <details>
+            <summary>参考（自分で言い終わってから開いてください）</summary>
+            <p class="jp">${esc(ep.retellText)}</p>
+            <p lang="zh">${esc(ep.applyText)}</p>
+          </details>
+        </details>
+        <div class="round-actions">
+          <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="speak-next-btn">真似するへ</button>
+          <button type="button" class="jl-btn jl-btn--ghost" data-finish-today>今日はここまで</button>
+        </div>
+      </section>
+
+      <section class="panel" data-round="shadow">
+        <p class="panel-kicker">③ 真似する・加点です</p>
+        <h2>大切な文だけ真似します</h2>
+        <p class="lede lede-sm">止まったところの文を、原音のすぐ後ろで真似してください。全部は真似しません。</p>
+        ${shadowBoxHtml(ep)}
+        <details class="how"><summary>真似した記録</summary>
+          <ul class="checks">${shadowLinesHtml(ep, p, dis)}
+          </ul>
+          <ul class="checks">
+            <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました</label></li>
+          </ul>
+        </details>
+        <div class="round-actions">
+          <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="shadow-next-btn">確かめるへ</button>
+          <button type="button" class="jl-btn jl-btn--ghost" data-finish-today>今日はここまで</button>
+        </div>
+      </section>
+
+      <section class="panel" data-round="check">
+        <p class="panel-kicker">確かめる・加点です</p>
+        <h2>構造の問題で確かめます</h2>
+        <p class="lede">自分で言ったことと合っているか、確かめます。</p>
+        ${howHtml("誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。解説は中国語です。")}
+        <div id="questions"></div>
+        <div class="score-line">
+          <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="check-answers">答えを見る</button>
+          <span class="score" id="score"></span>
+        </div>
+        <h3 class="section-title">文のフレームで答えます</h3>
         ${ep.expressions.map((e, i) => `
         <div class="frame jl-card jl-card--outline">
           <span class="frame-no">FRAME ${i + 1}</span>
           <p class="frame-text jp">${frameHtml(e.text)}</p>
           ${e.reading ? `<p class="frame-mean jp">${esc(e.reading)}</p>` : ""}
           <p class="frame-mean" lang="zh">${esc(e.meaning)}</p>
-          ${e.original ? `<p class="frame-label">音声の文</p><p class="frame-orig jp">${esc(e.original)}</p>` : ""}
-          ${Array.isArray(e.examples) && e.examples.length ? `<p class="frame-label">新しい文</p><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul>` : ""}
+          ${e.original ? `<details class="frame-quick-orig"><summary>音声の文を見る</summary><p class="frame-orig jp">${esc(e.original)}</p></details>` : ""}
+          ${Array.isArray(e.examples) && e.examples.length ? `<details class="frame-quick-orig"><summary>新しい文を見る</summary><ul class="frame-examples">${e.examples.map((x) => `<li class="jp">${esc(x)}</li>`).join("")}</ul></details>` : ""}
           <p class="hint">${esc((ep.stepPrompts && Array.isArray(ep.stepPrompts.frameTasks) && ep.stepPrompts.frameTasks[i]) || "声に出して言ってください。○○を自分のことに変えてください。簡単な言葉で大丈夫です。")}</p>
           <label class="field-label" for="frame-sentence-${i}">自分の文</label>
           <input type="text" class="jl-input free-sentence jp" id="frame-sentence-${i}" data-i="${i}"
@@ -1515,31 +1928,21 @@ async function renderEpisode(date) {
           ${aiCheckHtml(`ai-check-frame-${i}`)}
           ${frameAnswerHtml(ep, i)}
         </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
-      </section>
-
-      <section class="panel" data-step="3">
-        <p class="panel-kicker">STEP 04・約4分</p>
-        <h2>構造の問題で確かめます</h2>
-        <p class="lede">自分で言ったことと合っているか、確かめます。</p>
-        ${howHtml("誰が誰に何をしたか、肯定か否定か、理由と結果、話す人の気持ちを聞きます。細かい言葉は聞きません。解説は中国語です。")}
-        <div id="questions"></div>
-        <div class="score-line">
-          <button type="button" class="jl-btn jl-btn--primary" id="check-answers">答えを見る</button>
-          <span class="score" id="score"></span>
+        <div class="round-actions">
+          <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="check-next-btn" ${current.checked ? "" : "hidden"}>結果を見る</button>
+          <button type="button" class="jl-btn jl-btn--ghost" data-finish-today>今日はここまで</button>
         </div>
-        ${transcriptBlock}
       </section>
 
-      <section class="panel" data-step="4">
-        <p class="panel-kicker">STEP 05・約2分</p>
-        <h2>シャドーイングとメモ</h2>
-        <p class="lede">大切な文だけ真似します。メモした言葉は1つずつ確かめます。</p>
-        ${howHtml("全部は真似しません。分からなかった言葉は、本当に止まったものだけ書きます。ほかは過ぎてください。")}
-        <p class="hint">時間を押すと再生します。聞いて、すぐに真似してください。</p>
-        <ul class="checks">${shadowLinesHtml(ep, p, dis)}
-        </ul>
+      <section class="panel" data-round="result">
+        <p class="panel-kicker">結果</p>
+        <h2>今日はここまでです</h2>
+        <div id="result-scores"></div>
+        <div id="result-curves"></div>
+        <div class="extra-entry-slot" data-extra-slot="result"></div>
+        <div id="result-old"></div>
         <h3 class="section-title">メモした言葉を1つずつ</h3>
-        <p class="hint">聞いて、分からなければテキストを見て、AIに聞いて、次へ。追加はメモ窓から。</p>
+        <p class="hint">聞いて、分からなければテキストを見て、AIに聞いて、次へ。追加はメモからできます。</p>
         <div id="uncertain-list"></div>
         <div class="status-grid">
           <div><span class="field-label">メモ</span>
@@ -1547,10 +1950,10 @@ async function renderEpisode(date) {
               placeholder="例：かかった時間、止まったところ" ${dis}></div>
         </div>
         <div class="save-feedback" id="save-feedback" aria-live="polite"></div>
-        <div class="finish jl-card jl-card--outline"><h3>今日はここまでです。</h3><p id="day-score"></p><p>次の回は明日の朝6時です。</p>
-          <div class="extra-entry-slot"></div>
-        </div>
-        ${studyHtml(ep)}
+        <p id="day-score"></p>
+        <div id="result-transcript"></div>
+        <div id="result-study"></div>
+        <p class="hint">次の回は明日の朝6時です。</p>
       </section>
 
       <section class="extra-view" id="extra-view" hidden>
@@ -1559,7 +1962,7 @@ async function renderEpisode(date) {
         <h2 id="extra-title">もう一段を聞きます</h2>
         <p class="lede lede-sm">同じ動画の続きです。字幕なしで2回聞いて、区切りごとに言って、大切な文を真似します。問題はありません。</p>
         <div class="listen-for" id="extra-focus"></div>
-        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモ窓へ。書く間、音声は止まります。</p>
+        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモへ。書く間、音声は止まります。</p>
         <p class="hint" id="extra-chunk-summary"></p>
         <div id="extra-chunk-slot"></div>
         <ul class="checks">
@@ -1573,18 +1976,44 @@ async function renderEpisode(date) {
         </div>
       </section>
     </main>
+    <aside class="rail">
+      <section class="side-card jl-card jl-card--outline side-focus">
+        <h3 class="section-title">聞く合図</h3>
+        <div class="listen-for">${focusCardsHtml(ep)}</div>
+      </section>
+      <div id="review-entry"><div class="jl-skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
+      <div class="extra-entry-slot" data-extra-slot="side"></div>
+      <section class="side-card jl-card jl-card--outline side-said">
+        <h3 class="section-title">言ったこと</h3>
+        <div id="said-list"></div>
+      </section>
+      <section class="side-card jl-card jl-card--outline side-memo">
+        <h3 class="section-title">メモ</h3>
+        <div id="side-memo-list"></div>
+        <button type="button" class="jl-btn jl-btn--secondary" id="side-memo-open">メモを開く</button>
+      </section>
+      <section class="side-card jl-card jl-card--outline side-shadow">
+        <h3 class="section-title">真似する文</h3>
+        <ul class="side-shadow-items" id="side-shadow-list"></ul>
+      </section>
+      <div id="stats-entry" ${deriveStatus(p) === "done" ? "" : "hidden"}>${loggedIn && deriveStatus(p) === "done" ? `<div class="jl-skel slot-skel" aria-hidden="true"></div>` : ""}</div>
+    </aside>
     </div>
   </div>`;
 
-  bottombar.hidden = false;
   renderQuestions();
   renderUncertain();
   renderQuickChips();
   showMemoFloat();
   bindEpisodeEvents();
   setupPlayer(ep);
-  goStep(0);
+  renderShadowTargets();
+  goRound("start");
   renderExtraEntry();
+  if (pendingExtraIndex !== null) {
+    const i = pendingExtraIndex; pendingExtraIndex = null;
+    if (pickExtraSegments(ep)[i]) enterExtra(i);
+  }
   if (current.checked) markAnswers(false);
   loadReviewEntry();
   loadStatsEntry();
@@ -1607,6 +2036,54 @@ function ratingChartHtml(ratings, label = "1回目の理解", emptyText, kind = 
     ${ratings.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(r.pct).toFixed(1)}" r="3.5" class="jl-chart-dot-${kind}"><title>第${r.issueNo}回 ${r.pct}%</title></circle>`).join("")}
   </svg>
   <p class="stats-sub">${label}・最新 第${last.issueNo}回 ${last.pct}%</p>`;
+}
+
+// 最近5回の聞き取り（実線）とアウトプット（破線）を同じ図に重ねる。
+function twoSeriesChartHtml(listenRows, outputRows) {
+  const dates = [...new Set([...(listenRows || []), ...(outputRows || [])]
+    .map((r) => r.date))].sort().slice(-5);
+  if (!dates.length)
+    return `<p class="stats-sub">練習すると、ここに聞き取りとアウトプットの線が出ます。</p>`;
+  const W = 560, H = 180, pad = 28;
+  const x = (i) => dates.length === 1 ? W / 2
+    : pad + (i * (W - pad * 2)) / (dates.length - 1);
+  const y = (v) => H - pad - (Math.max(0, Math.min(100, v)) / 100) * (H - pad * 2);
+  const series = (rows, kind) => {
+    const byDate = new Map((rows || []).map((r) => [r.date, r]));
+    const pts = dates.map((d, i) => byDate.has(d)
+      ? { x: x(i), y: y(byDate.get(d).score), row: byDate.get(d) } : null)
+      .filter(Boolean);
+    if (!pts.length) return "";
+    return `${pts.length > 1 ? `<polyline points="${pts.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(" ")}" class="jl-chart-${kind}"/>` : ""}
+      ${pts.map((q) => `<circle cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="4" class="jl-chart-dot-${kind}"><title>第${q.row.issueNo}回 ${q.row.score}点</title></circle>`).join("")}`;
+  };
+  return `<svg class="stats-chart jl-chart two-series" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="最近${dates.length}回の聞き取りとアウトプット">
+    <line x1="${pad}" y1="${y(50)}" x2="${W - pad}" y2="${y(50)}" class="jl-chart-grid"/>
+    ${series(listenRows, "listen")}${series(outputRows, "output")}
+  </svg>
+  <p class="chart-legend"><span class="legend-listen">— 聞き取り</span>
+    <span class="legend-output">- - アウトプット</span></p>`;
+}
+function scoreCardsHtml(data, date) {
+  const pick = (rows) => {
+    const list = [...(rows || [])].sort((a, b) => a.date.localeCompare(b.date));
+    const i = list.findIndex((r) => r.date === date);
+    return { now: i >= 0 ? list[i] : list[list.length - 1],
+      prev: i > 0 ? list[i - 1] : null };
+  };
+  const card = (label, rows, kind) => {
+    const { now, prev } = pick(rows);
+    return `<section class="score-card jl-card jl-card--outline" aria-label="${label}">
+      <p class="jl-score"><span class="jl-score-num">${now ? now.score : "—"}</span>
+      <span class="jl-score-label">${label}</span></p>
+      <p class="hint">${now ? `第${now.issueNo}回` : "まだありません"}${prev ? `・前回は${prev.score}点でした` : ""}</p>
+    </section>`;
+  };
+  return `<div class="score-cards">
+    ${card("聞き取り", data.listenScores, "listen")}
+    ${card("アウトプット", data.outputScores, "output")}
+  </div>`;
 }
 
 // AIチェックの間違い：種類ごとの数と最近のもの（記録カード用）
@@ -1633,10 +2110,12 @@ function correctionsStatsHtml(c) {
 
 async function loadStatsEntry() {
   const slot = document.getElementById("stats-entry");
-  if (!slot || !loggedIn) return;
+  if (!loggedIn) return;
+  if (!slot && !document.getElementById("result-scores")) return;
   let data;
-  try { data = await api(`/api/stats?today=${todayStr()}`); } catch { slot.innerHTML = ""; return; }
-  if (!slot.isConnected) return;
+  try { data = await api(`/api/stats?today=${todayStr()}`); }
+  catch { if (slot) slot.innerHTML = ""; return; }
+  if (slot && !slot.isConnected) return;
   const st = data.streak || {};
   const chip = document.getElementById("streak-chip");
   if (chip) {
@@ -1645,7 +2124,15 @@ async function loadStatsEntry() {
     chip.classList.toggle("today-done", Boolean(st.todayDone));
   }
   const done = current && deriveStatus(current.progress) === "done";
-  slot.hidden = !done;
+  if (slot) slot.hidden = !done;
+  const resultScores = document.getElementById("result-scores");
+  if (resultScores && current)
+    resultScores.innerHTML = scoreCardsHtml(data, current.episode.date);
+  const resultCurves = document.getElementById("result-curves");
+  if (resultCurves)
+    resultCurves.innerHTML = `<h3 class="section-title">最近5回</h3>` +
+      twoSeriesChartHtml(data.listenScores, data.outputScores);
+  renderRoundChrome();
   const findScore = (rows) =>
     (rows || []).find((r) => r.date === current?.episode?.date);
   const todayListen = findScore(data.listenScores);
@@ -1656,7 +2143,7 @@ async function loadStatsEntry() {
       todayListen ? `聞き取りは${todayListen.score}点です。` : "",
       todayOutput ? `アウトプットは${todayOutput.score}点です。` : "",
     ].join("");
-  if (!done) { slot.innerHTML = ""; return; }
+  if (!done || !slot) { if (slot) slot.innerHTML = ""; return; }
   slot.innerHTML = `<section class="stats-card jl-card jl-card--outline" aria-label="記録">
     <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
     <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
@@ -2016,7 +2503,7 @@ function renderQuickChips() {
     ? current.uncertainWords.filter((w) => !pendingWordDeletes.has(w.id))
     : [];
   // 薬丸と窓の見出しに件数（0件は隠す。レイアウトは固定幅でずれない）
-  for (const id of ["memo-pill-count", "memo-head-count"]) {
+  for (const id of ["memo-pill-count", "memo-head-count", "pb-memo-count"]) {
     const el = document.getElementById(id);
     if (el) { el.textContent = String(words.length); el.hidden = !words.length; }
   }
@@ -2124,6 +2611,8 @@ function setMemoCollapsed(collapsed, { focus = false, save = true } = {}) {
   el.classList.toggle("collapsed", collapsed);
   document.getElementById("memo-pill")
     ?.setAttribute("aria-expanded", String(!collapsed));
+  document.getElementById("pb-memo-btn")
+    ?.setAttribute("aria-expanded", String(!collapsed));
   if (save) {
     try { localStorage.setItem("jld-memo-collapsed", collapsed ? "1" : "0"); } catch {}
   }
@@ -2209,6 +2698,13 @@ function initMemoFloat() {
     { onTap: () => setMemoCollapsed(false, { focus: true }) });
   document.getElementById("memo-min").onclick =
     () => setMemoCollapsed(true, { focus: true });
+  const pbMemo = document.getElementById("pb-memo-btn");
+  if (pbMemo) pbMemo.onclick = () => {
+    showMemoFloat();
+    const open = memoCollapsed;
+    setMemoCollapsed(!open, { focus: open });
+    pbMemo.setAttribute("aria-expanded", String(open));
+  };
   document.getElementById("memo-login-btn").onclick =
     () => { location.href = "/api/login"; };
   // Esc：入力欄で文字があれば取消（下のフォーム側）、なければ窓を閉じる
@@ -2361,8 +2857,19 @@ function replaySegment() {
 function renderExtraEntry() {
   const slots = document.querySelectorAll(".extra-entry-slot");
   if (!slots.length || !current) return;
-  if (curExtra !== null || !extraEntryVisible(current.progress, current.episode)) {
+  if (curExtra !== null) {
     slots.forEach((s) => { s.innerHTML = ""; });
+    return;
+  }
+  if (!extraEntryVisible(current.progress, current.episode)) {
+    const has = pickExtraSegments(current.episode).length > 0;
+    slots.forEach((slot) => {
+      slot.innerHTML = has && slot.dataset.extraSlot === "side"
+        ? `<section class="extra-entry extra-locked jl-card jl-card--outline" aria-label="もう一段">
+            <p class="extra-entry-head">もう一段</p>
+            <p class="hint">①と②が終わると開きます。</p></section>`
+        : "";
+    });
     return;
   }
   const extras = pickExtraSegments(current.episode);
@@ -2372,8 +2879,8 @@ function renderExtraEntry() {
       ${extras.map((s, i) => {
         const entry = extraProgressEntry(current.progress.extraProgress, i);
         const dur = fmtClock(Number(s.endSec) - Number(s.startSec));
-        return `<button type="button" class="jl-btn jl-btn--secondary extra-entry-btn" data-extra-i="${i}">
-          もう一段${extras.length > 1 ? ` ${i + 1}` : ""}${s.label ? `：${esc(s.label)}` : ""}（${dur}）${entry.doneAt ? " ✓" : ""}
+        return `<button type="button" class="jl-btn jl-btn--primary jl-btn--lg extra-entry-btn" data-extra-i="${i}">
+          もう一段 聞く${extras.length > 1 ? ` ${i + 1}` : ""}${s.label ? `：${esc(s.label)}` : ""}（${dur}）${entry.doneAt ? " ✓" : ""}
         </button>`;
       }).join("")}
     </section>`;
@@ -2402,6 +2909,7 @@ function switchSegment(extraIndex, { play = false } = {}) {
   renderAB();
   renderChunkSummary();
   renderShadowList();
+  renderCheckpointMarkers();
   if (ytPlayer && ytReady) {
     try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segStart, true); } catch {}
     if (play) { try { ytPlayer.playVideo(); } catch {} startPbTimer(); }
@@ -2419,11 +2927,8 @@ function enterExtra(i) {
   document.getElementById("extra-shadow-slot")?.append(shadowBox);
   shadowBox?.classList.add("extra-mode");
   document.querySelectorAll(".panel").forEach((p) => { p.hidden = true; });
-  document.querySelector(".steps")?.setAttribute("hidden", "");
-  bottombar.hidden = true;
-  // 手机ではステップボタンがプレーヤー行にあるので、加練中は隠す。
-  document.getElementById("prev-btn").hidden = true;
-  document.getElementById("next-btn").hidden = true;
+  document.body.classList.add("practicing");
+  setPlayerbarVisible(true);
   const view = document.getElementById("extra-view");
   view.hidden = false;
   document.getElementById("extra-title").textContent =
@@ -2444,18 +2949,15 @@ function exitExtra() {
   // カードと箱を今日の区間の場所へ戻す。
   const chunkCard = document.getElementById("chunk-card");
   const shadowBox = document.getElementById("shadow-box");
-  const chunkRow = document.querySelector(".chunk-mode-row");
-  chunkRow?.after(chunkCard);
-  document.querySelector('[data-step="0"]')?.append(shadowBox);
+  const speakPanel = document.querySelector('[data-round="speak"]');
+  speakPanel?.querySelector(".round-actions")?.before(chunkCard);
+  const shadowPanel = document.querySelector('[data-round="shadow"]');
+  shadowPanel?.querySelector(".round-actions")?.before(shadowBox);
   shadowBox?.classList.remove("extra-mode");
   document.getElementById("extra-view").hidden = true;
   document.querySelectorAll(".panel").forEach((p) => { p.hidden = false; });
-  document.querySelector(".steps")?.removeAttribute("hidden");
-  bottombar.hidden = false;
-  document.getElementById("prev-btn").hidden = false;
-  document.getElementById("next-btn").hidden = false;
   switchSegment(null);
-  goStep(curStep);
+  goRound(curRound);
   renderExtraEntry();
 }
 function renderExtraFinish() {
@@ -2511,9 +3013,13 @@ function bindExtraView() {
 // 今日の練習のプレーヤーとステップ1の部品（焦点カード・区切り復述・
 // シャドーイング箱）を共用する。問題は出さない。その回の progress と
 // 点数は変わらない。終わったら回数だけを別に記録する。
-async function renderFree(date) {
+async function renderFree(arg) {
+  const date = typeof arg === "string" ? arg : arg?.date;
+  const initialMode = (typeof arg === "object" && arg?.mode) || "listen";
+  const fromPractice = typeof arg === "object" && arg?.from === "practice";
   app.innerHTML = skeletonToday();
-  bottombar.hidden = true;
+  setPlayerbarVisible(false);
+  document.body.classList.add("practicing");
   hideMemoFloat();
   let data;
   try {
@@ -2524,17 +3030,17 @@ async function renderFree(date) {
     const back = document.createElement("button");
     back.type = "button";
     back.className = "jl-btn jl-btn--secondary";
-    back.textContent = "これまでの回に戻る";
-    back.onclick = () => showView("records", "history");
+    back.textContent = fromPractice ? "練習に戻る" : "これまでの回に戻る";
+    back.onclick = () => fromPractice ? showView("practice") : showView("records", "history");
     app.querySelector(".actions")?.append(back);
     return;
   }
   if (!data) {
     app.innerHTML = emptyState("◎", "この回はまだありません",
       "これまでの回から、前の回を選んでください。",
-      `<button type="button" class="jl-btn jl-btn--primary" id="free-back-empty">これまでの回に戻る</button>`);
+      `<button type="button" class="jl-btn jl-btn--primary" id="free-back-empty">${fromPractice ? "練習に戻る" : "これまでの回に戻る"}</button>`);
     document.getElementById("free-back-empty").onclick =
-      () => showView("records", "history");
+      () => fromPractice ? showView("practice") : showView("records", "history");
     return;
   }
   loggedIn = data.loggedIn;
@@ -2551,23 +3057,21 @@ async function renderFree(date) {
   };
   // ここから自由練習。progress を書く道は全部閉じる（scheduleSave 等）。
   freeMode = true;
-  freeBlind = 0;
+  freeBlind = initialMode === "retell" ? 1 : 0;
   freeChunkList = [];
   curExtra = null;
-  curStep = 0;
+  curRound = initialMode === "shadow" ? "shadow" : "speak";
   chunkActive = null;
   chunkDone = new Set();
   if (freeState?.timer) clearInterval(freeState.timer);
-  freeState = { date: data.episode.date, mode: "listen",
+  freeState = { date: data.episode.date, mode: initialMode,
+    from: fromPractice ? "practice" : "records",
     startedAt: Date.now(), timer: null };
   const ep = current.episode;
   const watch = `https://www.youtube.com/watch?v=${encodeURIComponent(ep.videoId)}&t=${ep.segmentStartSec}s`;
-  document.getElementById("prev-btn").hidden = true;
-  document.getElementById("next-btn").hidden = true;
-
   app.innerHTML = `
   <div class="wrap view-in free-view">
-    <button type="button" class="jl-btn jl-btn--secondary" id="free-back-btn">これまでの回に戻る</button>
+    <button type="button" class="jl-btn jl-btn--secondary" id="free-back-btn">${fromPractice ? "練習に戻る" : "これまでの回に戻る"}</button>
     <header class="ep-hero free-hero">
       <p class="issue-no">自由練習・第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
@@ -2581,11 +3085,11 @@ async function renderFree(date) {
         <span class="jl-seg free-mode-seg" role="group" aria-label="自由練習のやり方">
           ${Object.keys(FREE_MODE_LABELS).map((mode) => `
           <button type="button" data-free-mode="${mode}"
-            class="${mode === "listen" ? "on" : ""}"
-            aria-pressed="${mode === "listen"}">${freeModeLabel(mode)}</button>`).join("")}
+            class="${mode === initialMode ? "on" : ""}"
+            aria-pressed="${mode === initialMode}">${freeModeLabel(mode)}</button>`).join("")}
         </span>
       </div>
-      <p class="hint" id="free-mode-hint">字幕なしで聞きます。下のカードの合図を聞いてください。</p>
+      <p class="hint" id="free-mode-hint"></p>
       <div class="free-finish-row">
         <span class="free-elapsed">始めてから <b id="free-elapsed">0:00</b></span>
         <button type="button" class="jl-btn jl-btn--primary free-finish-btn">終わって記録する</button>
@@ -2595,30 +3099,28 @@ async function renderFree(date) {
     <section class="free-main" aria-label="自由練習">
       <h2 class="section-title">字幕なしで聞きます</h2>
       <p class="lede lede-sm">下のプレーヤーで聞きます。分からない言葉は過ぎてください。2回目は、区切りごとに一文で言います。</p>
-      <div class="chunk-mode-row">
-        <button type="button" class="jl-btn jl-btn--secondary chunk-mode-btn" id="chunk-mode-btn"
-          aria-pressed="${chunkModeOn}">2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}</button>
-        <span class="hint" id="chunk-summary"></span>
-      </div>
+      <p class="hint" id="chunk-summary"></p>
       ${chunkCardHtml()}
       <div class="listen-for">${focusCardsHtml(ep)}</div>
       <ul class="checks">
-        <li><label><input type="checkbox" id="free-blind-1"> 1回目を聞き終わりました。止めませんでした</label></li>
+        <li><label><input type="checkbox" id="free-blind-1" ${initialMode === "retell" ? "checked" : ""}> 1回目を聞き終わりました。止めませんでした</label></li>
         <li><label><input type="checkbox" id="free-blind-2"> 2回目を聞き終わりました。区切りごとに言いました</label></li>
         <li><label><input type="checkbox" id="free-blind-3"> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
       </ul>
       ${shadowBoxHtml(ep)}
       <div class="free-finish-row free-finish-bottom">
-        <button type="button" class="jl-btn jl-btn--secondary" id="free-back-btn-2">これまでの回に戻る</button>
+        <button type="button" class="jl-btn jl-btn--secondary" id="free-back-btn-2">${fromPractice ? "練習に戻る" : "これまでの回に戻る"}</button>
         <button type="button" class="jl-btn jl-btn--primary free-finish-btn">終わって記録する</button>
       </div>
     </section>
   </div>`;
 
   setupPlayer(ep);
+  setPlayerbarVisible(true);
   bindChunkCard();
   bindShadowBox();
   bindFreeView();
+  if (initialMode === "shadow") selectShadowTarget(0, false);
   window.scrollTo({ top: 0 });
 }
 
@@ -2628,7 +3130,10 @@ const FREE_MODE_HINTS = {
   shadow: "大切な文を選んで、原音のすぐ後ろで真似します。下の箱で録音できます。",
 };
 function bindFreeView() {
-  const back = () => showView("records", "history");
+  const back = () => freeState?.from === "practice"
+    ? showView("practice") : showView("records", "history");
+  const hint0 = document.getElementById("free-mode-hint");
+  if (hint0 && freeState) hint0.textContent = FREE_MODE_HINTS[freeState.mode] || "";
   document.getElementById("free-back-btn").onclick = back;
   document.getElementById("free-back-btn-2").onclick = back;
   const elapsedEl = document.getElementById("free-elapsed");
@@ -2643,6 +3148,12 @@ function bindFreeView() {
     b.onclick = () => {
       if (!freeState) return;
       freeState.mode = b.dataset.freeMode;
+      if (freeState.mode === "retell" && freeBlind === 0) {
+        freeBlind = 1;
+        const box = document.getElementById("free-blind-1");
+        if (box) box.checked = true;
+      }
+      curRound = freeState.mode === "shadow" ? "shadow" : "speak";
       app.querySelectorAll("[data-free-mode]").forEach((x) => {
         x.classList.toggle("on", x === b);
         x.setAttribute("aria-pressed", String(x === b));
@@ -2772,17 +3283,42 @@ async function startVoiceCapture({ maxSec = 180, onTick } = {}) {
 
 // ---- 2回目の区切り復述カード ----
 let chunkCapture = null;
+let chunkHold = null, chunkContinue = null, chunkKeysBound = false;
+function bindChunkKeysOnce() {
+  if (chunkKeysBound) return;
+  chunkKeysBound = true;
+  let spaceTimer = null, spaceDownAt = 0;
+  document.addEventListener("keydown", (e) => {
+    if (!chunkActive || e.code !== "Space" || e.repeat) return;
+    const el = e.target;
+    if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" ||
+        el.isContentEditable)) return;
+    e.preventDefault();
+    spaceDownAt = Date.now();
+    spaceTimer = setTimeout(() => { spaceTimer = null; chunkHold?.start(e); }, 250);
+  });
+  document.addEventListener("keyup", (e) => {
+    if (!chunkActive || e.code !== "Space") return;
+    e.preventDefault();
+    if (spaceTimer) {
+      clearTimeout(spaceTimer); spaceTimer = null;
+      if (Date.now() - spaceDownAt < 250) chunkContinue?.();
+    } else chunkHold?.stop();
+  });
+}
 function renderChunkSummary() {
   if (!current) return;
   const total = chunkCheckpoints().length;
   const saved = currentChunkList().filter((c) => !c.skipped).length;
   const text = saved
     ? `小さい復述 ${saved} / ${total} 済みました`
-    : "1回目のチェックの後、2回目で区切りごとに止まります";
+    : "合図のところで止まります。押している間、一文で言ってください。";
   const el = document.getElementById("chunk-summary");
   if (el) el.textContent = text;
   const extraEl = document.getElementById("extra-chunk-summary");
   if (extraEl) extraEl.textContent = text;
+  renderCheckpointMarkers();
+  if (curExtra === null && !freeMode) renderRoundChrome();
 }
 function openChunkCard(cp) {
   chunkActive = cp;
@@ -2790,18 +3326,26 @@ function openChunkCard(cp) {
   if (!card) return;
   const total = chunkCheckpoints().length;
   document.getElementById("chunk-card-count").textContent =
-    `区切り ${cp.i + 1} / ${total}`;
+    `止まりました・合図 ${cp.i + 1} / ${total}`;
   document.getElementById("chunk-card-prompt").textContent = cp.jp || "";
   document.getElementById("chunk-card-zh").textContent = cp.zh || "";
   document.getElementById("chunk-transcript").textContent = "";
   document.getElementById("chunk-rec-msg").textContent = "";
   document.getElementById("chunk-rec-time").textContent = "";
+  const live = document.getElementById("chunk-live");
+  if (live) live.textContent = "止まりました";
   const btn = document.getElementById("chunk-rec-btn");
-  btn.textContent = "● 録音を始める";
-  btn.classList.remove("recording");
+  btn.setAttribute("aria-pressed", "false");
+  btn.classList.remove("is-recording");
+  const label = btn.querySelector(".jl-rec-label");
+  if (label) label.textContent = "押して話す";
   card.hidden = false;
-  card.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  btn.focus({ preventScroll: true });
+  document.body.classList.add("chunk-open");
+  card.scrollIntoView({ block: "nearest", behavior:
+    matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  document.getElementById("chunk-card-title")?.focus({ preventScroll: true });
+  renderCheckpointMarkers();
+  if (curExtra === null && !freeMode) renderRoundChrome();
 }
 // スキップ／録音なしの次へも保存する。刷新後に同じ点で
 // もう一度止まらないように（skipped 印付きで chunkRetells に残す）。
@@ -2821,43 +3365,85 @@ function closeChunkCard(resume) {
   chunkActive = null;
   const card = document.getElementById("chunk-card");
   if (card) card.hidden = true;
+  document.body.classList.remove("chunk-open");
   renderChunkSummary();
   if (!resume || !cp || !ytPlayer || !ytReady) return;
-  if (cp.t >= segEnd - 0.3) { pbEnded = true; pbUpdate(); return; }
+  if (cp.t >= segEnd - 0.3) {
+    pbEnded = true;
+    if (curExtra === null && !freeMode && curRound === "speak") completeSpeakPass();
+    pbUpdate(); return;
+  }
   try { ytPlayer.playVideo(); } catch {}
   startPbTimer(); pbUpdate();
 }
+// 按住说话（HoldToTalk）：指针按下开始、松开停止；不足0.5秒不保存。
+// 桌面空格长按（≥250ms）录音、短按继续播放，见 bindChunkCard 的键盘处理。
+function bindHoldToTalk(btn, { onStart, onStop }) {
+  if (!btn) return;
+  let heldSince = 0, active = false;
+  const start = async (e) => {
+    if (active || btn.disabled) return;
+    e?.preventDefault?.();
+    active = true; heldSince = Date.now();
+    btn.setAttribute("aria-pressed", "true");
+    btn.classList.add("is-recording");
+    await onStart();
+    if (!active) await stop(); // 松开得比麦克风启动还快
+  };
+  const stop = async () => {
+    if (!active) return;
+    active = false;
+    const heldMs = Date.now() - heldSince;
+    btn.setAttribute("aria-pressed", "false");
+    btn.classList.remove("is-recording");
+    await onStop(heldMs);
+  };
+  btn.addEventListener("pointerdown", start);
+  btn.addEventListener("pointerup", stop);
+  btn.addEventListener("pointercancel", stop);
+  btn.addEventListener("pointerleave", (e) => { if (e.buttons) stop(); });
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  return { start, stop, get active() { return active; } };
+}
 function bindChunkCard() {
   renderChunkSummary();
-  const modeBtn = document.getElementById("chunk-mode-btn");
-  if (modeBtn) modeBtn.onclick = () => {
-    chunkModeOn = !chunkModeOn;
-    try { localStorage.setItem("jld-chunk-mode", chunkModeOn ? "1" : "0"); } catch {}
-    modeBtn.textContent = `2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}`;
-    modeBtn.setAttribute("aria-pressed", String(chunkModeOn));
-    if (!chunkModeOn && chunkActive && !chunkCapture) {
-      markChunkSkipped(chunkActive);
-      closeChunkCard(true);
-    }
-  };
   const recBtn = document.getElementById("chunk-rec-btn");
   const msg = document.getElementById("chunk-rec-msg");
   const timeEl = document.getElementById("chunk-rec-time");
-  if (recBtn) recBtn.onclick = async () => {
-    if (!chunkActive) return;
-    if (chunkCapture?.recording) {
-      recBtn.disabled = true;
+  const label = recBtn?.querySelector(".jl-rec-label");
+  const hold = bindHoldToTalk(recBtn, {
+    onStart: async () => {
+      if (!chunkActive || chunkCapture?.recording) return;
+      try {
+        chunkCapture = await startVoiceCapture({ maxSec: 60,
+          onTick: (sec) => { timeEl.textContent = fmtClock(sec); } });
+      } catch (err) { msg.textContent = err.message; return; }
+      if (label) label.textContent = "話してください";
+      msg.textContent = "録音しています。一文で言ってください。";
+    },
+    onStop: async (heldMs) => {
+      if (!chunkCapture?.recording) {
+        if (label) label.textContent = "押して話す";
+        return;
+      }
       const result = await chunkCapture.stop();
       chunkCapture = null;
-      recBtn.disabled = false;
-      recBtn.textContent = "● もう一度録音する";
-      recBtn.classList.remove("recording");
+      if (label) label.textContent = "もう一度押して話す";
+      if (heldMs < 500) {
+        // 0.5秒未満は保存しない（誤って触っただけの可能性が高い）
+        timeEl.textContent = "";
+        msg.textContent = "短すぎました。押したまま、一文で言ってください。";
+        return;
+      }
       timeEl.textContent = fmtClock(result.durationSec);
       document.getElementById("chunk-transcript").textContent =
         result.transcript ? `聞き取り：${result.transcript}` : "";
+      const hasSR = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
       msg.textContent = result.transcript
-        ? "言えました。「次へ」で続きを聞きます。"
-        : `${result.durationSec}秒言えました。「次へ」で続きを聞きます。`;
+        ? "言えました。「続きを聞く」で先へ進みます。"
+        : hasSR
+          ? `${result.durationSec}秒言えました。文字にできませんでした。「続きを聞く」で先へ進みます。`
+          : `${result.durationSec}秒言えました。「続きを聞く」で先へ進みます。`;
       const list = currentChunkList().filter((c) => c.i !== chunkActive.i);
       list.push({ i: chunkActive.i, durationSec: result.durationSec,
         transcript: result.transcript.slice(0, 400),
@@ -2866,22 +3452,24 @@ function bindChunkCard() {
       chunkDone.add(chunkActive.i);
       if (loggedIn) scheduleSave();
       renderChunkSummary();
-      return;
-    }
-    try {
-      chunkCapture = await startVoiceCapture({ maxSec: 60,
-        onTick: (sec) => { timeEl.textContent = fmtClock(sec); } });
-    } catch (err) { msg.textContent = err.message; return; }
-    recBtn.textContent = "■ 止める";
-    recBtn.classList.add("recording");
-    msg.textContent = "録音しています。一文で言ってください。";
-  };
-  const nextBtn = document.getElementById("chunk-next-btn");
-  if (nextBtn) nextBtn.onclick = () => {
+    },
+  });
+  const continueBtn = document.getElementById("chunk-next-btn");
+  const doContinue = () => {
     if (!chunkActive || chunkCapture?.recording) return;
-    // 録音済みなら保存済み。未録音の次へはスキップとして残す
     if (!chunkDone.has(chunkActive.i)) markChunkSkipped(chunkActive);
     closeChunkCard(true);
+  };
+  if (continueBtn) continueBtn.onclick = doContinue;
+  const replayBtn = document.getElementById("chunk-replay-btn");
+  if (replayBtn) replayBtn.onclick = () => {
+    if (!chunkActive || chunkCapture?.recording) return;
+    const t = Math.max(segStart, chunkActive.t - 15);
+    chunkActive = null;
+    document.getElementById("chunk-card").hidden = true;
+    beepedCheckpoints = new Set();
+    pbSeek(t, true);
+    startPbTimer();
   };
   const skipBtn = document.getElementById("chunk-skip-btn");
   if (skipBtn) skipBtn.onclick = () => {
@@ -2889,6 +3477,20 @@ function bindChunkCard() {
     markChunkSkipped(chunkActive);
     closeChunkCard(true);
   };
+  const skipTodayBtn = document.getElementById("chunk-skip-today-btn");
+  if (skipTodayBtn) skipTodayBtn.onclick = () => {
+    if (!chunkActive || chunkCapture?.recording || freeMode) return;
+    markChunkSkipped(chunkActive);
+    if (!current.progress.retellSkipped) {
+      current.progress.retellSkipped = true;
+      if (loggedIn) { scheduleSave(); setTimeout(loadStatsEntry, 900); }
+    }
+    showToast("今日はスキップとして記録しました。回数は記録に残ります。");
+    closeChunkCard(true);
+    renderRoundChrome();
+  };
+  chunkHold = hold; chunkContinue = doContinue;
+  bindChunkKeysOnce();
 }
 
 
@@ -2974,16 +3576,14 @@ function bindShadowBox() {
         renderShadowList(); applyShadowAutoChecks();
       }).catch(() => {});
   }
-  document.querySelectorAll("[data-shadow-line]").forEach((b) => {
-    b.onclick = () => {
-      const t = Number(b.dataset.t);
-      const next = Math.min(segEnd, Number(b.dataset.next) || t + 15);
-      if (!(next > t + 0.3)) return;
-      abA = t; abB = next; renderAB();
-      pbSeek(abA, true);
-      msg.textContent = "この文の区間です。聞いて、真似してください。";
-    };
-  });
+  renderShadowTargets();
+  const rateBtn = document.getElementById("shadow-rate-btn");
+  if (rateBtn) rateBtn.onclick = () => {
+    document.getElementById("pb-rate")?.click();
+    rateBtn.textContent = `速さ ${pbRate}×`;
+  };
+  const nextBtn = document.getElementById("shadow-next-btn");
+  if (nextBtn) nextBtn.onclick = () => moveShadowTarget(1);
   const startRec = async () => {
     const st = shadowRangeState(abA, abB);
     if (!st.ok) { renderShadowBox(); return; }
@@ -2995,18 +3595,23 @@ function bindShadowBox() {
     } catch (err) { msg.textContent = err.message; return; }
     shadowPending = { a: st.a, b: st.b };
     btn.disabled = false;
-    btn.textContent = "■ 止める";
-    btn.classList.add("recording");
+    const label = btn.querySelector(".jl-rec-label");
+    if (label) label.textContent = "真似してください";
     msg.textContent = "録音しています。原音のすぐ後ろで真似してください。";
   };
-  btn.onclick = async () => {
-    if (!shadowCapture?.recording) { await startRec(); return; }
-    btn.disabled = true;
+  const stopRec = async (heldMs) => {
+    if (!shadowCapture?.recording) return;
     const result = await shadowCapture.stop();
     shadowCapture = null;
     btn.disabled = false;
-    btn.textContent = "● この区間をシャドーイング";
-    btn.classList.remove("recording");
+    const label = btn.querySelector(".jl-rec-label");
+    if (label) label.textContent = "重ねて録音";
+    if (heldMs !== undefined && heldMs < 500) {
+      msg.textContent = "短すぎました。押したまま、真似してください。";
+      renderShadowBox();
+      return;
+    }
+    renderShadowWave(result.blob);
     timeEl.textContent = fmtClock(result.durationSec);
     const range = shadowPending || { a: Math.round(abA || segStart), b: abB };
     shadowPending = null;
@@ -3045,7 +3650,10 @@ function bindShadowBox() {
       msg.textContent = `保存できませんでした：${err.message}。録音はこの画面で聞けます。`;
     }
     renderShadowBox();
+    if (curExtra === null && !freeMode) renderRoundChrome();
   };
+  shadowHold = bindHoldToTalk(btn, { onStart: startRec, onStop: stopRec });
+  bindShadowKeysOnce();
   document.getElementById("shadow-compare-btn").onclick = () => {
     if (!shadowLast || !ytPlayer || !ytReady) return;
     try { audio.pause(); } catch {}
@@ -3058,11 +3666,12 @@ function bindShadowBox() {
     try { ytPlayer.seekTo(a, true); ytPlayer.playVideo(); } catch {}
     startPbTimer();
   };
-  document.getElementById("shadow-again-btn").onclick = async () => {
+  document.getElementById("shadow-again-btn").onclick = () => {
     if (!shadowLast || shadowCapture?.recording) return;
     abA = shadowLast.a; abB = shadowLast.b; renderAB();
     after.hidden = true;
-    await startRec();
+    msg.textContent = "録音ボタンを押したまま、もう一度真似してください。";
+    btn.focus({ preventScroll: true });
   };
 }
 
@@ -3298,11 +3907,90 @@ function bindFrameAnswers() {
 }
 
 function bindEpisodeEvents() {
-  const stepsEl = document.querySelector(".steps");
-  if (stepsEl) { stepsEl.onscroll = updateStepsFade; updateStepsFade(); }
-  document.querySelectorAll(".step-link").forEach((el) => {
-    el.onclick = () => goStep(Number(el.dataset.i), Number(el.dataset.i) >= curStep ? "next" : "prev");
+  document.querySelectorAll(".round-bar, .round-menu-item").forEach((el) => {
+    el.onclick = () => goRound(el.dataset.round);
   });
+  document.getElementById("round-back").onclick = () => goRound("start", "prev");
+  document.getElementById("start-btn").onclick = () => {
+    const st = roundState(current.progress, current.episode);
+    const target = st.round === "start" ? "listen" : st.round;
+    unlockedRounds.add(target);
+    if (goRound(target, "next") && target === "listen" && !st.done.listen)
+      replaySegment();
+    if (target === "speak") speakPassActive = true;
+  };
+  const chunkModeBtn = document.getElementById("chunk-mode-btn");
+  if (chunkModeBtn) chunkModeBtn.onclick = () => {
+    chunkModeOn = !chunkModeOn;
+    try { localStorage.setItem("jld-chunk-mode", chunkModeOn ? "1" : "0"); } catch {}
+    chunkModeBtn.setAttribute("aria-checked", String(chunkModeOn));
+    if (!chunkModeOn && chunkActive && !chunkCapture) {
+      markChunkSkipped(chunkActive);
+      closeChunkCard(true);
+    }
+  };
+  const beepBtn = document.getElementById("beep-btn");
+  if (beepBtn) beepBtn.onclick = () => {
+    beepOn = !beepOn;
+    try { localStorage.setItem("jld-beep", beepOn ? "1" : "0"); } catch {}
+    beepBtn.setAttribute("aria-checked", String(beepOn));
+    if (beepOn) playCheckpointBeep();
+  };
+  document.getElementById("listen-play-btn").onclick = () => {
+    listenPassActive = true;
+    clearAB(); pbSeek(segStart, true);
+  };
+  document.getElementById("listen-next-btn").onclick = () => {
+    unlockedRounds.add("speak");
+    if (goRound("speak", "next")) {
+      speakPassActive = true;
+      chunkDone = new Set((current.progress.chunkRetells || []).map((c) => c.i));
+      clearAB(); pbSeek(segStart, true);
+    }
+  };
+  document.getElementById("speak-play-btn").onclick = () => {
+    speakPassActive = true;
+    // もう一度やるときは合図を再び止める。記録は新しい録音で上書きされる。
+    if (roundState(current.progress, current.episode).done.speak)
+      chunkDone = new Set();
+    clearAB(); pbSeek(segStart, true);
+  };
+  document.getElementById("speak-next-btn").onclick = () => {
+    const st = roundState(current.progress, current.episode);
+    if (!st.gate) {
+      showToast("先に声に出してください。合図で一文言うか、全体を言うか、今日はスキップしてください。");
+      return;
+    }
+    unlockedRounds.add("shadow");
+    goRound("shadow", "next");
+  };
+  document.getElementById("shadow-next-btn").onclick = () => {
+    unlockedRounds.add("check");
+    goRound("check", "next");
+  };
+  document.getElementById("check-next-btn").onclick = () => {
+    unlockedRounds.add("result");
+    goRound("result", "next");
+  };
+  document.querySelectorAll("[data-finish-today]").forEach((b) => {
+    b.onclick = () => {
+      const st = roundState(current.progress, current.episode);
+      if (!st.minimumDone) {
+        showToast("①と②が終われば、今日は完了です。先に声に出してください。");
+        return;
+      }
+      collectProgress();
+      current.progress.status = deriveStatus(current.progress);
+      scheduleSave();
+      setTimeout(loadStatsEntry, 900);
+      unlockedRounds.add("result");
+      goRound("result", "next");
+    };
+  });
+  document.getElementById("side-memo-open").onclick = () => {
+    showMemoFloat();
+    setMemoCollapsed(false, { focus: true });
+  };
   document.querySelectorAll("#questions input[type=radio]").forEach((radio) => {
     radio.onchange = () => {
       const qi = Number(radio.name.slice(1));
@@ -3311,10 +3999,21 @@ function bindEpisodeEvents() {
       else scheduleSave();
     };
   });
-  document.getElementById("check-answers").onclick = () => markAnswers();
+  document.getElementById("check-answers").onclick = () => {
+    markAnswers();
+    const next = document.getElementById("check-next-btn");
+    if (next) next.hidden = false;
+    renderRoundChrome();
+  };
   ["blind-1", "blind-2", "blind-3"].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.onchange = () => { collectProgress(); scheduleSave(); };
+    if (el) el.onchange = () => {
+      collectProgress(); scheduleSave(); renderRoundChrome();
+      if (id === "blind-1" && el.checked) {
+        const rate = document.getElementById("self-rate-card");
+        if (rate) rate.hidden = false;
+      }
+    };
   });
   bindChunkCard();
   bindShadowBox();
@@ -3327,6 +4026,8 @@ function bindEpisodeEvents() {
         x.classList.toggle("on", x === b);
         x.setAttribute("aria-pressed", String(x === b));
       });
+      const next = document.getElementById("listen-next-btn");
+      if (next) next.disabled = false;
       scheduleSave();
       setTimeout(loadStatsEntry, 900); // 保存が終わってから線を引き直す
     };
@@ -3404,7 +4105,7 @@ async function loadReviewEntry() {
     slot.innerHTML = "";
     return;
   }
-  document.getElementById("review-entry-btn").onclick = () => showView("review");
+  document.getElementById("review-entry-btn").onclick = () => showView("practice");
 }
 
 function collectRevDrafts() {
@@ -3417,28 +4118,77 @@ function collectRevDrafts() {
   });
 }
 
-async function renderReviews() {
+// 練習ページ（issue #10）：今日の復習・もう一段・前の回の自由練習を1か所に。
+async function renderPractice() {
   app.innerHTML = skeletonSheet(3);
-  let data;
+  let data, episodes = [], latest = null;
   try {
-    data = await api(`/api/reviews?today=${todayStr()}`);
+    [data, { episodes }, latest] = await Promise.all([
+      api(`/api/reviews?today=${todayStr()}`),
+      api("/api/episodes").catch(() => ({ episodes: [] })),
+      api("/api/episodes/latest").catch(() => null),
+    ]);
   } catch (err) {
     app.innerHTML = errorState(err, "rev-retry");
-    bindEmptyActions(renderReviews);
+    bindEmptyActions(renderPractice);
     return;
   }
   loggedIn = data.loggedIn;
-  revState = { data, activeKey: data.due.length ? reviewKey(data.due[0]) : null,
+  revState = { data, episodes, latest,
+    activeKey: data.due.length ? reviewKey(data.due[0]) : null,
     drafts: new Map(data.due.map((d) => [reviewKey(d), [...(d.sentences || [])]])) };
   drawReviews();
+}
+function practiceHeadHtml() {
+  return `<h2>練習</h2>
+    <p class="lede rev-lede">もっと練習したいときは、ここから選んでください。今日の記録は変わりません。</p>
+    <h3 class="section-title">今日の復習</h3>`;
+}
+function practiceTailHtml() {
+  const episodes = revState?.episodes || [];
+  const old = episodes.filter((e) => freeEntryVisible(e.date, todayStr()));
+  const latest = revState?.latest;
+  const extras = latest ? pickExtraSegments(latest.episode) : [];
+  const extraReady = latest && deriveStatus(latest.progress) === "done" && extras.length;
+  return `
+    <h3 class="section-title">もう一段</h3>
+    ${extraReady ? extras.map((seg, i) => `
+      <button type="button" class="jl-btn jl-btn--primary jl-btn--lg extra-entry-btn"
+        data-practice-extra="${i}">もう一段 聞く${seg.label ? `：${esc(seg.label)}` : ""}</button>`).join("")
+      : `<p class="hint">${extras.length
+          ? "今日の①と②が終わると開きます。"
+          : "今日の回には、もう一段がありません。"}</p>`}
+    <h3 class="section-title">前の回をもう一度</h3>
+    ${old.length ? old.map((e) => `
+      <div class="history-item jl-card jl-card--sm">
+        <p class="meta">第${e.issueNo}回・${fmtDate(e.date)}・${esc(e.channel)} · ${STATUS_LABEL[e.status] || ""}</p>
+        <p class="jp"><b>${esc(e.title)}</b></p>
+        <div class="practice-mode-row">
+          <button type="button" class="jl-btn jl-btn--secondary" data-practice-free="${e.date}" data-free-mode="retell">聞いて言う</button>
+          <button type="button" class="jl-btn jl-btn--secondary" data-practice-free="${e.date}" data-free-mode="shadow">真似する</button>
+        </div>
+      </div>`).join("")
+      : `<p class="hint">前の回はまだありません。</p>`}`;
+}
+function bindPracticeTail() {
+  app.querySelectorAll("[data-practice-free]").forEach((b) => {
+    b.onclick = () => showView("free",
+      { date: b.dataset.practiceFree, mode: b.dataset.freeMode, from: "practice" });
+  });
+  app.querySelectorAll("[data-practice-extra]").forEach((b) => {
+    b.onclick = () => {
+      pendingExtraIndex = Number(b.dataset.practiceExtra);
+      showView("today");
+    };
+  });
 }
 
 function drawReviews() {
   const { data } = revState;
   if (!data.due.length) {
     try { ytPlayer?.pauseVideo?.(); } catch {}
-    playerbar.hidden = true;
-    app.innerHTML = `<div class="sheet view-in"><h2>復習</h2>
+    setPlayerbarVisible(false);
+    app.innerHTML = `<div class="sheet view-in">${practiceHeadHtml()}
       ${emptyState("復", "今日の復習はありません",
         data.nextDueDate ? `次は${fmtDate(data.nextDueDate)}です。その日に、フレームと原音が戻ってきます。`
           : "練習が終わると、3日後と7日後にここへ戻ってきます。",
@@ -3455,7 +4205,7 @@ function drawReviews() {
   revState.activeKey = reviewKey(active);
   app.innerHTML = `
   <div class="sheet view-in">
-    <h2>復習</h2>
+    ${practiceHeadHtml()}
     <p class="lede rev-lede">フレームを見て、自分の文を1つ言ってください。</p>
     ${loggedIn ? "" : `<p class="caption-note">今は見るだけです。ログインすると、終わった記録と自分の文が保存されます。<button type="button" class="jl-btn jl-btn--ghost" data-go-login>ログイン</button></p>`}
     <p class="meta rev-now">今の音声：第${active.issueNo}回 ${esc(active.title)}・区間 ${esc(active.segmentLabel)}。下のプレーヤーで聞いてください。</p>
@@ -3504,8 +4254,10 @@ function drawReviews() {
     </section>`;
     }).join("")}
     ${data.nextDueDate ? `<p class="hint">次の復習は${fmtDate(data.nextDueDate)}です。</p>` : ""}
+    ${practiceTailHtml()}
   </div>`;
   bindEmptyActions(null);
+  bindPracticeTail();
   setupPlayer(active);
   app.querySelectorAll(".rev-tstamp").forEach((btn) => {
     btn.onclick = () => {
@@ -3645,7 +4397,9 @@ async function renderCalendar(monthArg, inRecords = false) {
       <tr>${cells}</tr>
     </table>
     <div id="cal-detail"><p class="hint">日を押すと詳しく見られます。未来の日は、毎朝6時に新しい回が届きます。</p></div>
+    ${inRecords ? recordsFooterHtml() : ""}
   </div>`;
+  loadRecordsCurves();
 
   document.getElementById("cal-prev").onclick = () => renderCalendar(fmt(prev), inRecords);
   bindRecordsNav();
@@ -3717,8 +4471,10 @@ async function renderHistory(inRecords = false) {
         <button type="button" class="jl-btn jl-btn--secondary free-entry-btn" data-free-date="${e.date}">もう一度練習</button>
         <span class="hint">自由練習です。その回の記録は変わりません。</span>` : ""}
       </div>`).join("")}
+    ${inRecords ? recordsFooterHtml() : ""}
   </div>`;
   bindRecordsNav();
+  loadRecordsCurves();
   app.querySelectorAll(".open-episode").forEach((btn) => {
     btn.onclick = () => showView("today", btn.dataset.date);
   });
@@ -3790,8 +4546,10 @@ async function renderWords(inRecords = false) {
         </div>`;
       }).join("")}`
       : `<div class="empty-inline jl-card jl-card--sm"><span>まだ記録がありません。自分の文をAIにチェックしてもらうと、間違いがここに残ります。</span><button type="button" data-go-today>今日の練習へ</button></div>`}
+    ${inRecords ? recordsFooterHtml() : ""}
   </div>`;
   bindRecordsNav();
+  loadRecordsCurves();
   app.querySelectorAll(".delete-word").forEach((btn) => {
     btn.onclick = () => deleteWordWithUndo(btn, Number(btn.dataset.id), null);
   });
@@ -3827,7 +4585,7 @@ async function renderWords(inRecords = false) {
     else if (acc <= -8) setFolded(false);
   }, { passive: true });
   // 栏内有键盘焦点时不收缩；点收缩中的 Tab 也恢复
-  [document.querySelector(".jl-tabbar"), bottombar].forEach((bar) => {
+  [document.querySelector(".jl-tabbar")].forEach((bar) => {
     if (!bar) return;
     bar.addEventListener("focusin", () => setFolded(false));
     bar.addEventListener("pointerdown", () => setFolded(false));
@@ -4423,14 +5181,12 @@ function ctxAction(kind) {
   else ctxAsk(kind);
 }
 
-// ---- Onboarding：初めての人へ、6枚だけ。スキップ可、使い方ボタンで再表示 ----
+// ---- Onboarding：初めての人へ、4枚だけ。スキップ可、AIパネルと記録から再表示 ----
 const ONBOARD_STEPS = [
-  { title: "毎日1回、20分まで", body: "毎朝6時に新しい回が届きます。5つのステップを順番に進みます。", zh: "每天一期，五步走完，20分钟封顶。" },
-  { title: "01 字幕なしで3回聞く", body: "1回目は止めない。2回目はカードの合図。3回目は止まったところだけ。", zh: "盲听三遍：大意、焦点卡、查漏。不逐句听写。" },
-  { title: "02 自分の言葉で言う", body: "問題の前に、声に出して言います。15秒以上録音するか、区切り復述を1つすると完了にできます。", zh: "先复述后做题。录音满15秒、或做一个分段复述，就算过关；也可跳过但记次数。" },
-  { title: "03 フレーム、04 問題", body: "文の形を持って帰ります。問題は、自分で言ったことを確かめるためです。", zh: "句型框架带走；题目只是检验，不是训练。" },
-  { title: "05 真似とメモ", body: "大切な文だけ真似します。聞こえなかった言葉はメモ窓に書きます。書く間、音声は止まります。", zh: "跟读关键句；边听边记在悬浮便签，打字自动暂停。" },
-  { title: "AIと記録", body: "書いた文と録音はAIにチェックしてもらえます。間違いと連続日数は記録に残ります。", zh: "造句和录音可提交AI批改，错题和连续天数都在记录卡。" },
+  { title: "毎日1回、①②で完了です", body: "毎朝6時に新しい回が届きます。①聞く、②聞いて言う、③真似する、確かめる、の順です。①と②が終われば今日は完了です。", zh: "每天一期：听、边听边说、跟读、检验。做完①②就算今天完成。" },
+  { title: "① 聞く、② 聞いて言う", body: "1回目は止めないで聞きます。2回目は合図で自動で止まります。ボタンを押している間、一文で言ってください。", zh: "第一遍不停；第二遍在信号处自动暂停，按住按钮用一句话复述。" },
+  { title: "③ 真似する、確かめる", body: "止まった文だけ真似します。問題とフレームの口頭回答で確かめます。文字起こしは結果で見られます。", zh: "只跟读卡住的句子；题目和句型口头回答在检验段，逐字稿在结果页。" },
+  { title: "もっと練習したいとき", body: "「練習」に復習、もう一段、前の回の練習があります。メモは書く間、音声が止まります。AIにも聞けます。", zh: "想多练去「練習」：复习、加练段、旧期重练。边听边记打字自动暂停。" },
 ];
 let onboardIdx = 0;
 function onboardRender() {

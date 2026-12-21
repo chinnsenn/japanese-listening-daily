@@ -2,7 +2,7 @@
 
 一个简单的非静态网页应用：Cloudflare Workers + D1，已部署上线。域名 `listening.chinnsenn.com` 公开能看练习，任何人经 Cloudflare Access 邮箱登录后都能写自己的记录（按邮箱区分，互不可见），每日自动任务用管理员密钥写新一期。第 1 期已上线。
 
-导航只有三个：今日の練習、復習、記録（カレンダー／これまでの回／聞き取れなかった言葉是「記録」页的三个子页签，2026-12-20 合并）。
+导航只有三个：今日、練習、記録（issue #10，2026-12-21）。「練習」集中今日到期复习、もう一段与旧期自由练习（每期可选「聞いて言う」「真似する」）；「記録」含两条曲线与カレンダー／これまでの回／聞き取れなかった言葉三个子页签。顶栏右侧保留「AIに聞く」、连续天数与主题切换；「使い方」在 AI 面板与記録页底部，不再常驻。
 
 界面（设计规范 issue #11，2026-12-21 落地）：
 
@@ -17,7 +17,7 @@
 
 Token 与控件：颜色、字号、间距、圆角、阴影、控件高度、层级、动效全部收在 `public/tokens.css`（浅/深两套主题，`<html data-theme="dark">` 切换；字号层级 `.display/.title/.body/.caption/.label/.numeral/.transcript/.scaffold-zh` 也在该文件）。`public/components.css` 是 16 个基础控件（`jl-` 前缀：Button、IconButton、RecordButton、TextField、Switch、Segmented、Chip、Tag、Card、RoundProgress、ScoreChart、PlayerControls、SubtitleLine、Navigation、Toast、Dialog/BottomSheet/States），含全部变体与默认/悬停（`@media (hover:hover)`）/按下/聚焦（`:focus-visible` + `--focus-ring`）/禁用/加载/错误状态，桌面与手机（<720px）尺寸按规范表。`public/styles.css` 只剩页面布局与页面专属样式。**颜色只来自 tokens.css**：styles.css 与 components.css 不写裸十六进制/`rgb(`（白名单只有 `#fff` 开关/轨道滑块），静态测试钉住（INVARIANTS 第 26 条）。控件页 `public/ui.html` 静态列全部控件的变体与状态（`.is-hover/.is-active/.is-focus` 模拟状态、顶部浅/深切换、noindex、不进导航），直接访问 `/ui.html` 核对。对比度：正文/次要文字/按钮/标签文字 ≥4.5:1，控件边框（`--line-strong`）/聚焦环/图标 ≥3:1；`--good` 浅色 #007a29，不用 #8e8e93 作文字。`index.html` 按 tokens→components→styles 顺序带同一 `?v=` 加载，三者 `_headers` immutable 长缓存。
 
-流程不变：今日练习是五步专注流程：01 字幕なしで3回聞く → 02 自分の言葉で言う（录音关卡）→ 03 文のフレーム（造句产出只在此处，AI 批改）→ 04 構造の問題（逐字稿入口在此步之后，统一防剧透）→ 05 シャドーイングとメモ（逐词卡片队列），第 5 步后折叠「詳しい解説」。渐进披露：每步默认只露当前任务，说明折叠进「やり方」；首次 Onboarding 6 枚可跳过、顶栏「使い方」可重看。完成自动判定为最小完成（issue #7：盲听≥1＋开口关卡，关卡＝整段复述录音≥15秒、分段复述做一个、或「今日はスキップ」任一；题目与跟读是加分项不是完成条件；旧已完成且过关卡的保留），无手动状态。记录卡练习中隐藏、完成整期后才出现；分数拆两条曲线：「聞き取り」（实线）= 第1遍自评50%+结构题50%，「アウトプット」（虚线）= 整段复述30%+分段复述20%+跟读15%+句型口头回答15%+AI批改20%（回答与 AI 每错一处扣20分，缺项按剩余权重折算，全部缺失为 null）。手机端步进按钮并入播放条一行，底部 dock 隐藏。中文脚手架保留在题目 explanation、框架 meaning、精读中文意思、whyText、applyText。
+流程（issue #10 按「边听边说」重建）：今日练习按听的轮次分四段——①聞く（播完 5 档理解自评）→ ②聞いて言う（复述点自动暂停、提示音、按住说话录音、続きを聞く；整段复述折叠保留）→ ③真似する（自动选 ≤2 句、文字默认折叠、原音/自分波形对比、AB 次数与速度）→ 確かめる（结构题 + 句型造句与口头回答同屏；答完在結果才注入逐字稿与「詳しい解説」，此前 DOM 里也没有逐字稿文本）。**①②做完即今日完成**（最小完成 issue #7：盲听≥1＋开口关卡，关卡＝整段复述录音≥15秒、分段复述做一个、或「今日はスキップ」任一；③与確かめる是加分项，界面明示；旧已完成且过关卡的保留），完成显示绿色横条与连续天数、不弹窗，无手动状态。想多练的固定去处：結果页「もう一段 聞く」为主要下一步（播放从加练起点、iframe 不重建），「練習」页集中复习/もう一段/旧期自由练习。結果页两分数卡（本期+上期）+ 最近 5 期两条曲线：「聞き取り」（实线）= 第1遍自评50%+结构题50%，「アウトプット」（虚线）= 整段复述30%+分段复述20%+跟读15%+句型口头回答15%+AI批改20%（回答与 AI 每错一处扣20分，缺项按剩余权重折算，全部缺失为 null）。取消底部步进条，下一步按钮在每个状态卡片里；可点四段进度条回前一段，不能跳到未做段。布局三断点：≥1100px 三栏（左 340px 播放器卡含复述点标记、中间当前任务 ≤720px、右 300px 侧栏：聞く合図/言ったこと/Memo/真似する文；開始/結果两栏）；720–1099px 两栏、播放器顶部横条吸顶、侧栏折到下方；<720px 单栏（返回+四段进度细条、录音大键与两大按钮在拇指区、最底部迷你播放条带复述点与「✎ メモ」、练习中隐藏底部 Tab、Memo 改底部抽屉、打字自动暂停不变）。按住说话：指针按下录音松开停止（桌面 ②长按空格、③长按 R；②暂停卡空格短按=続きを聞く），松开后显示转写或「文字にできませんでした」，不支持 SpeechRecognition 只显示时长；提示音为 WebAudio 短音（到复述点前约 0.3 秒、设置可关、不加资源文件）。③自动选句纯函数 `pickShadowTargets`：优先 ②录音短于 4 秒或「今回は言わない」点附近的句，其次 Memo 记词时间点附近，最多 2 句。状态机纯函数 `roundState`/`canEnter` 由旧 progress 字段映射（不改数据表/评分/完成规则），旧期打开已完成段显示完成。渐进披露：每段说明折叠进「やり方」；首次 Onboarding 4 枚可跳过。中文脚手架保留在题目 explanation、框架 meaning、精读中文意思、whyText、applyText。
 
 ## 架构
 
@@ -34,7 +34,7 @@ Token 与控件：颜色、字号、间距、圆角、阴影、控件高度、�
 - `scripts/generate-assets.mjs` — 重新生成 `src/assets.generated.js`（只内嵌 PNG 图标的 base64：GitHub 快照推送是纯 UTF-8，CI 里没有 PNG 文件）。文本资源由 Workers Static Assets 绑定直接供，不再内嵌进 Worker（2026-12-20 瘦身，bundle 内嵌部分 248KB→59KB）。改图标后跑 `npm run assets`，不要手改生成文件。
 - `public/_headers` — 静态资源缓存：`app.js`/`tokens.css`/`components.css`/`styles.css` 带 `?v=NN` 版本号、immutable 长缓存；**发版改前端必须 bump index.html 里的 `?v=`**，否则浏览器拿旧缓存。
 - `INVARIANTS.md` — 隐含不变量清单，哪些已被测试钉住、哪些没有。
-- 播放器（2026-12-20）：YouTube iframe 常驻底部播放条内（index.html 静态 `#player`），默认裁切隐藏（200×113、opacity 0 + clip-path，不用 display:none 以免浏览器暂停），「動画を表示」只切 CSS class 展开、绝不重建 iframe；第 1 步是主播放 hero 卡（大播放钮+进度，与播放条同步），五步与复习共用同一播放条。
+- 播放器（2026-12-20）：YouTube iframe 常驻底部播放条内（index.html 静态 `#player`），默认裁切隐藏（200×113、opacity 0 + clip-path，不用 display:none 以免浏览器暂停），「動画を表示」只切 CSS class 展开、绝不重建 iframe；四段与复习/自由练习共用同一播放器（桌面左栏卡、平板顶部横条、手机底部迷你条，同一 DOM 节点不搬动）。
 - `seed.sql` — 第 1 期种子数据和初始进度。
 - `test/worker.test.mjs` — Node 测试，mock D1 验证路由和鉴权。
 - `wrangler.toml` — Worker、静态资源、D1 binding 和 custom domain 配置。
@@ -90,7 +90,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `POST /api/free-sessions/:date` — 记录一次自由练习（登录后）：body `{mode: listen|retell|shadow, durationSec}`（时长夹 0–3600 秒，非法 mode 400、期不存在 404、未登录 401），返回 session 与本周次数。只写 `free_sessions`，不碰 progress。`GET /api/free-sessions?from=&to=` 查本人记录（from/to 为记录日的 JST 日期，可选，格式不对 400；最多 200 条，含 episode date）。`/api/stats` 附带 `freeWeekly`（最近 4 个 7 天桶，以 today 为终点、JST 日期，旧→新）与 `freeThisWeek`（最后一桶）；连续天数只看 progress 活动日期，自由练习不计。
 - `PUT /api/progress/:date` — 保存作答、得分、盲听、跟读、没听懂的词、状态、备注。`chunkRetells`（第 2 遍小复述，最多 4 条 `{i,durationSec,transcript,at}`，单条转写 ≤400 字，只存转写和时长不存音频）只在本人的 progress 里返回，公开详情、他人账号、`/api/stats` 永不带；省略该字段时保留已有值。`extraProgress`（もう一段加练进度，最多 2 条 `{i,blindDone,chunkRetells,doneAt}`，blindDone 夹 0–2）同样只在本人的 progress 里返回、省略保留；完成加练不改变主片段完成判定与点数，连续天数按 progress 活动日期算（含只有加练活动）。
 - `GET /api/uncertain-words` — 没听懂的词汇总（两类）。
-- `POST /api/uncertain-words` — body `{ "date", "heardText", "context", "atSec" }`。边听边记：入口是练习页常驻的浮动 Memo 窗（macOS 便签式，可拖动并记住位置与开闭；桌面默认展开、可最小化，手机默认收成带已记数量的药丸、点开输入、保存后自动收起；层级低于 AI 面板与右键菜单），开始打字自动暂停播放，回车保存成功或 Esc 取消后若暂停前在播则自动恢复（保存失败保持暂停可重试，手动播放操作取消恢复预约），`atSec` 为开始打字时冻结的播放位置自动回退 6 秒（反应+打字延迟，钳制不早于片段起点；点播从回退点播约 8 秒覆盖该词，界面显示回退后时间）；同词重复记合并到已有条目（补位置/上下文，不重复计数）。记下的词同步出现在第 5 步同一列表，带时间戳按钮可点播回听那一处；与止まった言葉（missedWordsText）合并去重显示。右键菜单「加入」走同一通道并带当前时间。migration `010-uncertain-at-sec.sql` 须先手动执行到远程 D1 再推代码。
+- `POST /api/uncertain-words` — body `{ "date", "heardText", "context", "atSec" }`。边听边记：入口是练习页常驻的浮动 Memo 窗（macOS 便签式，可拖动并记住位置与开闭；桌面默认展开、可最小化，手机从迷你播放条「✎ メモ」打开底部抽屉；层级低于 AI 面板与右键菜单），开始打字自动暂停播放，回车保存成功或 Esc 取消后若暂停前在播则自动恢复（保存失败保持暂停可重试，手动播放操作取消恢复预约），`atSec` 为开始打字时冻结的播放位置自动回退 6 秒（反应+打字延迟，钳制不早于片段起点；点播从回退点播约 8 秒覆盖该词，界面显示回退后时间）；同词重复记合并到已有条目（补位置/上下文，不重复计数）。记下的词同步出现在結果页同一列表，带时间戳按钮可点播回听那一处；与止まった言葉（missedWordsText）合并去重显示。右键菜单「加入」走同一通道并带当前时间。migration `010-uncertain-at-sec.sql` 须先手动执行到远程 D1 再推代码。
 - `PATCH /api/uncertain-words/:id` — 编辑自己的条目（heardText/context/atSec）；改词本身会清掉已写讲解、状态回待讲解；改成已有词返回 409。第 5 步每条有 AIに聞く（带词与时间问 AI 讲解）/直す/消す。
 - `DELETE /api/uncertain-words/:id`
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。

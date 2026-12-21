@@ -1898,18 +1898,20 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=59/);
+  assert.match(html, /app.js\?v=60/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
-  assert.ok((js.match(/howHtml\(/g) || []).length >= 6, "each step folds its instructions");
-  // Things骨架+Duolingo激励：連続日数常駐・ステップ点・完了フィードバック
+  assert.ok((js.match(/howHtml\(/g) || []).length >= 4, "instructions fold away");
+  // issue #10: onboarding is 4 cards for the new 4-round flow
+  const onboard = js.split("const ONBOARD_STEPS = [")[1].split("];")[0];
+  assert.equal((onboard.match(/title:/g) || []).length, 4);
   assert.match(js, /streak-chip/);
-  assert.match(js, /ep-progress/); assert.doesNotMatch(js, /hero-play|step-dots/);
+  assert.match(js, /round-bars/); assert.doesNotMatch(js, /hero-play|step-dots/);
   assert.match(js, /celebrate/);
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.streak-chip\{/);
-  assert.match(css, /\.step-link\.done \.no::after/);
+  assert.match(css, /\.round-menu-item\.done/);
 });
 
 test("step5 queue: context lines owner-only, status mark per-user", async () => {
@@ -1959,28 +1961,35 @@ test("step5 queue: context lines owner-only, status mark per-user", async () => 
   assert.equal((await res.json()).uncertainWords[0].status, "已讲解");
 });
 
-test("structure: nav 3, transcript after step4, one production place, stats after done", () => {
+test("structure: nav today/practice/records, transcript only on result (issue #10)", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  // 1. Nav is today/review/records in both bars.
+  // Nav is today/practice/records in both bars; no bottom step dock.
   assert.equal((html.match(/data-view=/g) || []).length, 6);
-  assert.match(html, /data-view="records"/);
-  assert.doesNotMatch(html, /data-view="(calendar|history|words)"/);
+  assert.match(html, /data-view="practice"/);
+  assert.doesNotMatch(html, /data-view="(review|calendar|history|words)"/);
+  assert.doesNotMatch(html, /id="bottombar"|id="prev-btn"|id="next-btn"/);
   assert.match(js, /recordsNavHtml/);
-  // 4. Transcript block renders in step 4 panel, not step 1.
-  const step1 = js.split('data-step="0"')[1].split('data-step="1"')[0];
-  const step4 = js.split('data-step="3"')[1].split('data-step="4"')[0];
-  assert.doesNotMatch(step1, /transcriptBlock/);
-  assert.match(step4, /transcriptBlock/);
-  // 3. Apply-sentence production merged into step 3 frames.
-  assert.doesNotMatch(js, /apply-sentence|ai-check-apply/);
-  // 2. Stats card hidden until done; 5. no manual status buttons.
+  assert.match(js, /async function renderPractice\(\)/);
+  // Transcript/study material is injected only when entering result:
+  // the episode template itself carries empty slots, never the text.
+  const template = js.split('data-round="result"')[1].split('data-round="start"')[0];
+  assert.doesNotMatch(template, /transcriptBlockHtml|studyHtml\(ep\)/);
+  assert.match(template, /id="result-transcript"/);
+  const inject = js.split("function injectResultMaterial()")[1].split("\nasync function loadResultExtras")[0];
+  assert.match(inject, /transcriptBlockHtml\(current\.episode\)/);
+  assert.match(inject, /studyHtml\(current\.episode\)/);
+  const checkPanel = js.split('data-round="check"')[1].split('data-round="result"')[0];
+  assert.doesNotMatch(checkPanel, /transcript|詳しい解説/);
+  // Stats card hidden until done; no manual status buttons.
   assert.match(js, /slot\.hidden = !done/);
   assert.doesNotMatch(js, /data-status/);
-  // 7. Mobile step buttons merge into playerbar, dock hidden.
-  assert.match(js, /mergeStepButtons/);
-  assert.match(css, /body.view-today .jl-step-btn/);
+  // Mobile: practice hides the tab bar; memo opens as a bottom sheet.
+  assert.match(css, /body\.practicing \.jl-tabbar\{display:none\}/);
+  assert.match(css, /@media \(max-width:719px\)/);
+  assert.match(html, /id="pb-memo-btn"/);
+  assert.match(html, /id="pb-checkpoints"/);
 });
 
 test("deriveStatus + computeDayScore pure logic", () => {
@@ -2285,8 +2294,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=59/);
-  assert.match(html, /styles\.css\?v=59/);
+  assert.match(html, /app\.js\?v=60/);
+  assert.match(html, /styles\.css\?v=60/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2552,8 +2561,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=59/);
-  assert.match(html, /styles\.css\?v=59/);
+  assert.match(html, /app\.js\?v=60/);
+  assert.match(html, /styles\.css\?v=60/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2748,7 +2757,7 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
   // shared step-1 components, no questions on the free page
   assert.ok(js.includes("function chunkCardHtml()") &&
     js.includes("function shadowBoxHtml(ep)"));
-  const freeBody = js.split("async function renderFree(date)")[1]
+  const freeBody = js.split("async function renderFree(arg)")[1]
     .split("\nconst FREE_MODE_HINTS")[0];
   assert.ok(freeBody.includes("chunkCardHtml()") &&
     freeBody.includes("shadowBoxHtml(ep)") &&
@@ -2758,8 +2767,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=59/);
-  assert.match(html, /styles\.css\?v=59/);
+  assert.match(html, /app\.js\?v=60/);
+  assert.match(html, /styles\.css\?v=60/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -3145,6 +3154,128 @@ test("learner summary: admin-only, owner-only, windowed, no transcripts (issue #
     "?days=7&email=friend@example.com")).json();
   assert.equal(spoofed.episodes.at(-1).firstListenPct, 80);
   assert.ok(!spoofed.missedWords.some((w) => w.word === "フレンドの言葉"));
+});
+
+// ---- issue #10: UI/UX redesign (4 rounds, practice page, hold-to-talk) ----
+test("pure: roundState maps old progress to rounds (>=10 combos)", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { roundState, canEnter, pickShadowTargets } = new Function(
+    `${block}; return { roundState, canEnter, pickShadowTargets };`)();
+  const ep = { retellCheckpoints: [{ t: 10 }, { t: 40 }, { t: 70 }],
+    questions: [1, 2, 3, 4] };
+  const cases = [
+    [{}, "start", false],
+    [{ blindDone: 0, firstListenPct: 50 }, "listen", false],
+    [{ blindDone: 1 }, "speak", false],
+    [{ blindDone: 1, firstListenPct: 50 }, "speak", false],
+    // one chunk = gate passed = minimum done, but speak round not finished
+    [{ blindDone: 1, chunkRetells: [{ i: 0, durationSec: 5 }] }, "speak", true],
+    [{ blindDone: 2, chunkRetells: [{ i: 0 }, { i: 1 }, { i: 2 }] }, "shadow", true],
+    [{ blindDone: 1, retellDone: true }, "shadow", true],
+    [{ blindDone: 1, retellSkipped: true }, "shadow", true],
+    [{ blindDone: 2, chunkRetells: [{ i: 0, skipped: true }, { i: 1, skipped: true }, { i: 2, skipped: true }] }, "shadow", false],
+    [{ blindDone: 3, retellDone: true }, "check", true],
+    [{ blindDone: 2, retellDone: true, shadowing: [true] }, "check", true],
+    [{ blindDone: 3, retellDone: true, score: 3 }, "result", true],
+    [{ blindDone: 3, retellDone: true, answers: [0, 1, 2, 3] }, "result", true],
+    // old fully-done episode lands on result, segments stay done
+    [{ blindDone: 3, retellDone: true, shadowing: [true, true], score: 4,
+       firstListenPct: 70 }, "result", true],
+  ];
+  for (const [progress, round, minimumDone] of cases) {
+    const st = roundState(progress, ep);
+    assert.equal(st.round, round, JSON.stringify(progress));
+    assert.equal(st.minimumDone, minimumDone, JSON.stringify(progress));
+  }
+  const old = roundState(cases.at(-1)[0], ep);
+  assert.deepEqual(old.done, { listen: true, speak: true, shadow: true, check: true });
+  // canEnter: no jumping ahead to an undone round
+  assert.equal(canEnter("speak", {}, ep), false);
+  assert.equal(canEnter("speak", { blindDone: 1 }, ep), true);
+  assert.equal(canEnter("shadow", { blindDone: 1 }, ep), false);
+  assert.equal(canEnter("shadow", { blindDone: 1, chunkRetells: [{ i: 0 }] }, ep), true);
+  assert.equal(canEnter("check", { blindDone: 1, retellDone: true }, ep), false);
+  assert.equal(canEnter("check", { blindDone: 3, retellDone: true }, ep), true);
+  assert.equal(canEnter("result", { blindDone: 1, retellDone: true }, ep), true);
+  assert.equal(canEnter("result", {}, ep), false);
+  assert.equal(canEnter("listen", {}, ep), true);
+});
+
+test("pure: pickShadowTargets prefers short/skipped chunks, then memo, max 2", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { pickShadowTargets } = new Function(
+    `${block}; return { pickShadowTargets };`)();
+  const lines = [{ t: 100, text: "a" }, { t: 130, text: "b" }, { t: 160, text: "c" }];
+  const checkpoints = [{ t: 128 }, { t: 158 }, { t: 102 }];
+  // short chunk near 128 -> line b first; skipped near 102 -> line a
+  let got = pickShadowTargets({ shadowLines: lines, checkpoints,
+    chunkRetells: [{ i: 0, durationSec: 2 }, { i: 2, skipped: true }],
+    uncertainWords: [] });
+  assert.deepEqual(got.map((x) => x.text), ["b", "a"]);
+  assert.ok(got.every((x) => x.reason === "chunk"));
+  // long chunks do not count; memo word near 160 picks c, then default fills
+  got = pickShadowTargets({ shadowLines: lines, checkpoints,
+    chunkRetells: [{ i: 0, durationSec: 9 }],
+    uncertainWords: [{ heardText: "x", atSec: 161 }] });
+  assert.deepEqual(got.map((x) => x.text), ["c", "a"]);
+  assert.equal(got[0].reason, "memo");
+  // nothing: first two lines, never more than 2
+  got = pickShadowTargets({ shadowLines: lines, checkpoints,
+    chunkRetells: [], uncertainWords: [] });
+  assert.deepEqual(got.map((x) => x.text), ["a", "b"]);
+  assert.deepEqual(pickShadowTargets({ shadowLines: [] }), []);
+  assert.deepEqual(pickShadowTargets(null), []);
+  // duplicates never repeat a line
+  got = pickShadowTargets({ shadowLines: lines, checkpoints,
+    chunkRetells: [{ i: 0, skipped: true }, { i: 0, durationSec: 1 }],
+    uncertainWords: [{ atSec: 129 }] });
+  assert.equal(new Set(got.map((x) => x.t)).size, got.length);
+});
+
+test("static: issue #10 UI wiring (hold-to-talk, beep, markers, practice modes)", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  assert.match(html, /app\.js\?v=60/);
+  // hold-to-talk: pointer hold, <0.5s discarded, aria-pressed, live region
+  assert.match(js, /function bindHoldToTalk/);
+  assert.match(js, /heldMs < 500/);
+  assert.match(js, /aria-pressed/);
+  assert.match(js, /aria-live="polite"/);
+  assert.match(js, /止まりました・合図/);
+  assert.match(js, /今回は言わない/);
+  assert.match(js, /今日はスキップ/);
+  // checkpoint markers + beep before the point, setting persisted
+  assert.match(js, /renderCheckpointMarkers/);
+  assert.match(js, /jl-cp--current/);
+  assert.match(js, /playCheckpointBeep/);
+  assert.match(js, /jld-beep/);
+  // shadow: folded text, waveform compare, AB count, rate, R key
+  assert.match(js, /文を見る/);
+  assert.match(js, /renderShadowWave/);
+  assert.match(js, /wave-orig/);
+  assert.match(js, /shadowLoopCount/);
+  assert.match(js, /bindShadowKeysOnce/);
+  // practice page: reviews + extra + old episodes with two modes
+  assert.match(js, /data-practice-free/);
+  assert.match(js, /聞いて言う/);
+  assert.match(js, /data-practice-extra/);
+  // result: two score cards + last-5 two-series chart, extra is primary
+  assert.match(js, /function twoSeriesChartHtml/);
+  assert.match(js, /jl-chart-\$\{kind\}/); assert.match(css, /--listen/);
+  assert.match(js, /もう一段 聞く/);
+  // layouts: desktop 3 columns, tablet sticky player, mobile thumb zone
+  assert.match(css, /@media \(min-width:1100px\)/);
+  assert.match(css, /grid-template-columns:minmax\(0,720px\) 300px/);
+  assert.match(css, /@media \(min-width:720px\) and \(max-width:1099px\)/);
+  assert.match(css, /env\(safe-area-inset-bottom\)/);
+  assert.match(css, /prefers-reduced-motion:reduce/);
+  // exactly one YT.Player construction stays (INVARIANTS 14)
+  assert.equal((js.match(/new YT\.Player/g) || []).length, 1);
 });
 
 test("static: querySelector classes exist in index.html or JS templates", () => {
