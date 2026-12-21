@@ -35,7 +35,8 @@ function makeDb() {
       p_retell_score: p?.retell_score ?? null,
       p_retell_done: p?.retell_done ?? null,
       p_retell_skipped: p?.retell_skipped ?? null,
-      p_shadowing_json: p?.shadowing_json ?? null };
+      p_shadowing_json: p?.shadowing_json ?? null,
+      p_chunk_retells_json: p?.chunk_retells_json ?? null };
   }
 
   function prepare(sql) {
@@ -141,13 +142,16 @@ function makeDb() {
         }
         if (s.includes("questions_json AS questions_json")) {
           return { results: [...progress.values()]
-            .filter((p) => p.user_email === args[0] &&
-              (p.retell_score !== null && p.retell_score !== undefined ||
-               p.score !== null && p.score !== undefined))
+            .filter((p) => p.user_email === args[0])
             .map((p) => { const ep = episodes.find((e) => e.id === p.episode_id);
               return { date: ep.date, issue_no: ep.issue_no,
-                questions_json: ep.questions_json, score: p.score ?? null,
-                retell_score: p.retell_score ?? null }; })
+                questions_json: ep.questions_json,
+                retell_checkpoints_json: ep.retell_checkpoints_json,
+                score: p.score ?? null,
+                first_listen_pct: p.first_listen_pct ?? null,
+                retell_score: p.retell_score ?? null,
+                chunk_retells_json: p.chunk_retells_json || "[]",
+                shadowing_json: p.shadowing_json || "[]" }; })
             .sort((a, b) => a.date.localeCompare(b.date)) };
         }
         if (s.includes("p.retell_score IS NOT NULL")) {
@@ -174,12 +178,16 @@ function makeDb() {
             .map((e) => ({ date: e.date, issue_no: e.issue_no, title: e.title })) };
         }
         if (s.includes("GROUP BY c.episode_id")) {
-          const byEp = new Map();
+          const byEpKind = new Map();
           for (const c of corrections.filter((c) => c.user_email === args[0])) {
             const ep = episodes.find((e) => e.id === c.episode_id);
-            byEp.set(ep.date, (byEp.get(ep.date) || 0) + 1);
+            const key = `${ep.date}:${c.kind}`;
+            const row = byEpKind.get(key) || { date: ep.date,
+              issue_no: ep.issue_no, kind: c.kind, n: 0 };
+            row.n += 1;
+            byEpKind.set(key, row);
           }
-          return { results: [...byEp].map(([date, n]) => ({ date, n })) };
+          return { results: [...byEpKind.values()] };
         }
         if (s.includes("FROM ai_corrections c")) {
           return { results: corrections.filter((c) => c.user_email === args[0])
@@ -1745,7 +1753,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=57/);
+  assert.match(html, /app.js\?v=58/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1844,8 +1852,17 @@ test("deriveStatus + computeDayScore pure logic", () => {
   assert.equal(deriveStatus(full), "done");
   assert.equal(deriveStatus({ ...full, retellDone: false,
     retellSkipped: true }), "done");
-  assert.equal(deriveStatus({ ...full, shadowing: [false] }), "in_progress");
-  assert.equal(deriveStatus({ ...full, score: null }), "in_progress");
+  // Issue #7 minimum completion: questions/shadowing are bonus only.
+  assert.equal(deriveStatus({ ...full, shadowing: [false] }), "done");
+  assert.equal(deriveStatus({ ...full, score: null }), "done");
+  assert.equal(deriveStatus({ blindDone: 1,
+    chunkRetells: [{ i: 0, durationSec: 8, transcript: "言いました" }] }),
+    "done");
+  assert.equal(deriveStatus({ blindDone: 1, retellSkipped: true }), "done");
+  assert.equal(deriveStatus({ blindDone: 1,
+    chunkRetells: [{ i: 0, durationSec: 0, transcript: "", skipped: true }] }),
+    "in_progress");
+  assert.equal(deriveStatus({ retellDone: true }), "in_progress");
   // Legacy done with gate passed stays done even if criteria incomplete.
   assert.equal(deriveStatus({ status: "done", retellSkipped: true }), "done");
   assert.equal(deriveStatus({ status: "done" }), "not_started");
@@ -2083,8 +2100,9 @@ test("pure: shadowRangeState, shadowAutoChecks ±1s, merge = manual deriveStatus
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus } =
-    new Function(`${block}; return { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus };`)();
+  const { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus,
+    shadowScore } = new Function(
+    `${block}; return { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus, shadowScore };`)();
   assert.equal(shadowRangeState(null, null).ok, false);
   assert.equal(shadowRangeState(300, null).reason, "no-ab");
   assert.equal(shadowRangeState(300, 331).reason, "too-long");
@@ -2100,7 +2118,9 @@ test("pure: shadowRangeState, shadowAutoChecks ±1s, merge = manual deriveStatus
   assert.equal(deriveStatus({ ...base, shadowing: auto }), "done");
   assert.equal(deriveStatus({ ...base, shadowing: [true, false, false] }), "done");
   const none = mergeShadowChecks([false, false, false], lines, [{ a: 320 }]);
-  assert.equal(deriveStatus({ ...base, shadowing: none }), "in_progress");
+  // Shadowing is bonus since issue #7: blind + gate already completes.
+  assert.equal(deriveStatus({ ...base, shadowing: none }), "done");
+  assert.equal(shadowScore(none), null);
   // manual checks survive merging
   assert.deepEqual(mergeShadowChecks([false, true, false], lines, []),
     [false, true, false]);
@@ -2120,8 +2140,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=57/);
-  assert.match(html, /styles\.css\?v=57/);
+  assert.match(html, /app\.js\?v=58/);
+  assert.match(html, /styles\.css\?v=58/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2345,7 +2365,9 @@ test("pure: extra segment bounds drive captureAtSec, pbAutoAction, AB clamp", ()
     shadowing: [true, false, false] };
   assert.equal(deriveStatus(done), "done");
   assert.equal(extraEntryVisible(done, ep), true);
-  assert.equal(extraEntryVisible({ ...done, score: null }, ep), false);
+  // Minimum completion (issue #7) already opens the extra entry.
+  assert.equal(extraEntryVisible({ ...done, score: null }, ep), true);
+  assert.equal(extraEntryVisible({ ...done, blindDone: 0 }, ep), false);
   assert.equal(extraEntryVisible(done, { ...ep, extraSegments: [] }), false);
   assert.deepEqual(extraProgressEntry([], 1),
     { i: 1, blindDone: 0, chunkRetells: [], doneAt: null });
@@ -2385,8 +2407,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=57/);
-  assert.match(html, /styles\.css\?v=57/);
+  assert.match(html, /app\.js\?v=58/);
+  assert.match(html, /styles\.css\?v=58/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2591,8 +2613,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=57/);
-  assert.match(html, /styles\.css\?v=57/);
+  assert.match(html, /app\.js\?v=58/);
+  assert.match(html, /styles\.css\?v=58/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -2601,4 +2623,231 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
   const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
   assert.match(schema, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
   assert.match(schema, /idx_free_sessions_user/);
+});
+
+// ---- issue #7: 聞き取り／アウトプット split + minimum completion ----
+function pureBlock() {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  return src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+}
+function serverScoringBlock() {
+  const src = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
+  return src.split("/* scoring-logic:start")[1]
+    .split("/* scoring-logic:end */")[0].split("*/").slice(1).join("*/");
+}
+const SCORING_FNS = "deriveStatus, computeListenScore, computeOutputScore, " +
+  "computeDayScore, chunkGateDone, chunkRetellScore, shadowScore";
+
+test("split scores: missing parts renormalize, all missing null, clamped", () => {
+  const { computeListenScore, computeOutputScore, chunkRetellScore,
+    shadowScore } = new Function(
+    `${pureBlock()}; return { ${SCORING_FNS} };`)();
+  // 聞き取り = self-rating 50 + questions 50.
+  assert.equal(computeListenScore({}), null);
+  assert.equal(computeListenScore({ firstListenPct: 60 }), 60);
+  assert.equal(computeListenScore({ questionScore: 3, questionTotal: 4 }), 75);
+  assert.equal(computeListenScore({ firstListenPct: 60, questionScore: 3,
+    questionTotal: 4 }), 68); // (50*60 + 50*75) / 100 = 67.5 -> 68
+  assert.equal(computeListenScore({ firstListenPct: 250 }), 100);
+  assert.equal(computeListenScore({ firstListenPct: -5 }), 0);
+  assert.equal(computeListenScore({ questionScore: 9, questionTotal: 4 }), 100);
+  // アウトプット = retell 30 + chunk 20 + shadow 15 + answer 15 + AI 20.
+  assert.equal(computeOutputScore({}), null);
+  assert.equal(computeOutputScore({ retellScore: 80 }), 80);
+  assert.equal(computeOutputScore({ chunkScore: 67 }), 67);
+  assert.equal(computeOutputScore({ answerErrorCount: 1 }), 80);
+  assert.equal(computeOutputScore({ aiErrorCount: 9 }), 0);
+  assert.equal(computeOutputScore({ retellScore: 80, chunkScore: 67,
+    shadowScore: 33, answerErrorCount: 1, aiErrorCount: 2 }), 66);
+  assert.equal(computeOutputScore({ retellScore: 300, shadowScore: -10 }),
+    Math.round((30 * 100 + 15 * 0) / 45));
+  // Component helpers.
+  assert.equal(chunkRetellScore([], 3), null);
+  assert.equal(chunkRetellScore([{ i: 0 }, { i: 1, skipped: true }], 3), 33);
+  assert.equal(chunkRetellScore([{ i: 0, skipped: true }], 3), 0);
+  assert.equal(chunkRetellScore([{ i: 0 }, { i: 1 }], 2), 100);
+  assert.equal(shadowScore([false, false, false]), null);
+  assert.equal(shadowScore([true, false, false]), 33);
+  assert.equal(shadowScore([true, true]), 100);
+});
+
+test("consistency: frontend and server scoring agree on >=10 inputs", () => {
+  const front = new Function(`${pureBlock()}; return { ${SCORING_FNS} };`)();
+  const server = new Function(
+    `${serverScoringBlock()}; return { ${SCORING_FNS} };`)();
+  // The two copies are kept character-identical (modulo surrounding text).
+  const core = (block) => block.slice(
+    block.indexOf("// ---- 完了の自動判定と点数"),
+    block.indexOf("// ---- 2回目の区切り復述") > 0
+      ? block.indexOf("// ---- 2回目の区切り復述") : undefined).trim();
+  assert.equal(core(serverScoringBlock()), core(pureBlock()));
+  const progressInputs = [
+    null, {}, { blindDone: 1 }, { blindDone: 1, retellSkipped: true },
+    { blindDone: 1, chunkRetells: [{ i: 0, durationSec: 8 }] },
+    { blindDone: 1, chunkRetells: [{ i: 0, skipped: true }] },
+    { blindDone: 3, retellDone: true, score: 3, shadowing: [true] },
+    { blindDone: 2, retellDone: true },
+    { status: "done", retellSkipped: true },
+    { status: "done" }, { score: 2 }, { firstListenPct: 40 },
+    { blindDone: 1, answers: [0, null] },
+  ];
+  for (const input of progressInputs)
+    assert.equal(server.deriveStatus(input), front.deriveStatus(input),
+      JSON.stringify(input));
+  const listenInputs = [
+    {}, { firstListenPct: 0 }, { firstListenPct: 100 },
+    { firstListenPct: 55 }, { questionScore: 0, questionTotal: 4 },
+    { questionScore: 4, questionTotal: 4 },
+    { firstListenPct: 60, questionScore: 3, questionTotal: 4 },
+    { firstListenPct: 250, questionScore: 9, questionTotal: 4 },
+    { firstListenPct: -1 }, { questionScore: 2, questionTotal: 0 },
+    { firstListenPct: 33, questionScore: 1, questionTotal: 3 },
+  ];
+  for (const input of listenInputs)
+    assert.equal(server.computeListenScore(input),
+      front.computeListenScore(input), JSON.stringify(input));
+  const outputInputs = [
+    {}, { retellScore: 80 }, { chunkScore: 67 }, { shadowScore: 33 },
+    { answerErrorCount: 0 }, { answerErrorCount: 3 }, { aiErrorCount: 2 },
+    { retellScore: 80, chunkScore: 67, shadowScore: 33,
+      answerErrorCount: 1, aiErrorCount: 2 },
+    { retellScore: 300, shadowScore: -10 },
+    { chunkScore: 100, aiErrorCount: 0 },
+    { retellScore: 45, answerErrorCount: 5 },
+  ];
+  for (const input of outputInputs) {
+    assert.equal(server.computeOutputScore(input),
+      front.computeOutputScore(input), JSON.stringify(input));
+    assert.equal(server.computeDayScore({ retellScore: input.retellScore,
+      aiErrorCount: input.aiErrorCount }),
+      front.computeDayScore({ retellScore: input.retellScore,
+        aiErrorCount: input.aiErrorCount }));
+  }
+  for (const [list, total] of [[[], 3], [[{ i: 0 }], 3],
+      [[{ i: 0, skipped: true }], 3], [[{ i: 0 }, { i: 1 }], 2],
+      [[{ i: 0 }], 0]])
+    assert.equal(server.chunkRetellScore(list, total),
+      front.chunkRetellScore(list, total));
+  for (const list of [[], [false], [true, false], [true, true, false]])
+    assert.equal(server.shadowScore(list), front.shadowScore(list));
+});
+
+test("minimum completion; old done episodes stay done (5 profiles)", () => {
+  const { deriveStatus } = new Function(
+    `${pureBlock()}; return { ${SCORING_FNS} };`)();
+  // Pre-#7 rule, copied here only to prove old done never regresses.
+  const oldDerive = (p) => {
+    if (!p) return "not_started";
+    const gate = Boolean(p.retellDone || p.retellSkipped);
+    if (p.status === "done" && gate) return "done";
+    const shadow = Array.isArray(p.shadowing) && p.shadowing.some(Boolean);
+    if (gate && (p.blindDone || 0) >= 1 && p.score !== null &&
+        p.score !== undefined && shadow) return "done";
+    return "in_progress";
+  };
+  const fiveOldDone = [
+    { blindDone: 3, retellDone: true, score: 4, shadowing: [true, true, false] },
+    { blindDone: 2, retellDone: true, score: 3, shadowing: [true, false, false] },
+    { blindDone: 1, retellSkipped: true, score: 2, shadowing: [false, true, false] },
+    { status: "done", retellDone: true, blindDone: 3 },
+    { status: "done", retellSkipped: true },
+  ];
+  for (const p of fiveOldDone) {
+    assert.equal(oldDerive(p), "done");
+    assert.equal(deriveStatus(p), "done");
+  }
+  // Monotonic over the whole input grid: old done => new done.
+  for (const blindDone of [0, 1, 3])
+    for (const retellDone of [false, true])
+      for (const retellSkipped of [false, true])
+        for (const score of [null, 0, 3])
+          for (const shadowing of [[false], [true]])
+            for (const status of [undefined, "done"]) {
+              const p = { blindDone, retellDone, retellSkipped, score,
+                shadowing, status };
+              if (oldDerive(p) === "done")
+                assert.equal(deriveStatus(p), "done", JSON.stringify(p));
+            }
+  // Acceptance trio.
+  assert.equal(deriveStatus({ blindDone: 1,
+    chunkRetells: [{ i: 0, durationSec: 8, transcript: "言いました" }] }),
+    "done");
+  assert.equal(deriveStatus({ blindDone: 1 }), "in_progress");
+  assert.equal(deriveStatus({ blindDone: 1, retellSkipped: true }), "done");
+});
+
+test("stats split scores: listen/output series, dayScores kept, isolated", async () => {
+  const e = env();
+  const body = { ...episodeBody,
+    questions: [1, 2, 3, 4].map((i) => ({ question: `q${i}`,
+      options: ["a", "b"], answer: 0, explanation: "" })) };
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", body,
+    { authorization: "Bearer test-admin" }), e);
+  const login = async (email) => {
+    const res = await worker.fetch(req("/api/login",
+      { headers: { "cf-access-authenticated-user-email": email } }), e);
+    return res.headers.get("set-cookie").split(";")[0];
+  };
+  const cookieA = await login("a@example.com");
+  const cookieB = await login("b@example.com");
+  // Anonymous: 401 (INVARIANTS 15). Checked first: the module-level
+  // rate limiter counts anonymous GETs across tests.
+  let res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { "cf-connecting-ip": "203.0.113.7" } }), e);
+  assert.equal(res.status, 401);
+  // Minimum completion through the real PUT: blind 1 + one chunk retell.
+  res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { blindDone: 1,
+      chunkRetells: [{ i: 0, durationSec: 8, transcript: "言いました" }] },
+    { cookie: cookieB }), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { cookie: cookieB, "cf-connecting-ip": "203.0.113.7" } }), e);
+  assert.equal((await res.json()).progress.status, "done");
+  // Full components for A.
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { blindDone: 3, firstListenPct: 60, score: 3, retellDone: true,
+      retellScore: 80, shadowing: [true, false, false],
+      chunkRetells: [{ i: 0, durationSec: 8, transcript: "a" },
+        { i: 1, durationSec: 9, transcript: "b" },
+        { i: 2, durationSec: 0, transcript: "", skipped: true }] },
+    { cookie: cookieA }), e);
+  for (const r of e.DB._state.progress.values())
+    r.updated_at = "2026-12-19 01:00:00";
+  e.DB._state.corrections.push(
+    { id: 1, episode_id: 1, user_email: "a@example.com", kind: "answer",
+      original_text: "x", error_type: "particle", error_original: "x",
+      corrected_text: "y", explanation: "", created_at: "now" },
+    { id: 2, episode_id: 1, user_email: "a@example.com", kind: "frame",
+      original_text: "z", error_type: "tense", error_original: "z",
+      corrected_text: "y", explanation: "", created_at: "now" },
+    { id: 3, episode_id: 1, user_email: "a@example.com", kind: "frame",
+      original_text: "w", error_type: "other", error_original: "w",
+      corrected_text: "y", explanation: "", created_at: "now" });
+  res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieA, "cf-connecting-ip": "203.0.113.7" } }), e);
+  let data = await res.json();
+  assert.deepEqual(data.listenScores, [{ date: "2026-12-17", issueNo: 1,
+    score: 68 }], JSON.stringify(data));
+  // (30*80 + 20*67 + 15*33 + 15*80 + 20*60) / 100 = 66.35 -> 66
+  assert.deepEqual(data.outputScores, [{ date: "2026-12-17", issueNo: 1,
+    score: 66 }]);
+  // Deprecated dayScores: old formula, all 3 AI errors counted.
+  assert.deepEqual(data.dayScores, [{ date: "2026-12-17", issueNo: 1,
+    score: Math.round((50 * 80 + 30 * 75 + 20 * 40) / 100) }]);
+  // B: chunk-only output (1 of 3 checkpoints), no listen score, isolated.
+  res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieB, "cf-connecting-ip": "203.0.113.7" } }), e);
+  data = await res.json();
+  assert.deepEqual(data.listenScores, []);
+  assert.deepEqual(data.outputScores, [{ date: "2026-12-17", issueNo: 1,
+    score: 33 }]);
+  assert.deepEqual(data.dayScores, []);
+  // Record card shows the two curves with their labels.
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  assert.match(js, /data\.listenScores/);
+  assert.match(js, /data\.outputScores/);
+  assert.match(js, /"聞き取り"/);
+  assert.match(js, /"アウトプット"/);
 });
