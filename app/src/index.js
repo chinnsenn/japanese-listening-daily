@@ -803,6 +803,123 @@ async function correctionsSummary(env, email, limit = 50) {
   return { corrections: results.map(correctionView), byType, total };
 }
 
+// ---- learner summary for the daily task (issue #8) ----
+// Admin-only snapshot of the owner's last N days (episode dates, JST),
+// so material selection can adapt segment length / channel speed and
+// recycle missed words and recurring AI errors. Owner email only: the
+// caller cannot pick another user. Scores reuse the issue #7 split
+// (聞き取り / アウトプット). No transcript, retell transcript, or chunk
+// retell text is selected, so none of it can leave in the response;
+// chunk_retells_json is read only to derive completion, as in stats.
+async function learnerSummary(env, days) {
+  const email = ownerEmail(env);
+  const to = jstToday();
+  const from = addDays(to, -(days - 1));
+  const { results: rows } = await env.DB.prepare(
+    `SELECT e.date AS date, e.issue_no AS issue_no, e.channel AS channel,
+            e.segment_start_sec AS segment_start_sec,
+            e.segment_end_sec AS segment_end_sec,
+            e.questions_json AS questions_json,
+            e.retell_checkpoints_json AS retell_checkpoints_json,
+            p.status AS status, p.blind_done AS blind_done,
+            p.score AS score, p.first_listen_pct AS first_listen_pct,
+            p.retell_score AS retell_score, p.retell_done AS retell_done,
+            p.retell_skipped AS retell_skipped,
+            p.shadowing_json AS shadowing_json,
+            p.chunk_retells_json AS chunk_retells_json,
+            p.answers_json AS answers_json
+     FROM episodes e
+     LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
+     WHERE e.date >= ? AND e.date <= ? ORDER BY e.date ASC`,
+  ).bind(email, from, to).all();
+  const { results: aiCounts } = await env.DB.prepare(
+    `SELECT e.date AS date, c.kind AS kind, COUNT(*) AS n
+     FROM ai_corrections c JOIN episodes e ON e.id = c.episode_id
+     WHERE c.user_email = ? AND e.date >= ? AND e.date <= ?
+     GROUP BY c.episode_id, c.kind`,
+  ).bind(email, from, to).all();
+  const aiByDate = new Map();
+  for (const r of aiCounts) {
+    const entry = aiByDate.get(r.date) || { answer: 0, other: 0 };
+    if (r.kind === "answer") entry.answer += r.n; else entry.other += r.n;
+    aiByDate.set(r.date, entry);
+  }
+  const episodes = rows.map((r) => {
+    const ai = aiByDate.get(r.date);
+    const checkpoints = parseJsonField(r.retell_checkpoints_json, []);
+    return {
+      date: r.date,
+      issueNo: r.issue_no,
+      channel: r.channel,
+      segmentSeconds: Math.max(0,
+        (Number(r.segment_end_sec) || 0) - (Number(r.segment_start_sec) || 0)),
+      firstListenPct: r.first_listen_pct ?? null,
+      listenScore: computeListenScore({
+        firstListenPct: r.first_listen_pct ?? null,
+        questionScore: r.score ?? null,
+        questionTotal: parseJsonField(r.questions_json, []).length,
+      }),
+      outputScore: computeOutputScore({
+        retellScore: r.retell_score ?? null,
+        chunkScore: chunkRetellScore(
+          sanitizeChunkRetells(parseJsonField(r.chunk_retells_json, [])),
+          Array.isArray(checkpoints) && checkpoints.length >= 2 &&
+            checkpoints.length <= 4 ? checkpoints.length : 3),
+        shadowScore: shadowScore(parseJsonField(r.shadowing_json, [])),
+        answerErrorCount: ai && ai.answer > 0 ? ai.answer : null,
+        aiErrorCount: ai && ai.other > 0 ? ai.other : null,
+      }),
+      completed: deriveStatus(progressForStatus(r)) === "done",
+    };
+  });
+  const average = (values) => {
+    const present = values.filter((v) => v !== null && v !== undefined);
+    return present.length
+      ? Math.round(present.reduce((a, v) => a + v, 0) / present.length)
+      : null;
+  };
+  const { results: missed } = await env.DB.prepare(
+    `SELECT u.heard_text AS word, COUNT(*) AS n, MAX(e.date) AS last_date
+     FROM uncertain_words u JOIN episodes e ON e.id = u.episode_id
+     WHERE u.user_email = ? AND e.date >= ? AND e.date <= ?
+     GROUP BY u.heard_text
+     ORDER BY n DESC, last_date DESC, word ASC`,
+  ).bind(email, from, to).all();
+  const { results: typeCounts } = await env.DB.prepare(
+    `SELECT c.error_type AS error_type, COUNT(*) AS n
+     FROM ai_corrections c JOIN episodes e ON e.id = c.episode_id
+     WHERE c.user_email = ? AND e.date >= ? AND e.date <= ?
+     GROUP BY error_type`,
+  ).bind(email, from, to).all();
+  const byType = {};
+  let total = 0;
+  for (const c of typeCounts) { byType[c.error_type] = c.n; total += c.n; }
+  const { results: recent } = await env.DB.prepare(
+    `SELECT e.date AS date, e.issue_no AS issue_no, c.kind AS kind,
+            c.error_type AS error_type,
+            c.original_text AS original_text,
+            c.corrected_text AS corrected_text
+     FROM ai_corrections c JOIN episodes e ON e.id = c.episode_id
+     WHERE c.user_email = ? AND e.date >= ? AND e.date <= ?
+     ORDER BY c.created_at DESC, c.id DESC LIMIT 5`,
+  ).bind(email, from, to).all();
+  return {
+    days, from, to,
+    listenScoreAvg: average(episodes.map((e) => e.listenScore)),
+    outputScoreAvg: average(episodes.map((e) => e.outputScore)),
+    completedCount: episodes.filter((e) => e.completed).length,
+    episodes,
+    missedWords: missed.map((r) => ({
+      word: r.word, count: r.n, lastDate: r.last_date })),
+    aiErrors: {
+      byType, total,
+      recent: recent.map((r) => ({
+        date: r.date, issueNo: r.issue_no, kind: r.kind, type: r.error_type,
+        originalText: r.original_text, correctedText: r.corrected_text })),
+    },
+  };
+}
+
 async function getEpisodeRow(env, date, email = "") {
   return env.DB.prepare(
     `SELECT e.*, p.status AS status, p.blind_done AS p_blind_done,
@@ -1826,6 +1943,17 @@ async function handleApi(request, env, url) {
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);
+  }
+
+  // Daily-task learner summary (issue #8): owner data only, whatever
+  // query params say; days is clamped to 1-30 (default 7).
+  if (path === "/api/admin/learner-summary" && method === "GET") {
+    if (!isAdmin(request, env)) return error("管理者キーが違います。", 401);
+    const daysParam = url.searchParams.get("days");
+    const rawDays = daysParam === null ? NaN : Number(daysParam);
+    const days = Number.isFinite(rawDays)
+      ? Math.max(1, Math.min(30, Math.trunc(rawDays))) : 7;
+    return json(await learnerSummary(env, days));
   }
 
   const adminUncertainMatch = path.match(/^\/api\/admin\/uncertain-words\/(\d+)$/);

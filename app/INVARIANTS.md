@@ -37,6 +37,8 @@
 
 24. 自由練習（issue #6）：过去期随时可重练（盲听/分段复述/跟读），记录单独存 free_sessions 按邮箱隔离（未登录 POST/GET 401、非法 mode 400、期不存在 404、durationSec 夹0–3600、GET from/to 按记录日 JST 日期过滤）。一次自由练习前后 progress 行逐字段相同、点数（listenScores/outputScores/旧 dayScores）不变、复习 +3/+7 队列不变（第10条）；自由练习不计连续天数——连续天数只看 progress 活动日期，stats 的 streak 查询不读 free_sessions（第15条），只有自由练习时 streak 为 0。stats 附 freeWeekly（最近4个7天桶、以 today 为终点、created_at 转 +9h 的 JST 日期，旧→新）与 freeThisWeek。前端 freeMode 中 scheduleSave 直接 no-op、collectProgress 不动 progress、applyShadowAutoChecks 不动、跟读录音只本地对比不 PUT R2 也不拉列表、盲听勾选与小复述只记本地（freeBlind/freeChunkList）；历史列表只有过去期（date<today）显示「もう一度練習」，自由页不出题不显逐字稿，退出回これまでの回、今日页重载不受影响。纯函数 freeModeLabel/freeEntryVisible/freeWeeklyCounts 在标记区测试抽出验证（与服务端桶口径一致）。migration 014 须先跑远程 D1 再合并推送。
 
+25. 每日任务按表现调整（issue #8）：`GET /api/admin/learner-summary?days=7` 只有 Bearer ADMIN_TOKEN 能读（无/错 token、只登录站长账号都 401，第5条密钥不下发）；只返回 OWNER_EMAIL 最近 N 天（episode 日期、JST，days 夹1–30、缺省/非法7）的数据，`email` 等参数不能指定其他用户，他人 progress/漏词/AI 错题永不进响应（第2条隔离）。每期给日期/频道/片段秒数/第1遍自评/聞き取り分/アウトプット分（第20条公式）/是否完成（deriveStatus 最小完成），漏词按词聚合次数与最近日期，AI 错题按类型计数+最近5条原句/改正句，附两分均值与完成期数。查询不选 transcript_text/retell_transcript 字段，chunk_retells_json 只用于判定完成、转写永不出现在响应里（第1条逐字稿只给站长、第16条转写不进 stats 的同口径）；响应无 transcriptText/retellTranscript/chunkRetells 键。PROMPT.md 第12条的调整规则（均值≥75 放宽到150秒/快频道、≤40 约90秒/慢频道、≥2次漏词或同类错题进焦点卡或句型问题、whyText 写依据）是内容约定、代码无法验证（见未钉住）。无 migration、无前端改动。
+
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。
 - OWNER_EMAIL / SESSION_SECRET / ADMIN_TOKEN / AI_* 是 Worker secret，不在仓库；OWNER_EMAIL 写在 wrangler.toml vars 里保 CI 部署不丢。

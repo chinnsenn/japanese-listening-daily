@@ -30,7 +30,7 @@
 
 - 公开只读：练习列表、单期详情、日历。带 `Cache-Control`，另有内存计数限流（每 IP 每分钟 120 次）。注意内存限流只在单个 isolate 内有效、冷启动清零，只是挡突发；要真防护在 Cloudflare 面板加 rate limiting 规则。
 - 邮箱登录（多用户）：Cloudflare Access 邮箱验证码登录，任意邮箱可登录，只保护 `/api/login`（保存等写接口靠 Worker 自己的 session cookie 鉴权，Access 拦截会让保存失败，2026-12-18 已收窄）。Worker 认 Access 注入的邮箱头，并把邮箱写进签名 session cookie；进度、没听懂的词、日历/列表状态都按当前邮箱过滤，互不可见。写接口另有内存限流（每 IP+邮箱每分钟 300 次）。
-- 管理员：`Authorization: Bearer <ADMIN_TOKEN>`，每日任务写新一期、把讲解写回待讲解条目。写新一期是按日期 upsert，不覆盖已有进度。
+- 管理员：`Authorization: Bearer <ADMIN_TOKEN>`，每日任务写新一期、把讲解写回待讲解条目、选材前读站长表现摘要（issue #8）。写新一期是按日期 upsert，不覆盖已有进度。
 
 ## 部署状态
 
@@ -90,6 +90,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 管理员（Bearer `ADMIN_TOKEN`）：
 
 - `POST /api/admin/episodes` — 按日期 upsert 新一期，不覆盖进度。
+- `GET /api/admin/learner-summary?days=7` — 站长最近 N 天表现摘要（issue #8，`days` 夹 1–30、缺省 7）：每期日期/频道/片段秒数/第 1 遍自评/聞き取り分/アウトプット分/是否完成、漏词（词/次数/最近日期）、AI 错题按类型计数与最近 5 条（原句/改正句），附两分均值与完成期数。只返回 `OWNER_EMAIL` 的数据，不接受指定其他邮箱；不含逐字稿、复述转写、chunk 转写。无/错 token 401。每日任务选材前调用，调整规则见仓库根 `PROMPT.md` 第 12 条。
 - `GET /api/admin/uncertain-words` — 待讲解条目列表。
 - `PATCH /api/admin/uncertain-words/:id` — 写回讲解（reading/meaning/difference/example），状态变已讲解。
 
@@ -182,3 +183,5 @@ CI 验证：2026-12-18 首次自动部署验证。
 自由練習（issue #6）：「記録→これまでの回」里过去的每一期有「もう一度練習」，随时进入自由练习重练（盲听三遍+分段复述+跟读），不受第 3/7 天复习日限制，不出题、不显示逐字稿。自由练习页复用今日练习播放器与第 1 步组件（焦点卡/分段复述卡/跟读盒）；盲听勾选与小复述只记在页面本地，`scheduleSave` 在自由练习中直接 no-op，跟读录音只本地对比、不上传也不拉旧录音列表——该期原有 progress、点数、复习队列、连续天数都不变（连续天数只看 progress 活动日期）。顶部可选模式（聞く/言う/真似する）并显示已用时长，「終わって記録する」POST 记录一次并 toast 本周次数；记录卡显示「今週の自由練習 N回」。退出回「これまでの回」，今日页进入时重载、不受影响。migration `014-free-sessions.sql` 须先手动执行到远程 D1 再合并推送（CI 不跑 migration）。
 
 计分拆分与最小完成（issue #7）：`GET /api/stats` 新增 `listenScores`（聞き取り＝第1遍自评50+结构题50）与 `outputScores`（アウトプット＝整段复述30+分段复述20+跟读15+句型口头回答15+AI批改20）两条序列，均按邮箱隔离；分段复述分＝非跳过的区切り数/区切り総数（无记录为缺项、全跳过为0），跟读分＝勾选文数/総数（无勾选为缺项），口头回答分只数 `kind=answer` 的 AI 错误、AI 批改分只数其余 kind（每错-20、同一错误不重复计；批改无错误不落库，读作缺项不扣分）。各分项缺失按剩余权重折算、全部缺失返回 null、夹 0–100。旧 `dayScores`（复述50+题目30+AI20）保留一个版本标注弃用，公式与行过滤不变。完成判定 `deriveStatus` v2 放宽为最小完成：盲听≥1＋声に出す関門（整段复述/分段复述任一/「今日はスキップ」），题目与跟读改为加分项；旧规则 done 的期新规则仍 done。纯函数在 `public/app.js` pure-logic 区与 `src/index.js` scoring-logic 区各一份且逐字相同，一致性测试对 ≥10 组输入比对两份实现。记录卡显示聞き取り/アウトプット两条曲线，完成文案显示两项分数。无 migration。
+
+每日任务按表现调整（issue #8）：新增管理员接口 `GET /api/admin/learner-summary?days=7`（Bearer `ADMIN_TOKEN`，`days` 夹 1–30、缺省/非法为 7），返回站长（`OWNER_EMAIL`）最近 N 天（按 episode 日期、JST）每期的频道、片段秒数、第 1 遍自评、聞き取り/アウトプット分（issue #7 公式）、是否完成（deriveStatus 最小完成），漏词聚合（词/次数/最近日期，来自 `uncertain_words`），AI 错题按类型计数与最近 5 条（原句/改正句），以及两分均值 `listenScoreAvg`/`outputScoreAvg` 与 `completedCount`。不接受指定其他邮箱（`email` 参数忽略），响应不选逐字稿/复述转写/chunk 转写字段、永不带全文。`PROMPT.md` 第 12 条定调整规则：7 天聞き取り均值 ≥75 片段上限放宽到 150 秒或换语速快的频道，≤40 片段约 90 秒选语速慢的频道，≥2 次漏词或同类错题进至少一张焦点卡或一个句型问题，`whyText` 一句话写明依据。无 migration、无前端改动（不 bump `?v=`）。
