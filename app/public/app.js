@@ -108,7 +108,29 @@ const AI_ERROR_LABELS = {
 const AI_CHECK_KIND_LABELS = {
   retell: "声に出した文", frame: "フレームの文",
   apply: "自分のことの文", review: "復習の文",
+  answer: "質問への答え",
 };
+// 声で答える質問（issue #4）：frameQuestions が expressions と同じ数だけ
+// あるときだけ使い、なければ frameTasks の文字を質問にする。
+function pickFrameQuestion(stepPrompts, i, expressionCount) {
+  const qs = stepPrompts && Array.isArray(stepPrompts.frameQuestions)
+    ? stepPrompts.frameQuestions : [];
+  if (qs.length === expressionCount && qs[i] && qs[i].jp)
+    return { jp: String(qs[i].jp), zh: String(qs[i].zh || "") };
+  const tasks = stepPrompts && Array.isArray(stepPrompts.frameTasks)
+    ? stepPrompts.frameTasks : [];
+  if (tasks[i]) return { jp: String(tasks[i]), zh: "" };
+  return { jp: "このフレームを使って、自分のことを言ってください。", zh: "" };
+}
+// 音声認識が無いブラウザでは、最初から書いて答える形にする。
+function frameAnswerMode(hasSpeechRecognition) {
+  return hasSpeechRecognition ? "voice" : "type";
+}
+function frameUsedLabel(usedFrame) {
+  return usedFrame
+    ? "フレームを使いました。"
+    : "フレームを使っていません。";
+}
 // 送信内容の組み立て。空の文は送らない（null）。
 function buildCheckRequest(o) {
   const text = String(o?.text || "").trim().slice(0, 2000);
@@ -1057,6 +1079,26 @@ function shadowLinesHtml(ep, p, dis) {
   return items.join("");
 }
 
+// 声で答える（issue #4）：質問 → 録音 → 文字起こし（直せる）→ AIチェック。
+// 書いて答える欄は常に出す。音声認識が無いブラウザでは書く形に切り替える
+// （bindFrameAnswers がボタンと案内を切り替える）。
+function frameAnswerHtml(ep, i) {
+  const q = pickFrameQuestion(ep.stepPrompts, i, ep.expressions.length);
+  return `<div class="frame-answer" id="frame-answer-${i}">
+          <p class="frame-label">声で答える</p>
+          <p class="frame-question jp">${esc(q.jp)}${q.zh ? `<br><span class="hint" lang="zh">${esc(q.zh)}</span>` : ""}</p>
+          <div class="rec-row">
+            <button type="button" class="btn ghost frame-answer-btn" id="frame-answer-btn-${i}">● 声で答える</button>
+            <span class="rec-time" id="frame-answer-time-${i}" aria-live="polite"></span>
+          </div>
+          <p class="rec-msg" id="frame-answer-msg-${i}" aria-live="polite"></p>
+          <label class="field-label" for="frame-answer-text-${i}">答え（文字起こしです。直してもいいです）</label>
+          <textarea class="free-sentence jp" id="frame-answer-text-${i}" rows="2"
+            placeholder="声で答えると、ここに文字が出ます。書いて答えてもいいです。">${esc(freeDraftLoad(ep.date, "answer", i))}</textarea>
+          ${aiCheckHtml(`ai-check-answer-${i}`)}
+        </div>`;
+}
+
 async function renderEpisode(date) {
   app.innerHTML = skeletonToday();
   bottombar.hidden = true;
@@ -1285,6 +1327,7 @@ async function renderEpisode(date) {
             value="${esc(freeDraftLoad(ep.date, "frame", i))}"
             placeholder="このフレームで自分のことを言ってください">
           ${aiCheckHtml(`ai-check-frame-${i}`)}
+          ${frameAnswerHtml(ep, i)}
         </div>`).join("") || `<p class="hint">この回にはフレームがありません。</p>`}
       </section>
 
@@ -1424,7 +1467,10 @@ function aiCheckHtml(id) {
     <div class="ai-check-result" aria-live="polite" hidden></div>
   </div>`;
 }
-function aiCheckResultHtml(r) {
+function aiCheckResultHtml(r, kind) {
+  const used = kind === "answer"
+    ? `<p class="ai-check-used ${r.usedFrame ? "ok" : "ng"}">${frameUsedLabel(r.usedFrame)}</p>`
+    : "";
   const head = r.verdict === "ok"
     ? `<p class="ai-check-verdict ok">✓ 問題ありません</p>`
     : r.verdict === "minor"
@@ -1438,6 +1484,7 @@ function aiCheckResultHtml(r) {
       ${e.explanation ? `<p class="ai-err-why" lang="zh">${esc(e.explanation)}</p>` : ""}</li>`;
   }).join("");
   return `${head}
+    ${used}
     ${errors ? `<ul class="ai-err-list">${errors}</ul>` : ""}
     ${r.corrected ? `<p class="frame-label">直した文</p><p class="frame-orig jp">${esc(r.corrected)}</p>` : ""}
     ${r.comment ? `<p class="ai-check-comment" lang="zh">${esc(r.comment)}</p>` : ""}
@@ -1473,7 +1520,7 @@ function bindAiCheck(id, getPayload) {
       if (!req) throw new Error("先に文を書いてください。");
       const result = await api("/api/ai/check", {
         method: "POST", body: JSON.stringify(req) });
-      out.innerHTML = aiCheckResultHtml(result);
+      out.innerHTML = aiCheckResultHtml(result, payload.kind);
       loadStatsEntry(); // 記録カードの間違い統計を更新する
     } catch (err) {
       out.innerHTML = `<p class="hint">チェックできませんでした：${esc(err.message)}</p>`;
@@ -2599,6 +2646,79 @@ function bindRecorder() {
 }
 
 
+// ---- 声で答える（issue #4）：フレームごとの質問に声で答える ----
+// 録音は #2 の startVoiceCapture を共用（音声は保存しない、文字起こしだけ）。
+// 音声認識が無いブラウザではボタンを隠して、書いて答える形に切り替える。
+let frameAnswerCapture = null; // { i, capture } | null
+function bindFrameAnswers() {
+  const ep = current.episode;
+  frameAnswerCapture = null;
+  const mode = frameAnswerMode(
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition));
+  (ep.expressions || []).forEach((e, i) => {
+    const btn = document.getElementById(`frame-answer-btn-${i}`);
+    const msg = document.getElementById(`frame-answer-msg-${i}`);
+    const timeEl = document.getElementById(`frame-answer-time-${i}`);
+    const textEl = document.getElementById(`frame-answer-text-${i}`);
+    if (!btn || !textEl) return;
+    textEl.oninput = () => freeDraftSave(ep.date, "answer", i, textEl.value);
+    bindAiCheck(`ai-check-answer-${i}`, () => {
+      const text = textEl.value.trim();
+      // 空の答えは送らない（buildCheckRequest でも止まる）。
+      if (!text) return { hint: "まだ答えがありません。声で答えるか、書いてください。" };
+      const q = pickFrameQuestion(ep.stepPrompts, i, ep.expressions.length);
+      return { date: ep.date, kind: "answer", text,
+        frameText: e.text, task: q.jp };
+    });
+    if (mode === "type") {
+      btn.hidden = true;
+      if (msg) msg.textContent =
+        "このブラウザでは音声認識が使えません。答えを書いてください。";
+      return;
+    }
+    btn.onclick = async () => {
+      if (frameAnswerCapture?.i === i) {
+        // 上限（60秒）で自動停止した後も、ここで文字起こしを受け取る。
+        btn.disabled = true;
+        const result = await frameAnswerCapture.capture.stop();
+        frameAnswerCapture = null;
+        btn.disabled = false;
+        btn.textContent = "● もう一度声で答える";
+        btn.classList.remove("recording");
+        if (timeEl) timeEl.textContent = fmtClock(result.durationSec);
+        if (result.transcript) {
+          textEl.value = result.transcript;
+          freeDraftSave(ep.date, "answer", i, textEl.value);
+          if (msg) msg.textContent =
+            "聞き取りました。文字を直してから、AIにチェックしてもらってください。";
+        } else if (msg) {
+          msg.textContent =
+            "文字起こしができませんでした。答えを書いてください。";
+        }
+        return;
+      }
+      if (frameAnswerCapture?.capture.recording) {
+        if (msg) msg.textContent =
+          "ほかのフレームで録音しています。先に止めてください。";
+        return;
+      }
+      try { ytPlayer?.pauseVideo?.(); } catch {}
+      let capture;
+      try {
+        capture = await startVoiceCapture({ maxSec: 60,
+          onTick: (sec) => { if (timeEl) timeEl.textContent = fmtClock(sec); } });
+      } catch (err) {
+        if (msg) msg.textContent = `${err.message} 答えを書いてもいいです。`;
+        return;
+      }
+      frameAnswerCapture = { i, capture };
+      btn.textContent = "■ 止める";
+      btn.classList.add("recording");
+      if (msg) msg.textContent = "録音しています。質問に声で答えてください。";
+    };
+  });
+}
+
 function bindEpisodeEvents() {
   const stepsEl = document.querySelector(".steps");
   if (stepsEl) { stepsEl.onscroll = updateStepsFade; updateStepsFade(); }
@@ -2678,6 +2798,7 @@ function bindEpisodeEvents() {
       task: (current.episode.stepPrompts?.frameTasks || [])[i] || "",
     }));
   });
+  bindFrameAnswers();
 }
 
 // ---- 復習キュー：3日後と7日後にフレームと原音が戻ってくる ----

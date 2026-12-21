@@ -1345,8 +1345,10 @@ test("pure: buildCheckRequest trims, caps, rejects empty/bad kind", () => {
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { buildCheckRequest, AI_ERROR_LABELS } = new Function(
-    `${block}; return { buildCheckRequest, AI_ERROR_LABELS };`)();
+  const { buildCheckRequest, AI_ERROR_LABELS, pickFrameQuestion,
+    frameAnswerMode, frameUsedLabel } = new Function(
+    `${block}; return { buildCheckRequest, AI_ERROR_LABELS,
+      pickFrameQuestion, frameAnswerMode, frameUsedLabel };`)();
   assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "frame", text: " " }), null);
   assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "nope", text: "文" }), null);
   assert.equal(buildCheckRequest({ kind: "frame", text: "文" }), null);
@@ -1359,6 +1361,170 @@ test("pure: buildCheckRequest trims, caps, rejects empty/bad kind", () => {
   for (const t of ["particle", "tense", "conjugation", "collocation",
                    "word_order", "meaning", "other"])
     assert.ok(AI_ERROR_LABELS[t], t);
+  // Issue #4: spoken answers go through the same empty-text gate.
+  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "answer",
+    text: " " }), null);
+  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "answer",
+    text: "仕事のために勉強しました。", task: "なぜ勉強していますか。",
+    frameText: "○○のために" }).kind, "answer");
+  // Frame question: matching length wins; mismatch falls back to the
+  // frameTasks text; no task either -> generic spoken prompt.
+  const sp = { frameQuestions: [{ jp: "質問1です。", zh: "问题1" },
+                                 { jp: "質問2です。", zh: "问题2" }],
+               frameTasks: ["課題1です。", "課題2です。"] };
+  assert.deepEqual(pickFrameQuestion(sp, 1, 2), { jp: "質問2です。", zh: "问题2" });
+  assert.deepEqual(pickFrameQuestion(sp, 1, 3), { jp: "課題2です。", zh: "" });
+  assert.deepEqual(pickFrameQuestion({ frameQuestions: sp.frameQuestions }, 0, 1),
+    { jp: "このフレームを使って、自分のことを言ってください。", zh: "" });
+  assert.equal(pickFrameQuestion(null, 0, 0).jp,
+    "このフレームを使って、自分のことを言ってください。");
+  // No speech recognition -> type the answer instead.
+  assert.equal(frameAnswerMode(true), "voice");
+  assert.equal(frameAnswerMode(false), "type");
+  assert.equal(frameUsedLabel(true), "フレームを使いました。");
+  assert.equal(frameUsedLabel(false), "フレームを使っていません。");
+});
+
+test("frameQuestions: length gate, dropped whole, survive rewrite omission", async () => {
+  const e = env();
+  const expressions = [{ text: "○○のために、○○をしました" },
+                       { text: "○○したので、○○です" }];
+  const frameQuestions = [
+    { jp: "何のために日本語を勉強していますか。", zh: "为什么学日语" },
+    { jp: "最近、忙しかったですか。", zh: "最近忙吗" },
+  ];
+  const post = (body) => worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    body, { authorization: "Bearer test-admin" }), e);
+  // Own IP: the shared in-memory GET bucket is near its limit by now.
+  const detail = async () => (await (await worker.fetch(
+    req(`/api/episodes/${episodeBody.date}`,
+      { headers: { "cf-connecting-ip": "203.0.113.4" } }), e)).json()).episode;
+
+  let res = await post({ ...episodeBody, expressions, stepPrompts: {
+    frameTasks: ["課題1です。", "課題2です。"], frameQuestions } });
+  assert.equal(res.status, 201);
+  assert.deepEqual((await detail()).stepPrompts.frameQuestions, frameQuestions);
+
+  // Rewrite carrying stepPrompts but omitting frameQuestions keeps them.
+  res = await post({ ...episodeBody, expressions, stepPrompts: {
+    frameTasks: ["新しい課題1です。", "新しい課題2です。"] } });
+  assert.equal(res.status, 201);
+  let ep = await detail();
+  assert.deepEqual(ep.stepPrompts.frameQuestions, frameQuestions);
+  assert.equal(ep.stepPrompts.frameTasks[0], "新しい課題1です。");
+
+  // Rewrite omitting stepPrompts whole keeps them too (INVARIANTS 17).
+  res = await post({ ...episodeBody, expressions });
+  assert.equal(res.status, 201);
+  assert.deepEqual((await detail()).stepPrompts.frameQuestions, frameQuestions);
+
+  // Wrong length (or an empty jp) drops the whole list; the frontend
+  // then falls back to frameTasks text.
+  res = await post({ ...episodeBody, expressions, stepPrompts: {
+    frameTasks: ["課題1です。", "課題2です。"],
+    frameQuestions: [frameQuestions[0]] } });
+  assert.equal(res.status, 201);
+  assert.deepEqual((await detail()).stepPrompts.frameQuestions, []);
+  res = await post({ ...episodeBody, expressions, stepPrompts: {
+    frameQuestions: [frameQuestions[0], { jp: "  ", zh: "" }] } });
+  assert.equal(res.status, 201);
+  assert.deepEqual((await detail()).stepPrompts.frameQuestions, []);
+
+  // Kept questions are still length-gated against new expressions.
+  res = await post({ ...episodeBody, expressions, stepPrompts: { frameQuestions } });
+  assert.equal(res.status, 201);
+  res = await post({ ...episodeBody, expressions: [expressions[0]],
+    stepPrompts: { frameTasks: ["課題1です。"] } });
+  assert.equal(res.status, 201);
+  ep = await detail();
+  assert.deepEqual(ep.stepPrompts.frameQuestions, []);
+});
+
+test("ai check answer: usedFrame parsed/defaulted, per-email, re-check replaces, 502 keeps rows", async () => {
+  const e = env();
+  e.AI_BASE_URL = "https://ai.example.com/v1";
+  e.AI_API_KEY = "test-key";
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, expressions: [{ text: "○○のために、○○をしました" }] },
+    { authorization: "Bearer test-admin" }), e);
+  const ip = { "cf-connecting-ip": "203.0.113.4" };
+  const authA = { "cf-access-authenticated-user-email": "a@example.com", ...ip };
+  const authB = { "cf-access-authenticated-user-email": "b@example.com", ...ip };
+  const realFetch = globalThis.fetch;
+  let sentBody = null;
+  let reply = JSON.stringify({
+    verdict: "minor", usedFrame: true,
+    errors: [{ type: "particle", original: "仕事をため",
+      corrected: "仕事のため", explanation: "「ため」の前は「の」です。" }],
+    corrected: "仕事のために、日本語を勉強しています。",
+    comment: "框架用上了。",
+  });
+  globalThis.fetch = async (url, opts) => {
+    sentBody = JSON.parse(opts.body);
+    return new Response(JSON.stringify(
+      { choices: [{ message: { content: reply } }] }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const answer = (headers) => worker.fetch(jsonReq("/api/ai/check", "POST", {
+    date: "2026-12-17", kind: "answer", model: "m1",
+    text: "仕事をために、日本語を勉強しています",
+    frameText: "○○のために、○○をしました",
+    task: "何のために日本語を勉強していますか。",
+  }, headers), e);
+  try {
+    // Unauthenticated: 401. Unknown kind: still rejected.
+    assert.equal((await answer({})).status, 401);
+    let res = await worker.fetch(jsonReq("/api/ai/check", "POST",
+      { date: "2026-12-17", kind: "nope", text: "文です" }, authA), e);
+    assert.equal(res.status, 400);
+
+    res = await answer(authA);
+    assert.equal(res.status, 200);
+    const checked = await res.json();
+    assert.equal(checked.usedFrame, true);
+    assert.equal(checked.saved, 1);
+    // Prompt: spoken-answer transcript, homophones not errors, judge
+    // whether the question was answered and the frame used.
+    const prompt = sentBody.messages.map((m) => m.content).join("\n");
+    assert.match(prompt, /声で答えた文の音声認識の文字起こし/);
+    assert.match(prompt, /同音の漢字の違い/);
+    assert.match(prompt, /質問に答えているか/);
+    assert.match(prompt, /フレームを使っているか/);
+    assert.match(prompt, /"usedFrame":true/);
+    assert.match(prompt, /何のために日本語を勉強していますか/);
+
+    // Saved per email under kind=answer; the other email sees nothing.
+    res = await worker.fetch(req("/api/corrections", { headers: authA }), e);
+    let list = await res.json();
+    assert.equal(list.total, 1);
+    assert.equal(list.corrections[0].kind, "answer");
+    res = await worker.fetch(req("/api/corrections", { headers: authB }), e);
+    assert.equal((await res.json()).total, 0);
+
+    // Re-check the same sentence: missing usedFrame reads as false and
+    // the old error is replaced, not double-counted.
+    reply = JSON.stringify({
+      verdict: "wrong",
+      errors: [{ type: "meaning", original: "仕事をために",
+        corrected: "仕事のために", explanation: "框架没用对。" }],
+      corrected: "仕事のために、日本語を勉強しています。",
+      comment: "再试一次。",
+    });
+    res = await answer(authA);
+    assert.equal((await res.json()).usedFrame, false);
+    res = await worker.fetch(req("/api/corrections", { headers: authA }), e);
+    list = await res.json();
+    assert.equal(list.total, 1);
+    assert.equal(list.corrections[0].type, "meaning");
+
+    // Unparseable upstream reply: 502 and the saved row stays.
+    reply = "すみません、よく分かりません。";
+    res = await answer(authA);
+    assert.equal(res.status, 502);
+    assert.equal(e.DB._state.corrections.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("quick capture: atSec saved, duplicates merge, edit resets explanation", async () => {
@@ -1534,7 +1700,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=54/);
+  assert.match(html, /app.js\?v=55/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1893,4 +2059,33 @@ test("pure: shadowRangeState, shadowAutoChecks ±1s, merge = manual deriveStatus
   // manual checks survive merging
   assert.deepEqual(mergeShadowChecks([false, true, false], lines, []),
     [false, true, false]);
+});
+
+test("frame answer UI: voice entry per frame, typing fallback, migration 012", () => {
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  // Every frame card carries the spoken-answer block; recording reuses
+  // the shared capture from issue #2, transcript stays editable.
+  assert.ok(js.includes("frameAnswerHtml(ep, i)"));
+  assert.ok(js.includes("声で答える") && js.includes("frame-answer-text-"));
+  assert.ok(js.includes("bindFrameAnswers()"));
+  assert.match(js, /frameAnswerCapture[\s\S]*?startVoiceCapture\(\{ maxSec: 60/);
+  // No speech recognition -> button hidden, type-the-answer message.
+  assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
+  assert.ok(js.includes('kind: "answer"'));
+  assert.match(css, /\.frame-answer\{/);
+  assert.match(html, /app\.js\?v=55/);
+  assert.match(html, /styles\.css\?v=55/);
+  // Migration rebuilds the table with the answer kind and copies rows.
+  const migration = readFileSync(
+    new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE ai_corrections_new/);
+  assert.match(migration, /'answer'/);
+  assert.match(migration, /INSERT INTO ai_corrections_new[\s\S]*SELECT[\s\S]*FROM ai_corrections;/);
+  assert.match(migration, /DROP TABLE ai_corrections;/);
+  assert.match(migration, /ALTER TABLE ai_corrections_new RENAME TO ai_corrections;/);
+  assert.match(migration, /CREATE INDEX idx_corrections_user/);
+  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
+  assert.match(schema, /kind IN \('retell', 'frame', 'apply', 'review', 'answer'\)/);
 });

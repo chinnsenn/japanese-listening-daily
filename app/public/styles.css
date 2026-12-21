@@ -1141,3 +1141,14 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
 @media (max-width:880px){.shadow-box{padding:17px}.shadow-after .btn{flex:1}}
 .shadow-line-btn>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
 .shadow-line-btn .hint{flex:none}
+
+/* 声で答える（issue #4）：フレームカード内の質問・録音・答え欄 */
+.frame-answer{margin-top:20px;padding-top:6px;border-top:1px solid var(--line)}
+.frame-question{font-size:18px;line-height:1.7;margin:4px 0 0;font-weight:650}
+.frame .field-label{display:block;margin-top:16px;font-size:13.5px;color:var(--muted);font-weight:650}
+.frame-answer textarea.free-sentence{width:100%;box-sizing:border-box}
+.frame-answer-btn{min-height:48px}
+.frame-answer-btn.recording{background:var(--bad);color:#fff}
+.ai-check-used{margin:8px 0 0;font-weight:700}
+.ai-check-used.ok{color:#1a7f37}
+.ai-check-used.ng{color:#b25e09}
