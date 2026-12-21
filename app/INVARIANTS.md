@@ -35,6 +35,8 @@
 
 23. もう一段（issue #5）：extraSegments 最大2段・每段60–150秒・与主片段及彼此不重叠（边界相接可），不合法的段逐个丢弃，字段白名单（逐字稿进不了公开详情，出口再校验一遍）；重写省略保留、传 [] 清空。extraProgress 按邮箱隔离（blindDone 夹0–2、chunkRetells 转写只在本人的 progress），完成加练不改变主片段 deriveStatus 和今日分；连续天数规则不变——progress 有活动（含只有 extraProgress）即算当天活动。前端「当前片段」切换只改 segStart/segEnd 与播放位置、不重建 iframe（第14条），AB 钳制/captureAtSec/pbAutoAction 以当前片段为准（纯函数 segmentBounds/extraEntryVisible 在标记区测试抽出验证），uncertain_words.at_sec 仍存原视频秒、点播回正确位置；入口只在主片段 done 且有加练段时显示，加练页顶部有「今日の区間に戻る」，简化流程盲听2遍→分段复述→跟读、不出题。migration 013 须先跑远程 D1 再合并推送。
 
+24. 自由練習（issue #6）：过去期随时可重练（盲听/分段复述/跟读），记录单独存 free_sessions 按邮箱隔离（未登录 POST/GET 401、非法 mode 400、期不存在 404、durationSec 夹0–3600、GET from/to 按记录日 JST 日期过滤）。一次自由练习前后 progress 行逐字段相同、今日分（dayScores）不变、复习 +3/+7 队列不变（第10条）；自由练习不计连续天数——连续天数只看 progress 活动日期，stats 的 streak 查询不读 free_sessions（第15条），只有自由练习时 streak 为 0。stats 附 freeWeekly（最近4个7天桶、以 today 为终点、created_at 转 +9h 的 JST 日期，旧→新）与 freeThisWeek。前端 freeMode 中 scheduleSave 直接 no-op、collectProgress 不动 progress、applyShadowAutoChecks 不动、跟读录音只本地对比不 PUT R2 也不拉列表、盲听勾选与小复述只记本地（freeBlind/freeChunkList）；历史列表只有过去期（date<today）显示「もう一度練習」，自由页不出题不显逐字稿，退出回これまでの回、今日页重载不受影响。纯函数 freeModeLabel/freeEntryVisible/freeWeeklyCounts 在标记区测试抽出验证（与服务端桶口径一致）。migration 014 须先跑远程 D1 再合并推送。
+
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。
 - OWNER_EMAIL / SESSION_SECRET / ADMIN_TOKEN / AI_* 是 Worker secret，不在仓库；OWNER_EMAIL 写在 wrangler.toml vars 里保 CI 部署不丢。

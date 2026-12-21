@@ -1173,3 +1173,24 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
   .extra-finish .btn{flex:1}
 }
 #prev-btn[hidden],#next-btn[hidden]{display:none!important}
+
+/* 自由練習（issue #6）：前の回の再練習。今日の部品をそのまま使う */
+.free-entry-btn{min-height:48px;margin-top:10px;margin-right:10px}
+.free-hero{margin-top:18px}
+.free-controls{margin-top:22px;padding:18px 20px;border-radius:var(--r-md);background:var(--bg2)}
+.free-mode-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.free-mode-row .field-label{font-size:13.5px;color:var(--muted);font-weight:650}
+.free-mode-seg button{min-height:40px;padding:6px 18px;font-size:15px}
+.free-controls .hint{margin:10px 0 0}
+.free-finish-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.free-finish-row .btn{min-height:52px}
+.free-elapsed{color:var(--muted);font-variant-numeric:tabular-nums}
+.free-elapsed b{color:var(--ink)}
+.free-main{margin-top:28px}
+.free-main .section-title{margin-top:0}
+.free-finish-bottom{margin:26px 0 8px}
+@media (max-width:880px){
+  .free-controls{padding:16px}
+  .free-finish-row .btn{flex:1}
+  .free-entry-btn{display:block;width:100%;margin-right:0}
+}
