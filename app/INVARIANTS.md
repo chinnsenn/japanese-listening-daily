@@ -29,7 +29,7 @@
 
 20. 構造改動（2026-12-20）：导航只有今日/復習/記録（日历/历史/言葉为記録子页签）；逐字稿入口只在第4步之后；造句产出只在第3步（第2步无 apply 输入）；记录卡完成整期后才出现；完成自动判定 deriveStatus（盲听≥1+关门+题目+跟读≥1，旧 done+关门保留，手动 status 忽略）；今日分 computeDayScore＝复述50+题目30+AI20（AI 每错-20，缺项重归一），stats dayScores 按邮箱隔离；手机步进按钮并入播放条。纯函数与静态结构有测试钉住。
 
-21. 2回目の区切り復述（issue #2）：retellCheckpoints は2–4点・t が [segmentStartSec+5, segmentEndSec] 内・厳密増加・間隔15秒以上・jp 非空のときだけ保存し、不合法は全体破棄で []（前端は defaultCheckpoints で3等分に回退）；管理者重写で省略したら旧値を保持。chunkRetells は最大4条・転写400字まで・本人の progress だけに返し、公開详情/他人/stats に出さない。純関数 defaultCheckpoints/nextCheckpoint（AB中・メモ入力中は止まらない、済んだ点は戻っても再発火しない）は标记区でテスト抽出検証。声に出す関門は第2步のまま（小復述では過関しない）。Memo 保存後の自動再開は未完了の区切り点を飛び越えない（点に届いていたらカードを開く）。migration 011 须先跑远程 D1 再合并推送。
+21. 2回目の区切り復述（issue #2）：retellCheckpoints は2–4点・t が [segmentStartSec+5, segmentEndSec-1] 内（最後の点は終点の1秒前まで。終点ちょうどは終了判定と競合してカードが開かないことがある）・厳密増加・間隔15秒以上・jp 非空のときだけ保存し、不合法は全体破棄で []（前端は defaultCheckpoints で3等分に回退）；管理者重写で省略したら旧値を保持。chunkRetells は最大4条・転写400字まで・本人の progress だけに返し、公開详情/他人/stats に出さない。純関数 defaultCheckpoints/nextCheckpoint（AB中・メモ入力中は止まらない、済んだ点は戻っても再発火しない）は标记区でテスト抽出検証。声に出す関門は第2步のまま（小復述では過関しない）。Memo 保存後の自動再開は未完了の区切り点を飛び越えない（点に届いていたらカードを開く）。カードを開いたtickでは区間繰り返し等の自動seekを走らせない。スキップした点は skipped 印付きで chunkRetells に保存し、刷新後に再発火しない。メモ入力中の判定は入力状態（再開予約・フォーカス）で見て、未保存の残り文字だけでは止めない。migration 011 须先跑远程 D1 再合并推送。
 
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。

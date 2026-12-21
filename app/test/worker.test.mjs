@@ -1531,7 +1531,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app\.js\?v=51/);
+  assert.match(html, /app.js\?v=52/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1691,7 +1691,7 @@ test("retellCheckpoints round-trip and survive rewrite without them", async () =
   const retellCheckpoints = [
     { t: 330, jp: "ここまでの移動を一文で言ってください。", zh: "说移动" },
     { t: 370, jp: "ここまでの気持ちを一文で言ってください。", zh: "说感受" },
-    { t: 410, jp: "最後までを一文で言ってください。", zh: "说结尾" },
+    { t: 409, jp: "最後までを一文で言ってください。", zh: "说结尾" }, // segEnd-1 is allowed
   ];
   let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
     { ...episodeBody, retellCheckpoints },
@@ -1716,6 +1716,7 @@ test("invalid retellCheckpoints are dropped whole, detail returns []", async () 
     [cp(310), cp(340), cp(370), cp(395), cp(410)],        // 5 points
     [cp(370), cp(330)],                                   // not increasing
     [cp(299), cp(370)],                                   // before start+5
+    [cp(330), cp(410)],                                   // last point at segEnd (races end handling)
     [cp(330), cp(411)],                                   // past segment end
     [cp(330), cp(340)],                                   // gap < 15s
     [cp(330), { t: 370, jp: "  ", zh: "" }],              // empty jp
@@ -1743,6 +1744,7 @@ test("chunkRetells only in own progress, never public/other/stats", async () => 
   const chunkRetells = [
     { i: 0, durationSec: 8, transcript: "駅まで歩きました。", at: "2026-12-21T00:00:00Z" },
     { i: 1, durationSec: 999, transcript: "x".repeat(500), at: "" },
+    { i: 2, durationSec: 0, transcript: "", skipped: true, at: "2026-12-21T00:01:00Z" },
     { i: 1, durationSec: 3, transcript: "dup", at: "" },
     { i: 9, durationSec: 3, transcript: "bad index", at: "" },
   ];
@@ -1752,16 +1754,18 @@ test("chunkRetells only in own progress, never public/other/stats", async () => 
   // own progress: capped at 4, transcript <= 400, duration clamped, deduped
   res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: authA }), e);
   let data = await res.json();
-  assert.equal(data.progress.chunkRetells.length, 2);
+  assert.equal(data.progress.chunkRetells.length, 3);
   assert.equal(data.progress.chunkRetells[0].transcript, "駅まで歩きました。");
   assert.equal(data.progress.chunkRetells[1].durationSec, 180);
   assert.equal(data.progress.chunkRetells[1].transcript.length, 400);
+  // skipped point persists (refresh must not stop there again)
+  assert.equal(data.progress.chunkRetells[2].skipped, true);
   // omission on later save preserves chunk retells
   await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
     { blindDone: 2 }, authA), e);
   res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: authA }), e);
   data = await res.json();
-  assert.equal(data.progress.chunkRetells.length, 2);
+  assert.equal(data.progress.chunkRetells.length, 3);
   // public detail: no transcript anywhere
   res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
   assert.ok(!(await res.text()).includes("駅まで歩きました"));
@@ -1787,7 +1791,7 @@ test("pure: defaultCheckpoints and nextCheckpoint rules", () => {
   const cps = defaultCheckpoints(305, 414); // 109s segment
   assert.equal(cps.length, 3);
   assert.ok(cps[0].t < cps[1].t && cps[1].t < cps[2].t);
-  assert.equal(cps[2].t, 414);
+  assert.equal(cps[2].t, 413); // segEnd-1, never segEnd itself
   assert.ok(cps.every((c) => c.jp));
   const base = { checkpoints: cps, done: [], abActive: false, memoTyping: false };
   assert.equal(nextCheckpoint({ ...base, t: cps[0].t - 1 }), null);
@@ -1799,4 +1803,6 @@ test("pure: defaultCheckpoints and nextCheckpoint rules", () => {
   assert.equal(nextCheckpoint({ ...base, t: cps[0].t + 5, done: [0] }), null);
   assert.equal(nextCheckpoint({ ...base, t: cps[1].t, done: [0] }).i, 1);
   assert.equal(nextCheckpoint({ ...base, t: 414, done: [0, 1, 2] }), null);
+  // tick landing in the end zone [segEnd-0.08, segEnd) still opens last card
+  assert.equal(nextCheckpoint({ ...base, t: 414 - 0.05, done: [0, 1] }).i, 2);
 });

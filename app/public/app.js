@@ -219,8 +219,10 @@ function defaultCheckpoints(segStart, segEnd) {
   const dur = end - start;
   const jp = "ここまでを、一文で言ってください。";
   const zh = "用一句话说刚才这一小段";
+  // 最後の点は終点の1秒前まで。終点ちょうどだと、終了判定
+  // （segEnd-0.08〜）と競合して約1/3の確率でカードが開かない。
   return [1, 2, 3].map((k) => ({
-    t: Math.round(start + (dur * k) / 3), jp, zh,
+    t: Math.min(Math.round(start + (dur * k) / 3), end - 1), jp, zh,
   }));
 }
 // 次に止まる点。AB繰り返し中・メモ入力中は止まらない（不変条件7・19）。
@@ -264,8 +266,11 @@ function chunkPass2() {
     (current.progress.blindDone || 0) === 1;
 }
 function memoTypingNow() {
+  // 「入力中」だけを見る。未保存の文字が残っているだけでは止めない
+  // （残り文字で全ての区切り点が不発になるのを防ぐ）。
   const input = document.getElementById("memo-input");
-  return Boolean(input && input.value.trim());
+  return Boolean(memoPendingResume ||
+    (input && document.activeElement === input));
 }
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
@@ -347,6 +352,7 @@ function pbUpdate(fromTimer = false) {
       } } }
   if (t < segEnd - 1.5) pbEnded = false; // 区間内に戻ったら終了闩を解く
   // 2回目の区切り復述：点に届いたら止めてカードを開く（タイマー経由だけ）
+  let openedChunk = false;
   if (fromTimer && state === 1 && freeUntil === null && !chunkActive &&
       chunkPass2()) {
     const cp = nextCheckpoint({ checkpoints: chunkCheckpoints(), t,
@@ -355,11 +361,12 @@ function pbUpdate(fromTimer = false) {
     if (cp) {
       try { ytPlayer.pauseVideo(); } catch {}
       openChunkCard(cp);
+      openedChunk = true; // 同じtickで区間繰り返し等を走らせない
     }
   }
   // 自動seekはタイマー経由だけ。onStateChange経由でseekすると
   // seek→状態変化→seek の無限ループになり、qoe統計が洪水になる。
-  const action = pbAutoAction({ state, t, segStart, segEnd, abA, abB, loopAll,
+  const action = openedChunk ? null : pbAutoAction({ state, t, segStart, segEnd, abA, abB, loopAll,
     freeUntil, ended: pbEnded, fromTimer,
     cooldownOk: Date.now() - pbAutoSeekAt >= 900 });
   if (action) {
@@ -2098,7 +2105,8 @@ function renderChunkSummary() {
   const el = document.getElementById("chunk-summary");
   if (!el || !current) return;
   const total = chunkCheckpoints().length;
-  const saved = (current.progress.chunkRetells || []).length;
+  const saved = (current.progress.chunkRetells || [])
+    .filter((c) => !c.skipped).length;
   el.textContent = saved
     ? `小さい復述 ${saved} / ${total} 済みました`
     : "1回目のチェックの後、2回目で区切りごとに止まります";
@@ -2122,6 +2130,21 @@ function openChunkCard(cp) {
   card.scrollIntoView({ block: "nearest", behavior: "smooth" });
   btn.focus({ preventScroll: true });
 }
+// スキップ／録音なしの次へも保存する。刷新後に同じ点で
+// もう一度止まらないように（skipped 印付きで chunkRetells に残す）。
+function markChunkSkipped(cp) {
+  if (!cp || !current) return;
+  chunkDone.add(cp.i);
+  // 録音済みの記録はスキップで上書きしない
+  if ((current.progress.chunkRetells || [])
+      .some((c) => c.i === cp.i && !c.skipped)) return;
+  const list = (current.progress.chunkRetells || [])
+    .filter((c) => c.i !== cp.i);
+  list.push({ i: cp.i, durationSec: 0, transcript: "", skipped: true,
+    at: new Date().toISOString() });
+  current.progress.chunkRetells = list.sort((a, b) => a.i - b.i);
+  if (loggedIn) scheduleSave();
+}
 function closeChunkCard(resume) {
   const cp = chunkActive;
   chunkActive = null;
@@ -2142,7 +2165,7 @@ function bindChunkCard() {
     modeBtn.textContent = `2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}`;
     modeBtn.setAttribute("aria-pressed", String(chunkModeOn));
     if (!chunkModeOn && chunkActive && !chunkCapture) {
-      chunkDone.add(chunkActive.i);
+      markChunkSkipped(chunkActive);
       closeChunkCard(true);
     }
   };
@@ -2186,13 +2209,14 @@ function bindChunkCard() {
   const nextBtn = document.getElementById("chunk-next-btn");
   if (nextBtn) nextBtn.onclick = () => {
     if (!chunkActive || chunkCapture?.recording) return;
-    chunkDone.add(chunkActive.i);
+    // 録音済みなら保存済み。未録音の次へはスキップとして残す
+    if (!chunkDone.has(chunkActive.i)) markChunkSkipped(chunkActive);
     closeChunkCard(true);
   };
   const skipBtn = document.getElementById("chunk-skip-btn");
   if (skipBtn) skipBtn.onclick = () => {
     if (!chunkActive || chunkCapture?.recording) return;
-    chunkDone.add(chunkActive.i);
+    markChunkSkipped(chunkActive);
     closeChunkCard(true);
   };
 }

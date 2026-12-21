@@ -247,7 +247,9 @@ function sanitizeRetellCheckpoints(body, segStart, segEnd) {
     const t = Number(c?.t);
     const jp = String(c?.jp || "").trim();
     if (!Number.isFinite(t) || !jp) return [];
-    if (t < start + 5 || t > end) return [];
+    // Last point at most segEnd-1: at segEnd exactly it races the
+    // segment-end handling and the card may never open.
+    if (t < start + 5 || t > end - 1) return [];
     if (out.length && t - out[out.length - 1].t < 15) return [];
     out.push({ t, jp: jp.slice(0, 300), zh: String(c?.zh || "").slice(0, 200) });
   }
@@ -267,6 +269,7 @@ function sanitizeChunkRetells(body) {
       i,
       durationSec: Math.max(0, Math.min(180, Math.round(Number(c?.durationSec) || 0))),
       transcript: String(c?.transcript || "").slice(0, 400),
+      ...(c?.skipped ? { skipped: true } : {}),
       at: String(c?.at || "").slice(0, 40),
     });
     if (out.length >= 4) break;
