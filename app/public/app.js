@@ -211,6 +211,35 @@ function computeDayScore(o) {
   const w = parts.reduce((a, x) => a + x[0], 0);
   return Math.round(parts.reduce((a, x) => a + x[0] * x[1], 0) / w);
 }
+// ---- 2回目の区切り復述（issue #2）----
+// 管理者が点を書いていない回は、区間を3つに分けた既定の点を使う。
+function defaultCheckpoints(segStart, segEnd) {
+  const start = Number(segStart) || 0, end = Number(segEnd) || 0;
+  if (!(end > start)) return [];
+  const dur = end - start;
+  const jp = "ここまでを、一文で言ってください。";
+  const zh = "用一句话说刚才这一小段";
+  // 最後の点は終点の1秒前まで。終点ちょうどだと、終了判定
+  // （segEnd-0.08〜）と競合して約1/3の確率でカードが開かない。
+  return [1, 2, 3].map((k) => ({
+    t: Math.min(Math.round(start + (dur * k) / 3), end - 1), jp, zh,
+  }));
+}
+// 次に止まる点。AB繰り返し中・メモ入力中は止まらない（不変条件7・19）。
+// 済んだ点は、前に戻って聞き直しても二度と止まらない。
+function nextCheckpoint(o) {
+  if (!o || o.abActive || o.memoTyping) return null;
+  const list = Array.isArray(o.checkpoints) ? o.checkpoints : [];
+  const done = new Set(Array.isArray(o.done) ? o.done : []);
+  const t = Number(o.t);
+  if (!Number.isFinite(t)) return null;
+  for (let i = 0; i < list.length; i++) {
+    if (done.has(i)) continue;
+    if (t >= Number(list[i]?.t)) return { ...list[i], i };
+    return null; // まだ次の点に届いていない
+  }
+  return null;
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -221,6 +250,28 @@ let ytPlayer = null, ytReady = false, segStart = 0, segEnd = 0, segVideoId = "",
 let abA = null, abB = null, loopAll = false, freeUntil = null, nowLineT = null, pendingLine = null;
 let pbEnded = false, pbAutoSeekAt = 0; // 終了闩と自動seek冷却（qoe洪水防止） // freeUntil: スクリプトの文を押したとき、その文の終わりまで区間外でも再生 // AB 点（絶対秒）。回が変わると解除。loopAll は区間全体の繰り返し。
 let memoPendingResume = false; // 速メモで止めた再生を、保存／取消で再開するか
+// 2回目の区切り復述：済んだ点（録音・スキップ）と、今開いているカード
+let chunkDone = new Set();
+let chunkActive = null; // { i, t, jp, zh } | null
+let chunkModeOn = true;
+try { chunkModeOn = localStorage.getItem("jld-chunk-mode") !== "0"; } catch {}
+function chunkCheckpoints() {
+  const list = current?.episode?.retellCheckpoints;
+  return Array.isArray(list) && list.length >= 2 && list.length <= 4
+    ? list : defaultCheckpoints(segStart, segEnd);
+}
+function chunkPass2() {
+  // 2回目＝1回目のチェックが済んで、2回目がまだの間だけ止まる
+  return chunkModeOn && curStep === 0 && current &&
+    (current.progress.blindDone || 0) === 1;
+}
+function memoTypingNow() {
+  // 「入力中」だけを見る。未保存の文字が残っているだけでは止めない
+  // （残り文字で全ての区切り点が不発になるのを防ぐ）。
+  const input = document.getElementById("memo-input");
+  return Boolean(memoPendingResume ||
+    (input && document.activeElement === input));
+}
 function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
 function pbNow() { try { return ytPlayer.getCurrentTime() || segStart; } catch { return segStart; } }
 function pbSeek(t, play) {
@@ -240,6 +291,12 @@ function memoPauseForTyping() {
 function memoFinishTyping(type) { // "done" | "cancel" | "fail"
   const r = memoPauseTransition(memoPendingResume, { type });
   memoPendingResume = r.pendingResume;
+  // 未完了の区切り点を飛び越えて再開しない：点に届いていたらカードを開く
+  if (r.resume && chunkPass2() && !chunkActive) {
+    const cp = nextCheckpoint({ checkpoints: chunkCheckpoints(), t: pbNow(),
+      done: [...chunkDone], abActive: abActive(), memoTyping: false });
+    if (cp) { openChunkCard(cp); return; }
+  }
   if (r.resume && ytPlayer && ytReady) {
     try { ytPlayer.playVideo(); } catch {}
     startPbTimer(); pbUpdate();
@@ -294,9 +351,22 @@ function pbUpdate(fromTimer = false) {
             behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       } } }
   if (t < segEnd - 1.5) pbEnded = false; // 区間内に戻ったら終了闩を解く
+  // 2回目の区切り復述：点に届いたら止めてカードを開く（タイマー経由だけ）
+  let openedChunk = false;
+  if (fromTimer && state === 1 && freeUntil === null && !chunkActive &&
+      chunkPass2()) {
+    const cp = nextCheckpoint({ checkpoints: chunkCheckpoints(), t,
+      done: [...chunkDone], abActive: abActive(),
+      memoTyping: memoTypingNow() });
+    if (cp) {
+      try { ytPlayer.pauseVideo(); } catch {}
+      openChunkCard(cp);
+      openedChunk = true; // 同じtickで区間繰り返し等を走らせない
+    }
+  }
   // 自動seekはタイマー経由だけ。onStateChange経由でseekすると
   // seek→状態変化→seek の無限ループになり、qoe統計が洪水になる。
-  const action = pbAutoAction({ state, t, segStart, segEnd, abA, abB, loopAll,
+  const action = openedChunk ? null : pbAutoAction({ state, t, segStart, segEnd, abA, abB, loopAll,
     freeUntil, ended: pbEnded, fromTimer,
     cooldownOk: Date.now() - pbAutoSeekAt >= 900 });
   if (action) {
@@ -801,6 +871,7 @@ function defaultProgress() {
   return {
     answers: [], score: null, blindDone: 0, firstListenPct: null,
     retellScore: null, retellTranscript: "", retellDone: false, retellSkipped: false,
+    chunkRetells: [],
     shadowing: [false, false, false], missedWordsText: "",
     status: "not_started", notes: "",
   };
@@ -980,6 +1051,8 @@ async function renderEpisode(date) {
     checked: data.progress?.score !== null && data.progress?.score !== undefined,
   };
   curStep = 0;
+  chunkActive = null;
+  chunkDone = new Set((current.progress.chunkRetells || []).map((c) => c.i));
   visited.clear();
   visited.add(0);
   const ep = current.episode;
@@ -1031,6 +1104,27 @@ async function renderEpisode(date) {
         <p class="lede lede-sm">下のプレーヤーで、字幕なしで3回聞きます。分からない言葉は過ぎてください。</p>
         ${howHtml("1回目は止めないで、全体の話と文の形だけ聞きます。2回目は下の3つのカードの合図を聞きます。3回目は止まったところだけ、プレーヤーのABボタンで聞き直します。書き取りはしません。")}
         <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモ窓へ。書く間、音声は止まります。</p>
+        <div class="chunk-mode-row">
+          <button type="button" class="btn ghost chunk-mode-btn" id="chunk-mode-btn"
+            aria-pressed="${chunkModeOn}">2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}</button>
+          <span class="hint" id="chunk-summary"></span>
+        </div>
+        <div class="chunk-card" id="chunk-card" hidden>
+          <p class="chunk-card-head"><span id="chunk-card-count"></span>
+            <span lang="zh">暂停一下，用一句话说刚听到的</span></p>
+          <p class="chunk-card-prompt jp" id="chunk-card-prompt"></p>
+          <p class="hint" id="chunk-card-zh" lang="zh"></p>
+          <div class="rec-row">
+            <button type="button" class="btn" id="chunk-rec-btn">● 録音を始める</button>
+            <span class="rec-time" id="chunk-rec-time" aria-live="polite"></span>
+          </div>
+          <p class="rec-msg" id="chunk-rec-msg" aria-live="polite"></p>
+          <p class="rec-transcript jp" id="chunk-transcript"></p>
+          <div class="chunk-card-actions">
+            <button type="button" class="btn" id="chunk-next-btn">次へ</button>
+            <button type="button" class="btn ghost" id="chunk-skip-btn">スキップ</button>
+          </div>
+        </div>
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
@@ -1083,7 +1177,7 @@ async function renderEpisode(date) {
           <div class="rec-row">
             <button type="button" class="btn" id="rec-btn">● 録音を始める</button>
             <span class="rec-time" id="rec-time" aria-live="polite"></span>
-            <button type="button" class="btn ghost" id="rec-orig-btn">原音を聞く</button>
+            <button type="button" class="btn ghost" id="rec-orig-btn" hidden>原音で確かめる</button>
           </div>
           <p class="rec-msg" id="rec-msg" aria-live="polite"></p>
           <div class="rec-play" id="rec-play" hidden>
@@ -1936,8 +2030,198 @@ function replaySegment() {
 }
 
 
+
+// ---- 録音の共通部品：MediaRecorder＋ブラウザ文字起こし ----
+// ステップ2の整段復述と、2回目の小復述カードで共用する。
+// 文字起こしが無いブラウザ（Firefox等）では transcript は空で、
+// 長さだけ返る。エラーは日本語メッセージで投げる。
+async function startVoiceCapture({ maxSec = 180, onTick } = {}) {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined")
+    throw new Error("このブラウザでは録音できません。ChromeかSafariで開いてください。");
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    throw new Error("マイクを使えませんでした。ブラウザの設定でマイクを許可して、もう一度試してください。");
+  }
+  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"]
+    .find((m) => MediaRecorder.isTypeSupported(m)) || "";
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null, heardFinal = "", heardInterim = "";
+  if (SR) {
+    try {
+      recognition = new SR();
+      recognition.lang = "ja-JP";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.onresult = (e) => {
+        heardInterim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const text = e.results[i][0]?.transcript || "";
+          if (e.results[i].isFinal) heardFinal += text;
+          else heardInterim += text;
+        }
+      };
+      recognition.onerror = () => {}; // 使えなければ長さだけ
+      recognition.start();
+    } catch { recognition = null; }
+  }
+  const startedAt = Date.now();
+  let tick = null;
+  const stopped = new Promise((resolve) => {
+    rec.onstop = async () => {
+      clearInterval(tick);
+      stream.getTracks().forEach((tr) => tr.stop());
+      const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      const type = (rec.mimeType || mime || "audio/webm").split(";")[0];
+      const blob = new Blob(chunks, { type });
+      // 文字起こしの最後の結果が届くまで少し待つ
+      try { recognition?.stop(); } catch {}
+      await new Promise((r) => setTimeout(r, 600));
+      resolve({ durationSec, transcript: (heardFinal + heardInterim).trim(),
+        blob, type });
+    };
+  });
+  rec.start();
+  const renderTick = () => {
+    const sec = Math.floor((Date.now() - startedAt) / 1000);
+    if (onTick) onTick(sec);
+    if (sec >= maxSec && rec.state === "recording") rec.stop();
+  };
+  renderTick();
+  tick = setInterval(renderTick, 500);
+  return {
+    get recording() { return rec.state === "recording"; },
+    stop() { if (rec.state === "recording") rec.stop(); return stopped; },
+  };
+}
+
+// ---- 2回目の区切り復述カード ----
+let chunkCapture = null;
+function renderChunkSummary() {
+  const el = document.getElementById("chunk-summary");
+  if (!el || !current) return;
+  const total = chunkCheckpoints().length;
+  const saved = (current.progress.chunkRetells || [])
+    .filter((c) => !c.skipped).length;
+  el.textContent = saved
+    ? `小さい復述 ${saved} / ${total} 済みました`
+    : "1回目のチェックの後、2回目で区切りごとに止まります";
+}
+function openChunkCard(cp) {
+  chunkActive = cp;
+  const card = document.getElementById("chunk-card");
+  if (!card) return;
+  const total = chunkCheckpoints().length;
+  document.getElementById("chunk-card-count").textContent =
+    `区切り ${cp.i + 1} / ${total}`;
+  document.getElementById("chunk-card-prompt").textContent = cp.jp || "";
+  document.getElementById("chunk-card-zh").textContent = cp.zh || "";
+  document.getElementById("chunk-transcript").textContent = "";
+  document.getElementById("chunk-rec-msg").textContent = "";
+  document.getElementById("chunk-rec-time").textContent = "";
+  const btn = document.getElementById("chunk-rec-btn");
+  btn.textContent = "● 録音を始める";
+  btn.classList.remove("recording");
+  card.hidden = false;
+  card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  btn.focus({ preventScroll: true });
+}
+// スキップ／録音なしの次へも保存する。刷新後に同じ点で
+// もう一度止まらないように（skipped 印付きで chunkRetells に残す）。
+function markChunkSkipped(cp) {
+  if (!cp || !current) return;
+  chunkDone.add(cp.i);
+  // 録音済みの記録はスキップで上書きしない
+  if ((current.progress.chunkRetells || [])
+      .some((c) => c.i === cp.i && !c.skipped)) return;
+  const list = (current.progress.chunkRetells || [])
+    .filter((c) => c.i !== cp.i);
+  list.push({ i: cp.i, durationSec: 0, transcript: "", skipped: true,
+    at: new Date().toISOString() });
+  current.progress.chunkRetells = list.sort((a, b) => a.i - b.i);
+  if (loggedIn) scheduleSave();
+}
+function closeChunkCard(resume) {
+  const cp = chunkActive;
+  chunkActive = null;
+  const card = document.getElementById("chunk-card");
+  if (card) card.hidden = true;
+  renderChunkSummary();
+  if (!resume || !cp || !ytPlayer || !ytReady) return;
+  if (cp.t >= segEnd - 0.3) { pbEnded = true; pbUpdate(); return; }
+  try { ytPlayer.playVideo(); } catch {}
+  startPbTimer(); pbUpdate();
+}
+function bindChunkCard() {
+  renderChunkSummary();
+  const modeBtn = document.getElementById("chunk-mode-btn");
+  if (modeBtn) modeBtn.onclick = () => {
+    chunkModeOn = !chunkModeOn;
+    try { localStorage.setItem("jld-chunk-mode", chunkModeOn ? "1" : "0"); } catch {}
+    modeBtn.textContent = `2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}`;
+    modeBtn.setAttribute("aria-pressed", String(chunkModeOn));
+    if (!chunkModeOn && chunkActive && !chunkCapture) {
+      markChunkSkipped(chunkActive);
+      closeChunkCard(true);
+    }
+  };
+  const recBtn = document.getElementById("chunk-rec-btn");
+  const msg = document.getElementById("chunk-rec-msg");
+  const timeEl = document.getElementById("chunk-rec-time");
+  if (recBtn) recBtn.onclick = async () => {
+    if (!chunkActive) return;
+    if (chunkCapture?.recording) {
+      recBtn.disabled = true;
+      const result = await chunkCapture.stop();
+      chunkCapture = null;
+      recBtn.disabled = false;
+      recBtn.textContent = "● もう一度録音する";
+      recBtn.classList.remove("recording");
+      timeEl.textContent = fmtClock(result.durationSec);
+      document.getElementById("chunk-transcript").textContent =
+        result.transcript ? `聞き取り：${result.transcript}` : "";
+      msg.textContent = result.transcript
+        ? "言えました。「次へ」で続きを聞きます。"
+        : `${result.durationSec}秒言えました。「次へ」で続きを聞きます。`;
+      const list = (current.progress.chunkRetells || [])
+        .filter((c) => c.i !== chunkActive.i);
+      list.push({ i: chunkActive.i, durationSec: result.durationSec,
+        transcript: result.transcript.slice(0, 400),
+        at: new Date().toISOString() });
+      current.progress.chunkRetells = list.sort((a, b) => a.i - b.i);
+      chunkDone.add(chunkActive.i);
+      if (loggedIn) scheduleSave();
+      renderChunkSummary();
+      return;
+    }
+    try {
+      chunkCapture = await startVoiceCapture({ maxSec: 60,
+        onTick: (sec) => { timeEl.textContent = fmtClock(sec); } });
+    } catch (err) { msg.textContent = err.message; return; }
+    recBtn.textContent = "■ 止める";
+    recBtn.classList.add("recording");
+    msg.textContent = "録音しています。一文で言ってください。";
+  };
+  const nextBtn = document.getElementById("chunk-next-btn");
+  if (nextBtn) nextBtn.onclick = () => {
+    if (!chunkActive || chunkCapture?.recording) return;
+    // 録音済みなら保存済み。未録音の次へはスキップとして残す
+    if (!chunkDone.has(chunkActive.i)) markChunkSkipped(chunkActive);
+    closeChunkCard(true);
+  };
+  const skipBtn = document.getElementById("chunk-skip-btn");
+  if (skipBtn) skipBtn.onclick = () => {
+    if (!chunkActive || chunkCapture?.recording) return;
+    markChunkSkipped(chunkActive);
+    closeChunkCard(true);
+  };
+}
+
 // ---- 録音（ステップ2）：MediaRecorder、最新1つをアカウントに保存 ----
-let mediaRec = null, recChunks = [], recStream = null, recStartedAt = 0, recTick = null;
 function bindRecorder() {
   const btn = document.getElementById("rec-btn");
   if (!btn) return;
@@ -1949,8 +2233,7 @@ function bindRecorder() {
   const gateEl = document.getElementById("rec-gate");
   const scoreBox = document.getElementById("rec-score");
   const selfBox = document.getElementById("rec-self");
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let recognition = null, heardFinal = "", heardInterim = "", pendingFallback = null;
+  let capture = null, pendingFallback = null;
 
   const gateText = () => {
     const p = current.progress;
@@ -2016,6 +2299,9 @@ function bindRecorder() {
     };
   });
 
+  const origBtn = document.getElementById("rec-orig-btn");
+  const showOrig = () => { if (origBtn) origBtn.hidden = false; };
+  if (current.recording || current.progress.retellDone) showOrig();
   const showSaved = () => {
     const r = current?.recording;
     if (!r) return;
@@ -2024,62 +2310,26 @@ function bindRecorder() {
     playBox.hidden = false;
   };
   showSaved();
-  document.getElementById("rec-orig-btn").onclick = () => replaySegment();
-  const stopTracks = () => { recStream?.getTracks().forEach((t) => t.stop()); recStream = null; };
-  const startRecognition = () => {
-    heardFinal = ""; heardInterim = "";
-    if (!SR) return;
-    try {
-      recognition = new SR();
-      recognition.lang = "ja-JP";
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.onresult = (e) => {
-        heardInterim = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const text = e.results[i][0]?.transcript || "";
-          if (e.results[i].isFinal) heardFinal += text;
-          else heardInterim += text;
-        }
-      };
-      recognition.onerror = () => {}; // 使えなければ自己評価へ落とす
-      recognition.start();
-    } catch { recognition = null; }
+  // 言い終わったら原音を1回だけ聞いて比べる（繰り返しは解除）
+  if (origBtn) origBtn.onclick = () => {
+    loopAll = false;
+    document.getElementById("pb-loop")?.classList.remove("on");
+    replaySegment();
   };
   btn.onclick = async () => {
-    if (mediaRec && mediaRec.state === "recording") { mediaRec.stop(); return; }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      msg.textContent = "このブラウザでは録音できません。ChromeかSafariで開いてください。";
-      return;
-    }
-    try {
-      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      msg.textContent = "マイクを使えませんでした。ブラウザの設定でマイクを許可して、もう一度試してください。";
-      return;
-    }
-    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"]
-      .find((m) => MediaRecorder.isTypeSupported(m)) || "";
-    mediaRec = new MediaRecorder(recStream, mime ? { mimeType: mime } : undefined);
-    recChunks = [];
-    mediaRec.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
-    mediaRec.onstop = async () => {
-      clearInterval(recTick);
+    if (capture?.recording) {
+      btn.disabled = true;
+      const { durationSec: duration, transcript, blob, type } =
+        await capture.stop();
+      capture = null;
+      btn.disabled = false;
       btn.textContent = "● もう一度録音する";
       btn.classList.remove("recording");
       timeEl.textContent = "";
-      stopTracks();
-      const duration = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
-      const type = (mediaRec.mimeType || mime || "audio/webm").split(";")[0];
-      const blob = new Blob(recChunks, { type });
       audio.src = URL.createObjectURL(blob);
       meta.textContent = `${fmtClock(duration)}・今の録音`;
       playBox.hidden = false;
-      // 文字起こしの最後の結果が届くまで少し待つ
-      try { recognition?.stop(); } catch {}
-      await new Promise((r) => setTimeout(r, 600));
-      const transcript = (heardFinal + heardInterim).trim();
-      recognition = null;
+      showOrig();
       const frames = current.episode.expressions || [];
       const result = scoreRetell({ transcript, durationSec: duration, frames });
       if (result.mode === "fallback" && result.score === null) {
@@ -2114,20 +2364,15 @@ function bindRecorder() {
       } catch (err) {
         msg.textContent = `保存できませんでした：${err.message}。録音はこの画面で聞けます。`;
       }
-    };
-    mediaRec.start();
-    startRecognition();
-    recStartedAt = Date.now();
+      return;
+    }
+    try {
+      capture = await startVoiceCapture({ maxSec: 180,
+        onTick: (sec) => { timeEl.textContent = fmtClock(sec); } });
+    } catch (err) { msg.textContent = err.message; return; }
     btn.textContent = "■ 止める";
     btn.classList.add("recording");
     msg.textContent = "録音しています。自分の言葉で話してください。15秒以上話してください。";
-    const tick = () => {
-      const sec = Math.floor((Date.now() - recStartedAt) / 1000);
-      timeEl.textContent = fmtClock(sec);
-      if (sec >= 180 && mediaRec.state === "recording") mediaRec.stop();
-    };
-    tick();
-    recTick = setInterval(tick, 500);
   };
 }
 
@@ -2149,8 +2394,9 @@ function bindEpisodeEvents() {
   document.getElementById("check-answers").onclick = () => markAnswers();
   ["blind-1", "blind-2", "blind-3"].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.onchange = scheduleSave;
+    if (el) el.onchange = () => { collectProgress(); scheduleSave(); };
   });
+  bindChunkCard();
   document.querySelectorAll(".shadow").forEach((el) => { el.onchange = scheduleSave; });
   document.querySelectorAll("[data-rate]").forEach((b) => {
     b.onclick = () => {

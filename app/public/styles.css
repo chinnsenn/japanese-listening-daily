@@ -1113,3 +1113,18 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
     min-height:44px;padding:8px 13px;font-size:14.5px;flex:none}
   .pb-row-btns{flex-wrap:wrap;row-gap:2px}
 }
+
+/* ---- 2回目の区切り復述（issue #2） ---- */
+.chunk-mode-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 4px}
+.chunk-mode-btn{min-height:44px}
+.chunk-mode-btn[aria-pressed="true"]{color:var(--ink);border:1px solid var(--line)}
+.chunk-card{margin:16px 0 4px;padding:20px 22px;border-radius:var(--r-md);
+  background:var(--bg2);border-left:4px solid var(--accent-red,#e5484d)}
+.chunk-card[hidden]{display:none}
+.chunk-card-head{display:flex;gap:12px;flex-wrap:wrap;margin:0;color:var(--muted);
+  font-size:14px;font-weight:650}
+.chunk-card-prompt{margin:10px 0 0;font-size:19px;line-height:1.55;font-weight:650}
+.chunk-card .hint{margin:6px 0 0}
+.chunk-card-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.chunk-card-actions .btn{min-height:48px}
+@media (max-width:880px){.chunk-card{padding:17px}.chunk-card-actions .btn{flex:1}}

@@ -235,6 +235,48 @@ function sanitizeStepPrompts(body) {
   };
 }
 
+// Retell checkpoints (issue #2): 2-4 pause points during pass 2 where the
+// user says the chunk just heard in one sentence. Prompts give an angle
+// only (no conclusions, no answers). Anything invalid is dropped whole
+// ([]), and the frontend falls back to defaultCheckpoints.
+function sanitizeRetellCheckpoints(body, segStart, segEnd) {
+  if (!Array.isArray(body) || body.length < 2 || body.length > 4) return [];
+  const start = Number(segStart) || 0, end = Number(segEnd) || 0;
+  const out = [];
+  for (const c of body) {
+    const t = Number(c?.t);
+    const jp = String(c?.jp || "").trim();
+    if (!Number.isFinite(t) || !jp) return [];
+    // Last point at most segEnd-1: at segEnd exactly it races the
+    // segment-end handling and the card may never open.
+    if (t < start + 5 || t > end - 1) return [];
+    if (out.length && t - out[out.length - 1].t < 15) return [];
+    out.push({ t, jp: jp.slice(0, 300), zh: String(c?.zh || "").slice(0, 200) });
+  }
+  return out;
+}
+// Chunk retells: transcript + duration only (no audio in v1), max 4,
+// one per checkpoint index. Per-email private like retellTranscript.
+function sanitizeChunkRetells(body) {
+  if (!Array.isArray(body)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const c of body.slice(0, 8)) {
+    const i = Number(c?.i);
+    if (!Number.isInteger(i) || i < 0 || i > 3 || seen.has(i)) continue;
+    seen.add(i);
+    out.push({
+      i,
+      durationSec: Math.max(0, Math.min(180, Math.round(Number(c?.durationSec) || 0))),
+      transcript: String(c?.transcript || "").slice(0, 400),
+      ...(c?.skipped ? { skipped: true } : {}),
+      at: String(c?.at || "").slice(0, 40),
+    });
+    if (out.length >= 4) break;
+  }
+  return out.sort((a, b) => a.i - b.i);
+}
+
 function episodeDetail(row, email = "", env = {}) {
   const detail = {
     ...episodeSummary(row),
@@ -244,6 +286,7 @@ function episodeDetail(row, email = "", env = {}) {
     expressions: parseJsonField(row.expressions_json, []),
     studyNotes: parseJsonField(row.study_notes_json, { patterns: [], expressions: [], vocab: [] }),
     focusCards: parseJsonField(row.focus_cards_json, []),
+    retellCheckpoints: parseJsonField(row.retell_checkpoints_json, []),
     stepPrompts: stepPromptsView(row),
     retellText: row.retell_text || "",
     applyText: row.apply_text || "",
@@ -282,6 +325,8 @@ function progressView(row) {
     retellTranscript: row.retell_transcript || "",
     retellDone: Boolean(row.retell_done),
     retellSkipped: Boolean(row.retell_skipped),
+    // Chunk retell transcripts: own progress only, never public/stats.
+    chunkRetells: sanitizeChunkRetells(parseJsonField(row.chunk_retells_json, [])),
     status: deriveStatus(progressForStatus(row)),
     notes: row.notes || "",
     updatedAt: row.updated_at,
@@ -824,6 +869,9 @@ async function handleApi(request, env, url) {
     const existing = await env.DB.prepare(
       "SELECT * FROM progress WHERE episode_id = ? AND user_email = ?")
       .bind(row.id, email).first();
+    const chunkRetells = body.chunkRetells === undefined
+      ? sanitizeChunkRetells(parseJsonField(existing?.chunk_retells_json, []))
+      : sanitizeChunkRetells(body.chunkRetells);
     const gatedStatus = deriveStatus({
       status: existing?.status, blindDone, score, firstListenPct,
       retellScore, retellDone: Boolean(retellDone),
@@ -832,8 +880,9 @@ async function handleApi(request, env, url) {
     await env.DB.prepare(
       `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
          shadowing_json, missed_words_text, status, notes, first_listen_pct,
-         retell_score, retell_transcript, retell_done, retell_skipped, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         retell_score, retell_transcript, retell_done, retell_skipped,
+         chunk_retells_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(episode_id, user_email) DO UPDATE SET
          answers_json=excluded.answers_json, score=excluded.score,
          blind_done=excluded.blind_done, shadowing_json=excluded.shadowing_json,
@@ -843,6 +892,7 @@ async function handleApi(request, env, url) {
          retell_transcript=excluded.retell_transcript,
          retell_done=excluded.retell_done,
          retell_skipped=excluded.retell_skipped,
+         chunk_retells_json=excluded.chunk_retells_json,
          updated_at=datetime('now')`,
     ).bind(
       row.id,
@@ -859,6 +909,7 @@ async function handleApi(request, env, url) {
       String(body.retellTranscript || "").slice(0, 4000),
       retellDone,
       retellSkipped,
+      JSON.stringify(chunkRetells),
     ).run();
     return json({ ok: true });
   }
@@ -1281,8 +1332,9 @@ async function handleApi(request, env, url) {
       `INSERT INTO episodes (date, issue_no, channel, title, youtube_url, video_id,
          segment_start_sec, segment_end_sec, segment_label, transcript_url,
          transcript_locator, transcript_text, questions_json, expressions_json,
-         retell_text, apply_text, why_text, study_notes_json, focus_cards_json, step_prompts_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         retell_text, apply_text, why_text, study_notes_json, focus_cards_json, step_prompts_json,
+         retell_checkpoints_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(date) DO UPDATE SET
          issue_no=excluded.issue_no, channel=excluded.channel, title=excluded.title,
          youtube_url=excluded.youtube_url, video_id=excluded.video_id,
@@ -1302,6 +1354,8 @@ async function handleApi(request, env, url) {
                                ELSE episodes.focus_cards_json END,
          step_prompts_json=CASE WHEN ? THEN excluded.step_prompts_json
                                ELSE episodes.step_prompts_json END,
+         retell_checkpoints_json=CASE WHEN ? THEN excluded.retell_checkpoints_json
+                               ELSE episodes.retell_checkpoints_json END,
          updated_at=datetime('now')`,
     ).bind(
       body.date,
@@ -1335,11 +1389,14 @@ async function handleApi(request, env, url) {
                            zh: String(c.zh || "").slice(0, 200) }))
         : []).slice(0, 10000),
       JSON.stringify(sanitizeStepPrompts(body.stepPrompts)).slice(0, 10000),
+      JSON.stringify(sanitizeRetellCheckpoints(body.retellCheckpoints,
+        Number(body.segmentStartSec) || 0, Number(body.segmentEndSec) || 0)),
       // Bound last: placeholders for the CASEs in ON CONFLICT above.
       (body.transcriptText === undefined && body.transcriptLines === undefined) ? 0 : 1,
       body.studyNotes === undefined ? 0 : 1,
       body.focusCards === undefined ? 0 : 1,
       body.stepPrompts === undefined ? 0 : 1,
+      body.retellCheckpoints === undefined ? 0 : 1,
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);
