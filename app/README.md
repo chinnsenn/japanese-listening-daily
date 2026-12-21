@@ -41,7 +41,7 @@
 - 管理员接口：`Authorization: Bearer <ADMIN_TOKEN>`；token 值不在仓库里，由每日任务从本地私有文件读取
 - 前端文本资源走 Static Assets 绑定；只有 PNG 图标内嵌在 `src/assets.generated.js`
 
-重新部署（CI/CD，2026-12-18 起）：改代码推到 GitHub `main`，且 `app/**` 有变更时，GitHub Actions（`.github/workflows/deploy.yml`）自动跑：生成内嵌前端（`npm run assets`）→ `npm run check` → `npm test` → `wrangler deploy`。也可以在仓库 Actions 页手动 Run workflow。部署凭据是仓库 secret `CLOUDFLARE_API_TOKEN`（Cloudflare API Token，「Edit Cloudflare Workers」模板 + Account D1 Edit，限定 chinnsenn 账号和 chinnsenn.com zone），account ID 写在 workflow 里（不是密钥）。D1 migration 不进 CI，表结构变更仍手动执行，避免推代码误改数据。
+重新部署（CI/CD，2026-12-18 起；2026-12-21 改为只打 tag 触发）：打版本 tag（如 `v56`）推送后，GitHub Actions（`.github/workflows/deploy.yml`）自动跑：生成内嵌前端（`npm run assets`）→ `npm run check` → `npm test` → `wrangler deploy`。普通推送/合并到 `main` 不再触发部署。也可以在仓库 Actions 页手动 Run workflow。部署凭据是仓库 secret `CLOUDFLARE_API_TOKEN`（Cloudflare API Token，「Edit Cloudflare Workers」模板 + Account D1 Edit，限定 chinnsenn 账号和 chinnsenn.com zone），account ID 写在 workflow 里（不是密钥）。D1 migration 不进 CI，表结构变更仍手动执行，避免推代码误改数据。
 
 手动部署（备用）：
 
