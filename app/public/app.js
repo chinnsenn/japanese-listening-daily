@@ -34,6 +34,7 @@ function ctxShouldOpen(o) {
 // 「タイマー経由・冷却明け・未処理」のときだけ許可する（2026-12-20 假死事故：
 // 区間終了で毎tick seek→onStateChange→再seekの無限ループでqoe洪水になった）
 function pbAutoAction(o) {
+  if (o.suppressAuto) return null; // 対比切替・カード表示と同じtickでは自動seekしない
   if (!o.fromTimer || !o.cooldownOk) return null;
   if (o.state !== 1 && o.state !== 0) return null; // 再生中/終了のみ。バッファ中は触らない
   const ab = o.abA !== null && o.abB !== null;
@@ -363,9 +364,10 @@ function pbUpdate(fromTimer = false) {
   if (!ytPlayer || !ytReady) return;
   let t = pbNow();
   let state = -1; try { state = ytPlayer.getPlayerState(); } catch {}
+  let shadowSwitched = false;
   if (shadowCompare && state === 1 && t >= shadowCompare.b - 0.08) {
     try { ytPlayer.pauseVideo(); ytPlayer.seekTo(shadowCompare.b, true); } catch {}
-    shadowCompare = null; freeUntil = null;
+    shadowCompare = null; freeUntil = null; shadowSwitched = true;
     const au = document.getElementById("shadow-audio");
     if (au) { au.hidden = false; au.currentTime = 0; au.play().catch(() => {}); }
     const m = document.getElementById("shadow-msg");
@@ -400,7 +402,8 @@ function pbUpdate(fromTimer = false) {
   }
   // 自動seekはタイマー経由だけ。onStateChange経由でseekすると
   // seek→状態変化→seek の無限ループになり、qoe統計が洪水になる。
-  const action = openedChunk ? null : pbAutoAction({ state, t, segStart, segEnd, abA, abB, loopAll,
+  const action = pbAutoAction({ suppressAuto: openedChunk || shadowSwitched,
+    state, t, segStart, segEnd, abA, abB, loopAll,
     freeUntil, ended: pbEnded, fromTimer,
     cooldownOk: Date.now() - pbAutoSeekAt >= 900 });
   if (action) {
@@ -2129,7 +2132,9 @@ async function startVoiceCapture({ maxSec = 180, onTick } = {}) {
     rec.onstop = async () => {
       clearInterval(tick);
       stream.getTracks().forEach((tr) => tr.stop());
-      const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      // 上限で止めても停止処理で少し過ぎるので、上報は上限までに丸める
+      const durationSec = Math.min(maxSec,
+        Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
       const type = (rec.mimeType || mime || "audio/webm").split(";")[0];
       const blob = new Blob(chunks, { type });
       // 文字起こしの最後の結果が届くまで少し待つ

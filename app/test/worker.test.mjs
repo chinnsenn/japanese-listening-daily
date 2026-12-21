@@ -995,6 +995,9 @@ test("regression: segment end cannot seek-loop (qoe flood freeze, 2026-12-20)", 
   assert.equal(pbAutoAction({ ...ab, cooldownOk: false }), null);
   assert.equal(pbAutoAction({ ...ab, fromTimer: false }), null);
   assert.equal(pbAutoAction({ ...base, state: 1, loopAll: true }), "loop");
+  // Shadow compare switch tick (B = segEnd, loopAll on): no replay from start.
+  assert.equal(pbAutoAction({ ...base, state: 1, loopAll: true,
+    suppressAuto: true }), null);
   // Mid-segment: nothing.
   assert.equal(pbAutoAction({ ...base, state: 1, t: 150 }), null);
   // Transcript sentence playback (freeUntil) suppresses end handling.
@@ -1531,7 +1534,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=53/);
+  assert.match(html, /app.js\?v=54/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1832,7 +1835,8 @@ test("shadow recordings: per-email isolation, 5 cap replaces oldest, limits", as
   assert.equal(res.status, 404);
   res = await worker.fetch(req("/api/recordings/2026-12-17/shadow/300", { headers: authA }), e);
   assert.equal(res.status, 200);
-  // limits: duration > 30s, range > 30s, body > 2MB
+  // limits: duration > 30s, range > 30s, body > 2MB; exactly 30s passes
+  assert.equal((await put(305, authA, "duration=30&b=335")).status, 200);
   assert.equal((await put(310, authA, "duration=31&b=315")).status, 413);
   assert.equal((await put(310, authA, "duration=5&b=341")).status, 413);
   assert.equal((await put(310, authA, "duration=5&b=315",
