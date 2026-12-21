@@ -80,7 +80,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 - `PUT /api/reviews/:date/:offset`（offset 为 3 或 7）— 保存复习造句草稿。
 - `POST /api/reviews/:date/:offset/complete` — 标记该轮复习完成（两轮分别记，幂等）。
 - `GET /api/ai/models` / `POST /api/ai/chat` — AI 询问（登录后，见下「AIに聞く」）。
-- `POST /api/ai/check` — AI 批改自由产出（登录后）：body `{date, kind: retell|frame|apply|review, text, task?, frameText?, model?}`。服务端拼提示词（本期框架+任务+原句，要求只输出 JSON：verdict/errors[{type,original,corrected,explanation}]/corrected/comment；复述转写注明同音汉字不算错），错误按邮箱存 `ai_corrections`（一错一行，type 为 particle/tense/conjugation/collocation/word_order/meaning/other）；同一句重查替换旧错误不重复计数。入口：第 2 步录音转写、套用造句输入、第 3 步每框架造句输入、复习造句输入，按钮均为「AIにチェックしてもらう」。`GET /api/corrections` 查本人错题列表与按类型统计；`/api/stats` 附带最近 5 条与统计（记录卡显示，完整列表在「言葉」页）。migration `009-ai-corrections.sql` 须先手动执行到远程 D1 再推代码。
+- `POST /api/ai/check` — AI 批改自由产出（登录后）：body `{date, kind: retell|frame|apply|review|answer, text, task?, frameText?, model?}`。服务端拼提示词（本期框架+任务+原句，要求只输出 JSON：verdict/usedFrame/errors[{type,original,corrected,explanation}]/corrected/comment；复述与口头回答转写注明同音汉字不算错，`answer` 先判断是否回答问题、是否用上框架，`usedFrame` 缺省按 false），错误按邮箱存 `ai_corrections`（一错一行，type 为 particle/tense/conjugation/collocation/word_order/meaning/other）；同一句重查替换旧错误不重复计数。入口：第 2 步录音转写、套用造句输入、第 3 步每框架造句输入与「声で答える」（问题→录音转写可改→批改，结果显示「フレームを使いました／使っていません」；不支持语音识别自动切打字回答）、复习造句输入，按钮均为「AIにチェックしてもらう」。`GET /api/corrections` 查本人错题列表与按类型统计；`/api/stats` 附带最近 5 条与统计（记录卡显示，完整列表在「言葉」页）。migration `009-ai-corrections.sql`、`012-ai-answer-kind.sql`（ai_corrections 重建表加 `answer` kind：建新表→复制全部数据→删旧表→改名→重建索引）须先手动执行到远程 D1 再推代码。
 - `PUT /api/recordings/:date?duration=秒` — 上传复述录音（audio/*，≤10MB），存 R2 bucket `japanese-listening-recordings`，key 为 `邮箱/日期`，每期只保留最近一次；`GET` 回放自己的，`DELETE` 删除。单期详情和复习队列附带 `recording` 元信息（时长/保存时间）。
 - `PUT /api/recordings/:date/shadow/:a?duration=秒&b=秒` — 上传跟读录音（issue #3，audio/*，单条 ≤30 秒、≤2MB，A–B 区間 ≤30 秒），存同一 R2 bucket，key 为 `邮箱/日期/shadow-<A点整数秒>`，b/时长/保存时间在 customMetadata；每人每期最多 5 条，第 6 条替换最旧一条。`GET /api/recordings/:date/shadow` 列本人该期元信息（a/b/时长/保存时间/大小），`GET .../shadow/:a` 回放自己的（他人 404、未登录 401），`DELETE .../shadow/:a` 删除。鉴权与限流同复述录音；复述录音 key 与接口不变。前端在第 1 步第 3 遍用 AB 选区跟读（关键句点按设 AB），录完「原音→自分」先播 A–B 原声（B 点停）再播自己的录音；第 5 步关键句在 A 点落在句 t 前后 1 秒内时自动打勾。
 
@@ -145,6 +145,7 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
       "retell": [{ "jp": "复述角度（日语，只给角度和要素类型，不给结论）", "zh": "中文小字" }],
       "apply": { "jp": "套用任务（结合本期框架和他的生活）", "zh": "中文小字" },
       "frameTasks": ["每个框架一条具体造句任务（与 expressions 等长）"],
+      "frameQuestions": [{ "jp": "能用该框架自然回答的日语问题（与 expressions 等长）", "zh": "中文小字" }],
       "shadow": [{ "text": "跟读关键原句（短引）", "note": "中文说明为什么跟这句" }]
     },
     "retellText": "日语复述参考",
@@ -153,7 +154,7 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
   }'
 ```
 
-约定：素材只用 YouTube、约 2 分钟片段（目标 90 秒–2 分 30 秒，须构成完整意思单元：一个话题/论点讲完，完整意思优先可略超、不默认接近 3 分钟）、出题日语讲解中文、界面全日语（脚手架中文除外）、结构优先五步流程、整期 20 分钟封顶不听写。逐字稿带时间戳分句写 `transcriptLines`（[{t:句首秒,text}]，整期或片段前后约1分钟，页面片段内高亮、片段外弱化、点时间戳 seek 播放/再点暂停、当前句跟随高亮）、只进私有字段（仅站长邮箱登录可见）；GitHub 和通知里只放官方链接和定位，不放全文。逐字稿须与片段起止同步（改边界必须同步改文本），并按语义格式化：分段空行、一句一行、去时间戳和重复行、保留原话。第 1 步三张听力焦点卡写 `focusCards`（恰好 3 张 {title,hint,zh}）：基于本期片段真实结构生成，只指结构信号（如分类、否定、转折、因果的信号词），绝不透露内容结论、人物结果或题目答案；title/hint 日语简单完整句，zh 中文小字。缺省时页面回退通用模板，管理员重写不带 focusCards 时保留已有卡。每个句型框架必须带 `original`（音频原句短引）和 `examples`（3 个新句子，简单完整日语，至少 1 个套本人生活：便利店打工/求职面试/在日生活）。`transcriptText` 缺省时保留库里已有文本，传空字符串则清空。每步题目/提示都按本期实际内容构建（2026-12-20 用户定）：`stepPrompts.retell` 2–3 条复述角度——复述步在做题前，只给角度和必须包含的要素类型，绝不给结论/答案；`apply` 结合本期框架与他的生活（便利店/求职/在日生活）出具体套用任务；`frameTasks` 与 expressions 等长，每条是该框架的具体造句任务；`shadow` 指定本期 1–2 句关键原句（短引），时间戳由服务端从私有逐字稿推导、页面可点播。缺省时页面回退通用提示，管理员重写不带 stepPrompts 时保留已有。
+约定：素材只用 YouTube、约 2 分钟片段（目标 90 秒–2 分 30 秒，须构成完整意思单元：一个话题/论点讲完，完整意思优先可略超、不默认接近 3 分钟）、出题日语讲解中文、界面全日语（脚手架中文除外）、结构优先五步流程、整期 20 分钟封顶不听写。逐字稿带时间戳分句写 `transcriptLines`（[{t:句首秒,text}]，整期或片段前后约1分钟，页面片段内高亮、片段外弱化、点时间戳 seek 播放/再点暂停、当前句跟随高亮）、只进私有字段（仅站长邮箱登录可见）；GitHub 和通知里只放官方链接和定位，不放全文。逐字稿须与片段起止同步（改边界必须同步改文本），并按语义格式化：分段空行、一句一行、去时间戳和重复行、保留原话。第 1 步三张听力焦点卡写 `focusCards`（恰好 3 张 {title,hint,zh}）：基于本期片段真实结构生成，只指结构信号（如分类、否定、转折、因果的信号词），绝不透露内容结论、人物结果或题目答案；title/hint 日语简单完整句，zh 中文小字。缺省时页面回退通用模板，管理员重写不带 focusCards 时保留已有卡。每个句型框架必须带 `original`（音频原句短引）和 `examples`（3 个新句子，简单完整日语，至少 1 个套本人生活：便利店打工/求职面试/在日生活）。`transcriptText` 缺省时保留库里已有文本，传空字符串则清空。每步题目/提示都按本期实际内容构建（2026-12-20 用户定）：`stepPrompts.retell` 2–3 条复述角度——复述步在做题前，只给角度和必须包含的要素类型，绝不给结论/答案；`apply` 结合本期框架与他的生活（便利店/求职/在日生活）出具体套用任务；`frameTasks` 与 expressions 等长，每条是该框架的具体造句任务；`frameQuestions` 与 expressions 等长，每条是能用该框架自然回答的日语问题（和便利店打工/求职/在日生活有关，简单完整です・ます），长度不等整体丢弃、页面回退用 frameTasks 文字当问题，管理员重写省略 frameQuestions（或整个 stepPrompts）时保留旧值；`shadow` 指定本期 1–2 句关键原句（短引），时间戳由服务端从私有逐字稿推导、页面可点播。缺省时页面回退通用提示，管理员重写不带 stepPrompts 时保留已有。
 
 ## 本地验证
 
@@ -165,3 +166,5 @@ npm test        # mock D1 的路由/鉴权测试
 CI 验证：2026-12-18 首次自动部署验证。
 
 第 2 遍分段复述（issue #2）：`retellCheckpoints` 写 2–4 个复述点 `[{t,jp,zh}]`，点放在意思单元边界（依据 `transcriptLines`），`t` 在 `[segmentStartSec+5, segmentEndSec-1]` 内（最后一点不晚于终点前 1 秒，否则与片段结束判定竞合、卡片可能不弹）、严格递增、相邻间隔 ≥15 秒，`jp` 只给角度（如「ここまでの移動を一文で言ってください」），不给结论、不剧透题目答案。不合法整体丢弃存 `[]`，页面回退到把片段均分 3 段的默认点；管理员重写不带该字段时保留旧值。第 1 步有开关「2回目：区切りで言う」（默认开），只在第 2 遍（第 1 遍已打卡、第 2 遍未打卡）到点自动暂停弹出小复述卡（录音 + 浏览器语音转写，不支持转写的浏览器只计时），「次へ」从停点继续、「スキップ」跳过；AB 循环中、Memo 打字中不暂停，已完成的点往回拖也不重复触发，Memo 保存后的自动恢复不越过未完成复述点。第 2 步整段录音完成后出现「原音で確かめる」，从片段起点播放一遍对照。migration `011-retell-checkpoints.sql` 须先手动执行到远程 D1 再合并推送（CI 不跑 migration）。
+
+第 3 步声で答える（issue #4）：每个框架卡有「声で答える」——显示 `stepPrompts.frameQuestions` 里能用该框架回答的问题（与 expressions 等长才用，长度不等整体丢弃、回退 frameTasks 文字），录音复用第 2 遍小复述的 `startVoiceCapture`（只转写不存音频），转写可手动改后交 AI 批改（`kind=answer`，提示词注明口头转写同音汉字不算错、先判断是否回答问题与用上框架，输出 `usedFrame`，结果显示「フレームを使いました／使っていません」）；转写为空不发请求，打字回答常驻备用，不支持语音识别的浏览器自动切打字。migration `012-ai-answer-kind.sql` 须先手动执行到远程 D1 再合并推送（CI 不跑 migration）。

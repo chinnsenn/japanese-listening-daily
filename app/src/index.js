@@ -201,10 +201,23 @@ function episodeSummary(row) {
 // Per-step prompts built from this episode's actual content. Shadowing
 // lines get their timestamp derived server-side from the private
 // transcript (only the timestamp leaves, same rule as review originals).
+// Frame questions (issue #4): one spoken-answer question per expression.
+// Anything that does not line up with expressions (wrong length, empty
+// jp) is dropped whole; the frontend then falls back to frameTasks text.
+function sanitizeFrameQuestions(value, expressionCount) {
+  if (!Array.isArray(value) || value.length !== expressionCount) return [];
+  const out = value.map((x) => x && typeof x === "object"
+    ? { jp: String(x.jp || "").trim().slice(0, 300),
+        zh: String(x.zh || "").slice(0, 200) } : null);
+  return out.every((x) => x && x.jp) ? out : [];
+}
+
 function stepPromptsView(row) {
   const sp = parseJsonField(row.step_prompts_json, {});
   if (!sp || typeof sp !== "object" || Array.isArray(sp)) return {};
   const out = { ...sp };
+  out.frameQuestions = sanitizeFrameQuestions(sp.frameQuestions,
+    parseJsonField(row.expressions_json, []).length);
   if (Array.isArray(sp.shadow)) {
     out.shadow = sp.shadow.map((l) => {
       if (!l || typeof l.text !== "string") return l;
@@ -217,7 +230,11 @@ function stepPromptsView(row) {
   return out;
 }
 
-function sanitizeStepPrompts(body) {
+// expressionCount gates frameQuestions (must be the same length, else
+// dropped whole). previousFrameQuestions is the stored value, kept when
+// a rewrite omits frameQuestions (INVARIANTS 17) but still length-gated
+// against the new expressions.
+function sanitizeStepPrompts(body, expressionCount = 0, previousFrameQuestions) {
   const sp = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   const prompt = (x) => x && typeof x === "object"
     ? { jp: String(x.jp || "").slice(0, 300), zh: String(x.zh || "").slice(0, 200) } : null;
@@ -226,6 +243,9 @@ function sanitizeStepPrompts(body) {
     apply: prompt(sp.apply),
     frameTasks: (Array.isArray(sp.frameTasks) ? sp.frameTasks.slice(0, 4) : [])
       .map((x) => String(x || "").slice(0, 300)),
+    frameQuestions: sanitizeFrameQuestions(
+      sp.frameQuestions === undefined ? previousFrameQuestions : sp.frameQuestions,
+      expressionCount),
     shadow: (Array.isArray(sp.shadow) ? sp.shadow.slice(0, 2) : [])
       .filter((x) => x && typeof x.text === "string" && x.text)
       .map((x) => ({ text: String(x.text).slice(0, 300),
@@ -513,10 +533,12 @@ async function aiFetchModels(env) {
   return models;
 }
 
-// ---- AI check: correction of free production (retell / frame / apply / review) ----
+// ---- AI check: correction of free production ----
+// Kinds: retell (spoken retelling), frame (typed frame sentence), apply,
+// review, answer (spoken answer to a frame question, issue #4).
 // The prompt is built server-side so the structure is fixed; the model must
 // answer JSON only. Errors are saved per email in ai_corrections.
-const AI_CHECK_KINDS = ["retell", "frame", "apply", "review"];
+const AI_CHECK_KINDS = ["retell", "frame", "apply", "review", "answer"];
 const AI_ERROR_TYPES = ["particle", "tense", "conjugation", "collocation",
   "word_order", "meaning", "other"];
 function pickAiModel(env, requested) {
@@ -532,9 +554,11 @@ function pickAiModel(env, requested) {
 function buildAiCheckMessages({ kind, text, task, frameText, episode }) {
   const frames = parseJsonField(episode?.expressions_json, [])
     .map((e) => `・${e.text}`).join("\n");
-  const kindNote = kind === "retell"
-    ? "これは音声認識の文字起こしです。同音の漢字の違いや句読点のなさは、間違いに数えないでください。文法と意味だけ見てください。"
-    : "これは学生が自分で書いた文です。";
+  const kindNote = kind === "answer"
+    ? "これは、質問に声で答えた文の音声認識の文字起こしです（課題がその質問です）。同音の漢字の違いや句読点のなさは、間違いに数えないでください。まず、質問に答えているか、このフレームを使っているかを判断してください。答えになっていない、またはフレームを使っていないときは、meaning の間違いとして指摘し、usedFrame を false にしてください。"
+    : kind === "retell"
+      ? "これは音声認識の文字起こしです。同音の漢字の違いや句読点のなさは、間違いに数えないでください。文法と意味だけ見てください。"
+      : "これは学生が自分で書いた文です。";
   const system = `あなたは精通中文的日语母语老师，正在批改一位中国学习者自己产出的日语句子。他已通过 JLPT N2，听力和口语较弱，在东京便利店打工、找 Android 工程师工作。
 批改约定：
 ・只纠错，不重写他的风格：改好的句子尽量保留他原来的词和说法，只改错的地方。
@@ -542,8 +566,8 @@ function buildAiCheckMessages({ kind, text, task, frameText, episode }) {
 ・讲解用简体中文，短而具体，先讲人话，不堆语法术语。
 ・小毛病（不影响理解）也指出，但标成 minor；没错就说没错，不要硬找错。
 ・只输出 JSON，不要输出 JSON 以外的任何文字，不要用代码块包裹。JSON 的形：
-{"verdict":"ok|minor|wrong","errors":[{"type":"particle|tense|conjugation|collocation|word_order|meaning|other","original":"错的那一小段原文","corrected":"改好的那一小段","explanation":"中文讲解，一两句"}],"corrected":"整句改好的版本（没错时与原句相同）","comment":"中文总评，一句，先肯定再说最该改的一处"}
-type 的意思：particle=助词，tense=时态，conjugation=活用（动词/形容词变形），collocation=搭配，word_order=语序，meaning=意思不对或没完成任务，other=其他。`;
+{"verdict":"ok|minor|wrong","usedFrame":true,"errors":[{"type":"particle|tense|conjugation|collocation|word_order|meaning|other","original":"错的那一小段原文","corrected":"改好的那一小段","explanation":"中文讲解，一两句"}],"corrected":"整句改好的版本（没错时与原句相同）","comment":"中文总评，一句，先肯定再说最该改的一处"}
+type 的意思：particle=助词，tense=时态，conjugation=活用（动词/形容词变形），collocation=搭配，word_order=语序，meaning=意思不对或没完成任务，other=其他。usedFrame 是布尔值：学生的句子用上了「使うフレーム」（没有指定时看本期框架）就填 true，没用上填 false。`;
   const user = [
     episode ? `今日の練習：第${episode.issue_no}回「${episode.title}」` : "",
     frames ? `この回のフレーム：\n${frames}` : "",
@@ -575,6 +599,8 @@ function parseAiCheckResult(content) {
     ? data.verdict : (errors.length ? "wrong" : "ok");
   return {
     verdict: errors.length ? verdict : "ok",
+    // Missing/non-boolean usedFrame reads as false (issue #4).
+    usedFrame: data.usedFrame === true,
     errors,
     corrected: String(data.corrected || "").slice(0, 2000),
     comment: String(data.comment || "").slice(0, 500),
@@ -1412,6 +1438,16 @@ async function handleApi(request, env, url) {
     for (const field of required) {
       if (body[field] === undefined || body[field] === "") return error(`${field}がありません。`);
     }
+    // A rewrite that carries stepPrompts but omits frameQuestions keeps
+    // the stored questions (INVARIANTS 17); omitting stepPrompts whole
+    // keeps everything via the CASE below.
+    let previousFrameQuestions;
+    if (body.stepPrompts && typeof body.stepPrompts === "object" &&
+        body.stepPrompts.frameQuestions === undefined) {
+      const existing = await getEpisodeRow(env, body.date, "");
+      previousFrameQuestions =
+        parseJsonField(existing?.step_prompts_json, {}).frameQuestions;
+    }
     // Upsert the episode only; progress rows are never touched here.
     await env.DB.prepare(
       `INSERT INTO episodes (date, issue_no, channel, title, youtube_url, video_id,
@@ -1473,7 +1509,9 @@ async function handleApi(request, env, url) {
                            hint: String(c.hint || "").slice(0, 300),
                            zh: String(c.zh || "").slice(0, 200) }))
         : []).slice(0, 10000),
-      JSON.stringify(sanitizeStepPrompts(body.stepPrompts)).slice(0, 10000),
+      JSON.stringify(sanitizeStepPrompts(body.stepPrompts,
+        Array.isArray(body.expressions) ? body.expressions.length : 0,
+        previousFrameQuestions)).slice(0, 10000),
       JSON.stringify(sanitizeRetellCheckpoints(body.retellCheckpoints,
         Number(body.segmentStartSec) || 0, Number(body.segmentEndSec) || 0)),
       // Bound last: placeholders for the CASEs in ON CONFLICT above.

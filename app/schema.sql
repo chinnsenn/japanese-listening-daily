@@ -84,12 +84,12 @@ CREATE TABLE IF NOT EXISTS reviews (
 CREATE INDEX IF NOT EXISTS idx_reviews_user ON reviews(user_email, due_date);
 
 -- AI corrections of free production (retelling transcript, frame/apply/review
--- sentences). One row per error found; per-email only, never public.
+-- sentences, spoken frame answers). One row per error; per-email only.
 CREATE TABLE IF NOT EXISTS ai_corrections (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
   user_email TEXT NOT NULL DEFAULT '',
-  kind TEXT NOT NULL CHECK (kind IN ('retell', 'frame', 'apply', 'review')),
+  kind TEXT NOT NULL CHECK (kind IN ('retell', 'frame', 'apply', 'review', 'answer')),
   original_text TEXT NOT NULL,
   error_type TEXT NOT NULL,
   error_original TEXT NOT NULL DEFAULT '',
