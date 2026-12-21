@@ -5,7 +5,7 @@
 ## 已被测试钉住（test/worker.test.mjs）
 1. 逐字稿只给站长邮箱：未登录/朋友账号响应里没有 transcriptText 字段；列表/日历/latest/复习接口永不带逐字稿全文（复习只给原句时间戳）。
 2. 记录按邮箱隔离：progress、uncertain_words、reviews、录音都按 user_email 分开，别人看不见、删不掉。
-3. 管理员 upsert 不覆盖 progress；重写时省略 transcriptText/studyNotes/focusCards/stepPrompts/retellCheckpoints 则保留旧值。
+3. 管理员 upsert 不覆盖 progress；重写时省略 transcriptText/studyNotes/focusCards/stepPrompts/retellCheckpoints/extraSegments 则保留旧值。
 4. 写接口鉴权在 Worker 层：未登录 PUT /api/progress 返回 JSON 401（不是重定向），带 session cookie 能存。wrangler.toml 里 /api/* 必须 run_worker_first。
 5. AI key/base_url 不下发前端：/api/ai/models 响应不含 key 和上游域名；public/ 源码里没有 AI_API_KEY 字样；未登录 AI 接口 401；AI_MODELS 是白名单。
 6. blindDone 夹在 0–3（盲听三遍），score 夹在 0–100，answers/shadowing 长度有上限。
@@ -32,6 +32,8 @@
 21. 2回目の区切り復述（issue #2）：retellCheckpoints は2–4点・t が [segmentStartSec+5, segmentEndSec-1] 内（最後の点は終点の1秒前まで。終点ちょうどは終了判定と競合してカードが開かないことがある）・厳密増加・間隔15秒以上・jp 非空のときだけ保存し、不合法は全体破棄で []（前端は defaultCheckpoints で3等分に回退）；管理者重写で省略したら旧値を保持。chunkRetells は最大4条・転写400字まで・本人の progress だけに返し、公開详情/他人/stats に出さない。純関数 defaultCheckpoints/nextCheckpoint（AB中・メモ入力中は止まらない、済んだ点は戻っても再発火しない）は标记区でテスト抽出検証。声に出す関門は第2步のまま（小復述では過関しない）。Memo 保存後の自動再開は未完了の区切り点を飛び越えない（点に届いていたらカードを開く）。カードを開いたtickでは区間繰り返し等の自動seekを走らせない。スキップした点は skipped 印付きで chunkRetells に保存し、刷新後に再発火しない。メモ入力中の判定は入力状態（再開予約・フォーカス）で見て、未保存の残り文字だけでは止めない。migration 011 须先跑远程 D1 再合并推送。
 
 22. 3回目のシャドーイング（issue #3）：跟读录音 key `邮箱/日期/shadow-<A整数秒>`、每人每期最多5条（第6条替换最旧、永不替换刚存的）、单条≤30秒且≤2MB且A–B≤30秒、类型同复述录音；列表/回放/删除按邮箱隔离（他人404、未登录401）；复述录音 key `邮箱/日期` 与接口不变（第11条）。纯函数 shadowRangeState（AB未设禁用、>30秒提示缩短）/shadowAutoChecks（A点在关键句t±1秒内命中）/mergeShadowChecks（自动勾选与手动勾选对 deriveStatus 一致、手动画不被清）在标记区测试抽出验证。原音→自分はA–Bを1回だけ再生してB点で止め（AB繰り返し解除）、次に自分の録音を再生する。切替tickは suppressAuto で自動seek（区間繰り返し含む）を走らせない。録音の上報时长は上限（30秒）までに丸め、録り切っても保存できる。播放器 iframe 不重建（第14条）、AB A<B（第7条）不変。
+
+23. もう一段（issue #5）：extraSegments 最大2段・每段60–150秒・与主片段及彼此不重叠（边界相接可），不合法的段逐个丢弃，字段白名单（逐字稿进不了公开详情，出口再校验一遍）；重写省略保留、传 [] 清空。extraProgress 按邮箱隔离（blindDone 夹0–2、chunkRetells 转写只在本人的 progress），完成加练不改变主片段 deriveStatus 和今日分；连续天数规则不变——progress 有活动（含只有 extraProgress）即算当天活动。前端「当前片段」切换只改 segStart/segEnd 与播放位置、不重建 iframe（第14条），AB 钳制/captureAtSec/pbAutoAction 以当前片段为准（纯函数 segmentBounds/extraEntryVisible 在标记区测试抽出验证），uncertain_words.at_sec 仍存原视频秒、点播回正确位置；入口只在主片段 done 且有加练段时显示，加练页顶部有「今日の区間に戻る」，简化流程盲听2遍→分段复述→跟读、不出题。migration 013 须先跑远程 D1 再合并推送。
 
 ## 未钉住（外部配置/约定）
 - Cloudflare Access 只保护 /api/login。Access 配置在 Cloudflare 面板，不在仓库里；若有人把保护范围扩到 /api/*，保存会再次被拦截（2026-12-18 事故）。测试只能钉 Worker 层行为，钉不住面板配置。

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   focus_cards_json TEXT NOT NULL DEFAULT '[]',
   step_prompts_json TEXT NOT NULL DEFAULT '{}',
   retell_checkpoints_json TEXT NOT NULL DEFAULT '[]',
+  extra_segments_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS progress (
   retell_done INTEGER NOT NULL DEFAULT 0,
   retell_skipped INTEGER NOT NULL DEFAULT 0,
   chunk_retells_json TEXT NOT NULL DEFAULT '[]',
+  extra_progress_json TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (episode_id, user_email)
 );

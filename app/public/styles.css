@@ -1152,3 +1152,24 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
 .ai-check-used{margin:8px 0 0;font-weight:700}
 .ai-check-used.ok{color:#1a7f37}
 .ai-check-used.ng{color:#b25e09}
+
+/* もう一段（issue #5）：完了後の入口と短い加練の流れ */
+.extra-entry{margin-top:24px;padding:16px 18px;border-radius:var(--r-md);background:var(--bg2)}
+.finish .extra-entry{margin-top:18px;padding:0;background:transparent}
+.extra-entry-head{margin:0;font-size:19px;font-weight:700;letter-spacing:-.01em}
+.extra-entry .hint{margin:6px 0 0}
+.extra-entry-btn{display:block;width:100%;min-height:52px;margin-top:12px;text-align:left}
+.extra-view[hidden],.panel[hidden],.steps[hidden]{display:none!important}
+.extra-view h2{font-size:39px;line-height:1.12;margin:8px 0 10px;font-weight:700;letter-spacing:-.022em}
+.extra-view .panel-kicker{margin-top:22px}
+.extra-view .lede{color:var(--muted);font-size:19px;line-height:1.5;margin:0 0 8px;max-width:34em}
+.extra-view .lede-sm{font-size:16.5px;margin:0;max-width:40em}
+.extra-finish{margin-top:26px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.extra-finish .btn{min-height:52px}
+.extra-finish .hint{margin:0}
+.shadow-box.extra-mode .shadow-line-btn{display:none}
+@media (max-width:880px){
+  .extra-view h2{font-size:32px}
+  .extra-finish .btn{flex:1}
+}
+#prev-btn[hidden],#next-btn[hidden]{display:none!important}

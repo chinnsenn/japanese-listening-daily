@@ -287,6 +287,34 @@ function mergeShadowChecks(shadowing, lines, recordings) {
   auto.forEach((hit, i) => { if (hit) base[i] = true; });
   return base;
 }
+// ---- もう一段（issue #5）----
+// 加練区間はサーバーで検証済み（最大2つ・60–150秒・重ならない）。
+// ここでは形だけ確かめて、壊れた値は今日の区間に戻す。
+function pickExtraSegments(ep) {
+  const list = ep && Array.isArray(ep.extraSegments) ? ep.extraSegments : [];
+  return list.filter((s) => s && Number.isFinite(Number(s.startSec)) &&
+    Number(s.endSec) > Number(s.startSec)).slice(0, 2);
+}
+// 今聞く区間。extraIndex が null／範囲外なら今日の区間。
+// AB・メモの時刻・終了判定は全部この区間を基準にする。
+function segmentBounds(ep, extraIndex) {
+  const extras = pickExtraSegments(ep);
+  if (Number.isInteger(extraIndex) && extras[extraIndex]) {
+    const s = extras[extraIndex];
+    return { start: Number(s.startSec), end: Number(s.endSec),
+      label: String(s.label || ""), extraIndex };
+  }
+  return { start: Number(ep?.segmentStartSec) || 0,
+    end: Number(ep?.segmentEndSec) || 0, label: "", extraIndex: null };
+}
+// 「もう一段」の入口は、今日の区間が完了して、加練区間があるときだけ。
+function extraEntryVisible(progress, ep) {
+  return deriveStatus(progress) === "done" && pickExtraSegments(ep).length > 0;
+}
+function extraProgressEntry(list, i) {
+  const found = (Array.isArray(list) ? list : []).find((e) => e && e.i === i);
+  return found || { i, blindDone: 0, chunkRetells: [], doneAt: null };
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -303,16 +331,41 @@ let chunkActive = null; // { i, t, jp, zh } | null
 let chunkModeOn = true;
 // 3回目のシャドーイング（issue #3）：録音中・最後の録音・原音→自分再生中
 let shadowCapture = null, shadowPending = null, shadowLast = null, shadowCompare = null;
+// もう一段（issue #5）：null＝今日の区間、0/1＝加練区間。
+// 切り替えは segStart/segEnd と再生位置だけ。iframe は作り直さない。
+let curExtra = null;
 try { chunkModeOn = localStorage.getItem("jld-chunk-mode") !== "0"; } catch {}
 function chunkCheckpoints() {
-  const list = current?.episode?.retellCheckpoints;
+  const list = curExtra === null
+    ? current?.episode?.retellCheckpoints
+    : pickExtraSegments(current?.episode)[curExtra]?.retellCheckpoints;
   return Array.isArray(list) && list.length >= 2 && list.length <= 4
     ? list : defaultCheckpoints(segStart, segEnd);
 }
+// 区切り復述の保存先：今日の区間は chunkRetells、加練は extraProgress。
+function currentChunkList() {
+  if (!current) return [];
+  return curExtra === null
+    ? (current.progress.chunkRetells || [])
+    : (extraProgressEntry(current.progress.extraProgress, curExtra)
+        .chunkRetells || []);
+}
+function setCurrentChunkList(list) {
+  if (!current) return;
+  if (curExtra === null) { current.progress.chunkRetells = list; return; }
+  const entry = { ...extraProgressEntry(current.progress.extraProgress, curExtra),
+    chunkRetells: list };
+  const rest = (current.progress.extraProgress || []).filter((e) => e.i !== curExtra);
+  current.progress.extraProgress = [...rest, entry].sort((a, b) => a.i - b.i);
+}
 function chunkPass2() {
-  // 2回目＝1回目のチェックが済んで、2回目がまだの間だけ止まる
-  return chunkModeOn && curStep === 0 && current &&
-    (current.progress.blindDone || 0) === 1;
+  // 2回目＝1回目のチェックが済んで、2回目がまだの間だけ止まる。
+  // 加練も同じ（盲听は2回まで）。
+  if (!chunkModeOn || !current) return false;
+  if (curExtra !== null)
+    return extraProgressEntry(current.progress.extraProgress, curExtra)
+      .blindDone === 1;
+  return curStep === 0 && (current.progress.blindDone || 0) === 1;
 }
 function memoTypingNow() {
   // 「入力中」だけを見る。未保存の文字が残っているだけでは止めない
@@ -451,6 +504,7 @@ function stopPbTimer() {
   if (pbTimer) { clearInterval(pbTimer); pbTimer = null; }
 }
 function setupPlayer(ep) {
+  curExtra = null;
   segStart = ep.segmentStartSec; segEnd = ep.segmentEndSec;
   abA = null; abB = null; // AB は今の回だけ。回が変わったら解除（ステップ移動では消えない）
   playerbar.hidden = false;
@@ -930,7 +984,7 @@ function defaultProgress() {
   return {
     answers: [], score: null, blindDone: 0, firstListenPct: null,
     retellScore: null, retellTranscript: "", retellDone: false, retellSkipped: false,
-    chunkRetells: [],
+    chunkRetells: [], extraProgress: [],
     shadowing: [false, false, false], missedWordsText: "",
     status: "not_started", notes: "",
   };
@@ -1045,7 +1099,10 @@ const GENERIC_FOCUS = [
   { title: "理由と結果", hint: "なぜしましたか。結果はどうなりましたか。", zh: "原因和结果" },
 ];
 function focusCardsHtml(ep) {
-  const list = pickFocusCards(ep.focusCards, GENERIC_FOCUS);
+  return focusCardsListHtml(ep.focusCards);
+}
+function focusCardsListHtml(cards) {
+  const list = pickFocusCards(cards, GENERIC_FOCUS);
   return list.map((c) => `<div><p class="q jp">${esc(c.title)}</p><p class="jp">${esc(c.hint)}</p>${c.zh ? `<p class="focus-zh" lang="zh">${esc(c.zh)}</p>` : ""}</div>`).join("");
 }
 
@@ -1130,6 +1187,9 @@ async function renderEpisode(date) {
     checked: data.progress?.score !== null && data.progress?.score !== undefined,
   };
   curStep = 0;
+  curExtra = null;
+  document.getElementById("prev-btn").hidden = false;
+  document.getElementById("next-btn").hidden = false;
   chunkActive = null;
   chunkDone = new Set((current.progress.chunkRetells || []).map((c) => c.i));
   visited.clear();
@@ -1173,6 +1233,7 @@ async function renderEpisode(date) {
         </button>`).join("")}
       </nav>
       <div id="stats-entry" ${deriveStatus(p) === "done" ? "" : "hidden"}>${loggedIn && deriveStatus(p) === "done" ? `<div class="skel slot-skel" aria-hidden="true"></div>` : ""}</div>
+      <div class="extra-entry-slot"></div>
       <div id="review-entry"><div class="skel slot-skel slot-skel-sm" aria-hidden="true"></div></div>
     </aside>
 
@@ -1361,8 +1422,30 @@ async function renderEpisode(date) {
               placeholder="例：かかった時間、止まったところ" ${dis}></div>
         </div>
         <div class="save-feedback" id="save-feedback" aria-live="polite"></div>
-        <div class="finish"><h3>今日はここまでです。</h3><p id="day-score"></p><p>次の回は明日の朝6時です。</p></div>
+        <div class="finish"><h3>今日はここまでです。</h3><p id="day-score"></p><p>次の回は明日の朝6時です。</p>
+          <div class="extra-entry-slot"></div>
+        </div>
         ${studyHtml(ep)}
+      </section>
+
+      <section class="extra-view" id="extra-view" hidden>
+        <button type="button" class="btn ghost" id="extra-back-btn">今日の区間に戻る</button>
+        <p class="panel-kicker">もう一段</p>
+        <h2 id="extra-title">もう一段を聞きます</h2>
+        <p class="lede lede-sm">同じ動画の続きです。字幕なしで2回聞いて、区切りごとに言って、大切な文を真似します。問題はありません。</p>
+        <div class="listen-for" id="extra-focus"></div>
+        <p class="memo-pointer"><span aria-hidden="true">✎</span> 聞こえなかった言葉はメモ窓へ。書く間、音声は止まります。</p>
+        <p class="hint" id="extra-chunk-summary"></p>
+        <div id="extra-chunk-slot"></div>
+        <ul class="checks">
+          <li><label><input type="checkbox" id="extra-blind-1" ${dis}> 1回目を聞き終わりました。止めませんでした</label></li>
+          <li><label><input type="checkbox" id="extra-blind-2" ${dis}> 2回目を聞き終わりました。区切りごとに言いました</label></li>
+        </ul>
+        <div id="extra-shadow-slot"></div>
+        <div class="extra-finish">
+          <button type="button" class="btn" id="extra-finish-btn" disabled>もう一段を終わる</button>
+          <p class="hint" id="extra-finish-msg" aria-live="polite"></p>
+        </div>
       </section>
     </main>
     </div>
@@ -1376,6 +1459,7 @@ async function renderEpisode(date) {
   bindEpisodeEvents();
   setupPlayer(ep);
   goStep(0);
+  renderExtraEntry();
   if (current.checked) markAnswers(false);
   loadReviewEntry();
   loadStatsEntry();
@@ -2106,6 +2190,8 @@ function setSaveFeedback(html) {
 }
 function scheduleSave() {
   if (!loggedIn || !current) return;
+  collectProgress();
+  renderExtraEntry(); // 完了した瞬間に「もう一段」の入口を出す
   const dock = document.getElementById("save-state");
   if (dock) dock.textContent = "保存しています…";
   setSaveFeedback("<span>保存しています…</span>");
@@ -2131,6 +2217,155 @@ function scheduleSave() {
 function replaySegment() {
   clearAB(); // 区間全体を聞き直すときは AB を解除する
   pbSeek(segStart, true);
+}
+
+// ---- もう一段（issue #5）----
+// 入口は今日の区間が完了したときだけ。加練が無い回には出ない。
+function renderExtraEntry() {
+  const slots = document.querySelectorAll(".extra-entry-slot");
+  if (!slots.length || !current) return;
+  if (curExtra !== null || !extraEntryVisible(current.progress, current.episode)) {
+    slots.forEach((s) => { s.innerHTML = ""; });
+    return;
+  }
+  const extras = pickExtraSegments(current.episode);
+  const html = `<section class="extra-entry" aria-label="もう一段">
+      <p class="extra-entry-head">もう少し聞きますか。</p>
+      <p class="hint">同じ動画の続きを、短い流れで練習できます。今日の点数には入りません。</p>
+      ${extras.map((s, i) => {
+        const entry = extraProgressEntry(current.progress.extraProgress, i);
+        const dur = fmtClock(Number(s.endSec) - Number(s.startSec));
+        return `<button type="button" class="btn ghost extra-entry-btn" data-extra-i="${i}">
+          もう一段${extras.length > 1 ? ` ${i + 1}` : ""}${s.label ? `：${esc(s.label)}` : ""}（${dur}）${entry.doneAt ? " ✓" : ""}
+        </button>`;
+      }).join("")}
+    </section>`;
+  slots.forEach((s) => {
+    s.innerHTML = html;
+    s.querySelectorAll("[data-extra-i]").forEach((b) => {
+      b.onclick = () => enterExtra(Number(b.dataset.extraI));
+    });
+  });
+}
+// 区間の切り替えは segStart/segEnd と再生位置だけ。iframe は作り直さない。
+// AB・終了判定・メモの時刻は新しい区間を基準にする（at_sec は原動画の秒）。
+function switchSegment(extraIndex, { play = false } = {}) {
+  const bounds = segmentBounds(current.episode, extraIndex);
+  curExtra = bounds.extraIndex;
+  segStart = bounds.start; segEnd = bounds.end;
+  abA = null; abB = null; freeUntil = null; pbEnded = false;
+  chunkActive = null;
+  chunkDone = new Set(currentChunkList().map((c) => c.i));
+  const card = document.getElementById("chunk-card");
+  if (card) card.hidden = true;
+  const range = document.getElementById("pb-range");
+  if (range) { range.max = Math.max(1, segEnd - segStart); range.value = 0; }
+  const time = document.getElementById("pb-time");
+  if (time) time.textContent = `0:00 / ${fmtClock(segEnd - segStart)}`;
+  renderAB();
+  renderChunkSummary();
+  renderShadowList();
+  if (ytPlayer && ytReady) {
+    try { ytPlayer.pauseVideo(); ytPlayer.seekTo(segStart, true); } catch {}
+    if (play) { try { ytPlayer.playVideo(); } catch {} startPbTimer(); }
+  }
+  pbUpdate();
+}
+function enterExtra(i) {
+  if (!current || !pickExtraSegments(current.episode)[i]) return;
+  collectProgress();
+  const seg = pickExtraSegments(current.episode)[i];
+  // 区切り復述カードとシャドーイング箱は移して共用する（作り直さない）。
+  const chunkCard = document.getElementById("chunk-card");
+  const shadowBox = document.getElementById("shadow-box");
+  document.getElementById("extra-chunk-slot")?.append(chunkCard);
+  document.getElementById("extra-shadow-slot")?.append(shadowBox);
+  shadowBox?.classList.add("extra-mode");
+  document.querySelectorAll(".panel").forEach((p) => { p.hidden = true; });
+  document.querySelector(".steps")?.setAttribute("hidden", "");
+  bottombar.hidden = true;
+  // 手机ではステップボタンがプレーヤー行にあるので、加練中は隠す。
+  document.getElementById("prev-btn").hidden = true;
+  document.getElementById("next-btn").hidden = true;
+  const view = document.getElementById("extra-view");
+  view.hidden = false;
+  document.getElementById("extra-title").textContent =
+    seg.label ? `もう一段：${seg.label}` : "もう一段を聞きます";
+  document.getElementById("extra-focus").innerHTML =
+    focusCardsListHtml(seg.focusCards);
+  const entry = extraProgressEntry(current.progress.extraProgress, i);
+  document.getElementById("extra-blind-1").checked = entry.blindDone >= 1;
+  document.getElementById("extra-blind-2").checked = entry.blindDone >= 2;
+  renderExtraFinish();
+  switchSegment(i, { play: true });
+  renderExtraEntry();
+  // 手机では記録カードの下に来るので、加練の先頭まで運ぶ。
+  window.scrollTo({ top: Math.max(0, view.offsetTop - 70), behavior: "smooth" });
+}
+function exitExtra() {
+  if (curExtra === null) return;
+  // カードと箱を今日の区間の場所へ戻す。
+  const chunkCard = document.getElementById("chunk-card");
+  const shadowBox = document.getElementById("shadow-box");
+  const chunkRow = document.querySelector(".chunk-mode-row");
+  chunkRow?.after(chunkCard);
+  document.querySelector('[data-step="0"]')?.append(shadowBox);
+  shadowBox?.classList.remove("extra-mode");
+  document.getElementById("extra-view").hidden = true;
+  document.querySelectorAll(".panel").forEach((p) => { p.hidden = false; });
+  document.querySelector(".steps")?.removeAttribute("hidden");
+  bottombar.hidden = false;
+  document.getElementById("prev-btn").hidden = false;
+  document.getElementById("next-btn").hidden = false;
+  switchSegment(null);
+  goStep(curStep);
+  renderExtraEntry();
+}
+function renderExtraFinish() {
+  const btn = document.getElementById("extra-finish-btn");
+  const msg = document.getElementById("extra-finish-msg");
+  if (!btn || curExtra === null) return;
+  const entry = extraProgressEntry(current.progress.extraProgress, curExtra);
+  btn.disabled = entry.blindDone < 2;
+  if (msg) msg.textContent = entry.doneAt
+    ? "もう一段が終わりました。もう一度聞いてもいいです。"
+    : entry.blindDone < 2
+      ? "2回聞き終わったら、終わるボタンを押してください。"
+      : "真似したら、終わるボタンを押してください。";
+}
+function bindExtraView() {
+  const back = document.getElementById("extra-back-btn");
+  if (back) back.onclick = exitExtra;
+  ["extra-blind-1", "extra-blind-2"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.onchange = () => {
+      if (curExtra === null) return;
+      const blindDone = ["extra-blind-1", "extra-blind-2"]
+        .filter((x) => document.getElementById(x).checked).length;
+      const entry = { ...extraProgressEntry(current.progress.extraProgress, curExtra),
+        blindDone };
+      const rest = (current.progress.extraProgress || [])
+        .filter((e) => e.i !== curExtra);
+      current.progress.extraProgress =
+        [...rest, entry].sort((a, b) => a.i - b.i);
+      renderExtraFinish();
+      renderChunkSummary();
+      scheduleSave();
+    };
+  });
+  const finish = document.getElementById("extra-finish-btn");
+  if (finish) finish.onclick = () => {
+    if (curExtra === null) return;
+    const entry = { ...extraProgressEntry(current.progress.extraProgress, curExtra),
+      doneAt: new Date().toISOString() };
+    const rest = (current.progress.extraProgress || [])
+      .filter((e) => e.i !== curExtra);
+    current.progress.extraProgress = [...rest, entry].sort((a, b) => a.i - b.i);
+    renderExtraFinish();
+    scheduleSave();
+    showToast("✓ もう一段が終わりました");
+  };
 }
 
 
@@ -2208,14 +2443,16 @@ async function startVoiceCapture({ maxSec = 180, onTick } = {}) {
 // ---- 2回目の区切り復述カード ----
 let chunkCapture = null;
 function renderChunkSummary() {
-  const el = document.getElementById("chunk-summary");
-  if (!el || !current) return;
+  if (!current) return;
   const total = chunkCheckpoints().length;
-  const saved = (current.progress.chunkRetells || [])
-    .filter((c) => !c.skipped).length;
-  el.textContent = saved
+  const saved = currentChunkList().filter((c) => !c.skipped).length;
+  const text = saved
     ? `小さい復述 ${saved} / ${total} 済みました`
     : "1回目のチェックの後、2回目で区切りごとに止まります";
+  const el = document.getElementById("chunk-summary");
+  if (el) el.textContent = text;
+  const extraEl = document.getElementById("extra-chunk-summary");
+  if (extraEl) extraEl.textContent = text;
 }
 function openChunkCard(cp) {
   chunkActive = cp;
@@ -2242,13 +2479,11 @@ function markChunkSkipped(cp) {
   if (!cp || !current) return;
   chunkDone.add(cp.i);
   // 録音済みの記録はスキップで上書きしない
-  if ((current.progress.chunkRetells || [])
-      .some((c) => c.i === cp.i && !c.skipped)) return;
-  const list = (current.progress.chunkRetells || [])
-    .filter((c) => c.i !== cp.i);
+  if (currentChunkList().some((c) => c.i === cp.i && !c.skipped)) return;
+  const list = currentChunkList().filter((c) => c.i !== cp.i);
   list.push({ i: cp.i, durationSec: 0, transcript: "", skipped: true,
     at: new Date().toISOString() });
-  current.progress.chunkRetells = list.sort((a, b) => a.i - b.i);
+  setCurrentChunkList(list.sort((a, b) => a.i - b.i));
   if (loggedIn) scheduleSave();
 }
 function closeChunkCard(resume) {
@@ -2293,12 +2528,11 @@ function bindChunkCard() {
       msg.textContent = result.transcript
         ? "言えました。「次へ」で続きを聞きます。"
         : `${result.durationSec}秒言えました。「次へ」で続きを聞きます。`;
-      const list = (current.progress.chunkRetells || [])
-        .filter((c) => c.i !== chunkActive.i);
+      const list = currentChunkList().filter((c) => c.i !== chunkActive.i);
       list.push({ i: chunkActive.i, durationSec: result.durationSec,
         transcript: result.transcript.slice(0, 400),
         at: new Date().toISOString() });
-      current.progress.chunkRetells = list.sort((a, b) => a.i - b.i);
+      setCurrentChunkList(list.sort((a, b) => a.i - b.i));
       chunkDone.add(chunkActive.i);
       if (loggedIn) scheduleSave();
       renderChunkSummary();
@@ -2349,7 +2583,8 @@ function renderShadowBox() {
         : "先にプレーヤーのABで区間を決めてください。大切な文を押しても決まります。";
 }
 function applyShadowAutoChecks() {
-  if (!current) return;
+  // 加練のシャドーイングは今日の区間のチェックを変えない。
+  if (!current || curExtra !== null) return;
   const before = JSON.stringify(current.progress.shadowing || []);
   current.progress.shadowing = mergeShadowChecks(
     current.progress.shadowing, shadowLines(), current.shadowRecordings || []);
@@ -2365,7 +2600,9 @@ function renderShadowList() {
   if (!list || !current) return;
   const recs = current.shadowRecordings || [];
   list.innerHTML = recs.map((r) => `
-    <li><span>${fmtClock(Math.max(0, r.a - segStart))}${r.b ? `–${fmtClock(Math.max(0, r.b - segStart))}` : ""}・${r.durationSec || "?"}秒</span>
+    <li><span>${r.a >= segStart && r.a <= segEnd
+      ? `${fmtClock(r.a - segStart)}${r.b ? `–${fmtClock(Math.max(0, r.b - segStart))}` : ""}`
+      : `動画の${fmtClock(r.a)}`}・${r.durationSec || "?"}秒</span>
       <button type="button" class="btn ghost shadow-play-btn" data-a="${r.a}">自分の録音を聞く</button>
       <button type="button" class="btn ghost shadow-del-btn" data-a="${r.a}">消す</button></li>`).join("");
   list.querySelectorAll(".shadow-play-btn").forEach((b) => {
@@ -2740,6 +2977,7 @@ function bindEpisodeEvents() {
   });
   bindChunkCard();
   bindShadowBox();
+  bindExtraView();
   document.querySelectorAll(".shadow").forEach((el) => { el.onchange = scheduleSave; });
   document.querySelectorAll("[data-rate]").forEach((b) => {
     b.onclick = () => {

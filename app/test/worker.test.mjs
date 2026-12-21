@@ -101,7 +101,8 @@ function makeDb() {
             .filter((p) => p.user_email === args[0] &&
               (p.status !== "not_started" || p.blind_done > 0 ||
                p.score !== null && p.score !== undefined ||
-               p.first_listen_pct !== null && p.first_listen_pct !== undefined))
+               p.first_listen_pct !== null && p.first_listen_pct !== undefined ||
+               (p.extra_progress_json && p.extra_progress_json !== "[]")))
             .map((p) => jst(p.updated_at)).filter(Boolean));
           return { results: [...days].map((d) => ({ d })) };
         }
@@ -174,27 +175,29 @@ function makeDb() {
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
             retell_text, apply_text, why_text, study_notes_json, focus_cards_json,
-            step_prompts_json, retell_checkpoints_json,
+            step_prompts_json, retell_checkpoints_json, extra_segments_json,
             has_transcript, has_study, has_focus, has_step_prompts,
-            has_checkpoints] = args;
+            has_checkpoints, has_extra_segments] = args;
           const existing = episodes.find((e) => e.date === date);
           const row = { date, issue_no, channel, title, youtube_url, video_id,
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
             retell_text, apply_text, why_text, study_notes_json, focus_cards_json,
-            step_prompts_json, retell_checkpoints_json };
+            step_prompts_json, retell_checkpoints_json, extra_segments_json };
           if (existing) {
             const keep = existing.transcript_text;
             const keepStudy = existing.study_notes_json;
             const keepFocus = existing.focus_cards_json;
             const keepStepPrompts = existing.step_prompts_json;
             const keepCheckpoints = existing.retell_checkpoints_json;
+            const keepExtraSegments = existing.extra_segments_json;
             Object.assign(existing, row);
             if (!has_transcript) existing.transcript_text = keep;
             if (!has_study) existing.study_notes_json = keepStudy;
             if (!has_focus) existing.focus_cards_json = keepFocus;
             if (!has_step_prompts) existing.step_prompts_json = keepStepPrompts;
             if (!has_checkpoints) existing.retell_checkpoints_json = keepCheckpoints;
+            if (!has_extra_segments) existing.extra_segments_json = keepExtraSegments;
           }
           else episodes.push({ id: nextEpisodeId++, ...row });
           return { meta: {} };
@@ -203,7 +206,7 @@ function makeDb() {
           const [episode_id, user_email, answers_json, score, blind_done, shadowing_json,
             missed_words_text, status, notes, first_listen_pct,
             retell_score, retell_transcript, retell_done, retell_skipped,
-            chunk_retells_json] = args;
+            chunk_retells_json, extra_progress_json] = args;
           progress.set(`${episode_id}:${user_email}`, { episode_id, user_email,
             answers_json, score, blind_done, shadowing_json, missed_words_text,
             status, notes, first_listen_pct: first_listen_pct ?? null,
@@ -211,6 +214,7 @@ function makeDb() {
             retell_transcript: retell_transcript || "",
             retell_done: retell_done || 0, retell_skipped: retell_skipped || 0,
             chunk_retells_json: chunk_retells_json || "[]",
+            extra_progress_json: extra_progress_json || "[]",
             updated_at: "now" });
           return { meta: {} };
         }
@@ -1700,7 +1704,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=55/);
+  assert.match(html, /app.js\?v=56/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -2075,8 +2079,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=55/);
-  assert.match(html, /styles\.css\?v=55/);
+  assert.match(html, /app\.js\?v=56/);
+  assert.match(html, /styles\.css\?v=56/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2088,4 +2092,267 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.match(migration, /CREATE INDEX idx_corrections_user/);
   const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
   assert.match(schema, /kind IN \('retell', 'frame', 'apply', 'review', 'answer'\)/);
+});
+
+// ---- issue #5: もう一段（同一视频加练片段）----
+test("extraSegments: validation, dropped invalid, survive rewrite omission", async () => {
+  const admin = { authorization: "Bearer test-admin",
+    "cf-connecting-ip": "203.0.113.5" };
+  const detail = async (e) => (await (await worker.fetch(
+    req("/api/episodes/2026-12-17",
+      { headers: { "cf-connecting-ip": "203.0.113.5" } }), e)).json()).episode;
+  // main segment is 295-410. Adjacent (touching) segments are kept,
+  // sorted by start; transcript fields never ride along.
+  {
+    const e = env();
+    const extraSegments = [
+      { startSec: 410, endSec: 520, label: "続き", transcriptText: "秘密の文",
+        retellCheckpoints: [
+          { t: 445, jp: "ここまでを一文で言ってください。", zh: "" },
+          { t: 485, jp: "ここまでを一文で言ってください。", zh: "" }],
+        focusCards: [
+          { title: "誰が", hint: "誰がしましたか。", zh: "" },
+          { title: "否定", hint: "どこで否定しましたか。", zh: "" },
+          { title: "理由", hint: "なぜですか。", zh: "" }] },
+      { startSec: 175, endSec: 295, label: "前" },
+    ];
+    let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+      { ...episodeBody, extraSegments }, admin), e);
+    assert.equal(res.status, 201);
+    const ep = await detail(e);
+    assert.deepEqual(ep.extraSegments.map((s) => [s.startSec, s.endSec]),
+      [[175, 295], [410, 520]]);
+    assert.equal(ep.extraSegments[1].retellCheckpoints.length, 2);
+    assert.equal(ep.extraSegments[1].focusCards.length, 3);
+    res = await worker.fetch(req("/api/episodes/2026-12-17",
+      { headers: { "cf-connecting-ip": "203.0.113.5" } }), e);
+    assert.ok(!(await res.text()).includes("秘密の文"),
+      "public detail carries no transcript");
+    // rewrite omitting extraSegments keeps them; explicit [] clears
+    await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody, admin), e);
+    assert.equal((await detail(e)).extraSegments.length, 2);
+    await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+      { ...episodeBody, extraSegments: [] }, admin), e);
+    assert.deepEqual((await detail(e)).extraSegments, []);
+  }
+  // invalid segments dropped one by one; at most 2 kept
+  const cases = [
+    // 3 valid -> first 2 kept, 3rd dropped
+    [[410, 520], [520, 640], [640, 760]],
+    // overlap with main dropped, valid neighbour kept
+    [[400, 500], [410, 520]],
+    // overlap with each other: second dropped, adjacent third kept
+    [[410, 520], [500, 610], [520, 640]],
+    // <60s and >150s dropped; exactly 60/150 kept
+    [[410, 469], [410, 561], [410, 470], [470, 620]],
+    // before main overlapping main start dropped
+    [[200, 320]],
+  ];
+  const kept = [[[410, 520], [520, 640]], [[410, 520]],
+    [[410, 520], [520, 640]], [[410, 470], [470, 620]], []];
+  for (let c = 0; c < cases.length; c++) {
+    const e = env();
+    const extraSegments = cases[c].map(([startSec, endSec]) =>
+      ({ startSec, endSec, label: "" }));
+    const res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+      { ...episodeBody, extraSegments }, admin), e);
+    assert.equal(res.status, 201);
+    assert.deepEqual((await detail(e)).extraSegments
+      .map((s) => [s.startSec, s.endSec]), kept[c], JSON.stringify(cases[c]));
+  }
+  // invalid checkpoints/cards drop only those fields, segment stays;
+  // old episodes without extra segments return []
+  {
+    const e = env();
+    await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+      { ...episodeBody, extraSegments: [{ startSec: 410, endSec: 520,
+        label: "続き",
+        retellCheckpoints: [{ t: 411, jp: "言ってください。", zh: "" }],
+        focusCards: [{ title: "誰が", hint: "誰がしましたか。", zh: "" }] }] },
+      admin), e);
+    const ep = await detail(e);
+    assert.equal(ep.extraSegments.length, 1);
+    assert.equal(ep.extraSegments[0].retellCheckpoints, undefined);
+    assert.equal(ep.extraSegments[0].focusCards, undefined);
+    const e2 = env();
+    await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody, admin), e2);
+    assert.deepEqual((await detail(e2)).extraSegments, []);
+  }
+});
+
+test("extraProgress: per-email, never changes main status or day score", async () => {
+  const e = env();
+  const admin = { authorization: "Bearer test-admin" };
+  const questions = [0, 1, 2, 3].map((i) => ({
+    question: `質問${i}`, options: ["a", "b", "c"], answer: 0, explanation: "" }));
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, questions,
+      extraSegments: [{ startSec: 410, endSec: 520, label: "続き" }] }, admin), e);
+  const authA = { "cf-access-authenticated-user-email": "a@example.com",
+    "cf-connecting-ip": "203.0.113.6" };
+  const authB = { "cf-access-authenticated-user-email": "b@example.com",
+    "cf-connecting-ip": "203.0.113.6" };
+  const mainDone = { answers: [0, 0, 1, 1], score: 2, blindDone: 3,
+    shadowing: [true, false, false], retellDone: true, retellScore: 80 };
+  const extraDone = [{ i: 0, blindDone: 9,
+    chunkRetells: [{ i: 0, durationSec: 8, transcript: "続きを言いました。",
+      at: "2026-12-21T00:00:00Z" }],
+    doneAt: "2026-12-21T01:00:00Z" },
+    { i: 0, blindDone: 0, chunkRetells: [], doneAt: null }, // duplicate i
+    { i: 5, blindDone: 2, chunkRetells: [], doneAt: null }]; // bad index
+  let res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    mainDone, authA), e);
+  assert.equal(res.status, 200);
+  [...e.DB._state.progress.values()]
+    .find((r) => r.user_email === "a@example.com").updated_at =
+    "2026-12-21 01:00:00";
+  const statsBefore = await (await worker.fetch(
+    req("/api/stats?today=2026-12-21", { headers: authA }), e)).json();
+  res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { ...mainDone, extraProgress: extraDone }, authA), e);
+  assert.equal(res.status, 200);
+  [...e.DB._state.progress.values()]
+    .find((r) => r.user_email === "a@example.com").updated_at =
+    "2026-12-21 01:00:00";
+  const statsAfter = await (await worker.fetch(
+    req("/api/stats?today=2026-12-21", { headers: authA }), e)).json();
+  assert.deepEqual(statsAfter.dayScores, statsBefore.dayScores,
+    "finishing an extra segment does not change the day score");
+  assert.ok(statsBefore.dayScores.length > 0);
+  // own progress: clamped blindDone (2 passes), deduped, transcript private
+  let data = await (await worker.fetch(
+    req("/api/episodes/2026-12-17", { headers: authA }), e)).json();
+  assert.equal(data.progress.status, "done");
+  assert.equal(data.progress.extraProgress.length, 1);
+  assert.equal(data.progress.extraProgress[0].blindDone, 2);
+  assert.equal(data.progress.extraProgress[0].doneAt, "2026-12-21T01:00:00Z");
+  // omission on a later save preserves extra progress
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT", mainDone, authA), e);
+  data = await (await worker.fetch(
+    req("/api/episodes/2026-12-17", { headers: authA }), e)).json();
+  assert.equal(data.progress.extraProgress.length, 1);
+  // other account and public detail never see A's extra transcript
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: authB }), e);
+  assert.ok(!(await res.text()).includes("続きを言いました"));
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { "cf-connecting-ip": "203.0.113.6" } }), e);
+  assert.ok(!(await res.text()).includes("続きを言いました"));
+  // extra done alone never completes the main segment
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { blindDone: 1, extraProgress: extraDone }, authB), e);
+  data = await (await worker.fetch(
+    req("/api/episodes/2026-12-17", { headers: authB }), e)).json();
+  assert.equal(data.progress.status, "in_progress");
+  assert.equal(data.progress.extraProgress[0].doneAt, "2026-12-21T01:00:00Z");
+  // unauthenticated write rejected
+  res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { extraProgress: extraDone }), e);
+  assert.equal(res.status, 401);
+});
+
+test("extraProgress activity counts for the streak, rule otherwise unchanged", async () => {
+  const e = env();
+  const admin = { authorization: "Bearer test-admin" };
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody,
+      extraSegments: [{ startSec: 410, endSec: 520, label: "続き" }] }, admin), e);
+  const authA = { "cf-access-authenticated-user-email": "a@example.com",
+    "cf-connecting-ip": "203.0.113.7" };
+  const authB = { "cf-access-authenticated-user-email": "b@example.com",
+    "cf-connecting-ip": "203.0.113.7" };
+  // A only does the extra segment: progress row has activity, main untouched.
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { extraProgress: [{ i: 0, blindDone: 2, chunkRetells: [],
+      doneAt: "2026-12-20T01:00:00Z" }] }, authA), e);
+  const row = [...e.DB._state.progress.values()]
+    .find((r) => r.user_email === "a@example.com");
+  row.updated_at = "2026-12-20 01:00:00"; // JST 2026-12-20 10:00
+  let data = await (await worker.fetch(
+    req("/api/stats?today=2026-12-20", { headers: authA }), e)).json();
+  assert.equal(data.streak.current, 1);
+  assert.equal(data.streak.todayDone, true);
+  assert.equal(data.streak.lastDate, "2026-12-20");
+  // B did nothing: no streak.
+  data = await (await worker.fetch(
+    req("/api/stats?today=2026-12-20", { headers: authB }), e)).json();
+  assert.equal(data.streak.current, 0);
+  assert.equal(data.streak.totalDays, 0);
+});
+
+test("pure: extra segment bounds drive captureAtSec, pbAutoAction, AB clamp", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { pickExtraSegments, segmentBounds, extraEntryVisible,
+    extraProgressEntry, captureAtSec, pbAutoAction, abSetA, abSetB,
+    deriveStatus } = new Function(`${block}; return { pickExtraSegments,
+      segmentBounds, extraEntryVisible, extraProgressEntry, captureAtSec,
+      pbAutoAction, abSetA, abSetB, deriveStatus };`)();
+  const ep = { segmentStartSec: 295, segmentEndSec: 410,
+    extraSegments: [{ startSec: 410, endSec: 520, label: "続き" },
+      { startSec: 520, endSec: 640, label: "" },
+      { startSec: 640, endSec: 760, label: "3つ目" }] };
+  assert.equal(pickExtraSegments(ep).length, 2);
+  assert.deepEqual(segmentBounds(ep, null),
+    { start: 295, end: 410, label: "", extraIndex: null });
+  assert.deepEqual(segmentBounds(ep, 0),
+    { start: 410, end: 520, label: "続き", extraIndex: 0 });
+  assert.equal(segmentBounds(ep, 9).extraIndex, null); // out of range -> main
+  assert.deepEqual(pickExtraSegments({}), []);
+  // entry only after main done and only when extra segments exist
+  const done = { blindDone: 1, retellDone: true, score: 2,
+    shadowing: [true, false, false] };
+  assert.equal(deriveStatus(done), "done");
+  assert.equal(extraEntryVisible(done, ep), true);
+  assert.equal(extraEntryVisible({ ...done, score: null }, ep), false);
+  assert.equal(extraEntryVisible(done, { ...ep, extraSegments: [] }), false);
+  assert.deepEqual(extraProgressEntry([], 1),
+    { i: 1, blindDone: 0, chunkRetells: [], doneAt: null });
+  // memo capture clamps at the extra segment start (original video seconds)
+  const b = segmentBounds(ep, 0);
+  assert.equal(captureAtSec(413, b.start, b.end), 410);
+  assert.equal(captureAtSec(460, b.start, b.end), 454);
+  assert.equal(captureAtSec(999, b.start, b.end), 514);
+  // end-of-segment is judged at the extra end, not the main end
+  const auto = { suppressAuto: false, fromTimer: true, cooldownOk: true,
+    state: 1, segStart: b.start, segEnd: b.end, abA: null, abB: null,
+    loopAll: false, freeUntil: null, ended: false };
+  assert.equal(pbAutoAction({ ...auto, t: 410 }), null);
+  assert.equal(pbAutoAction({ ...auto, t: 519 }), null);
+  assert.equal(pbAutoAction({ ...auto, t: 520 }), "end");
+  // AB points clamp inside the extra segment
+  assert.equal(abSetA(null, null, 300, b.start, b.end).a, 410);
+  assert.equal(abSetB(500, 999, b.start, b.end).b, 520);
+});
+
+test("extra segment UI: entry after done, back button, migration 013", () => {
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.ok(js.includes("もう一段") && js.includes("今日の区間に戻る"));
+  assert.ok(js.includes("extra-entry-slot") && js.includes("renderExtraEntry()"));
+  assert.ok(js.includes("enterExtra(") && js.includes("exitExtra()"));
+  assert.ok(js.includes("extra-blind-1") && js.includes("extra-blind-2"));
+  // switching segments never rebuilds the iframe (INVARIANTS 14)
+  const switchBody = js.split("function switchSegment")[1]
+    .split("\nfunction ")[0];
+  assert.ok(!switchBody.includes("YT.Player"));
+  assert.ok(!switchBody.includes("cueVideoById"));
+  assert.ok(switchBody.includes("segStart = bounds.start"));
+  // chunk card and shadow box are moved, not recreated
+  assert.ok(js.includes('getElementById("extra-chunk-slot")'));
+  assert.ok(js.includes('getElementById("extra-shadow-slot")'));
+  assert.match(css, /\.extra-entry\{/);
+  assert.match(css, /\.extra-view\[hidden\]/);
+  assert.match(html, /app\.js\?v=56/);
+  assert.match(html, /styles\.css\?v=56/);
+  const migration = readFileSync(
+    new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
+  assert.match(migration,
+    /ALTER TABLE episodes ADD COLUMN extra_segments_json TEXT NOT NULL DEFAULT '\[\]';/);
+  assert.match(migration,
+    /ALTER TABLE progress ADD COLUMN extra_progress_json TEXT NOT NULL DEFAULT '\[\]';/);
+  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
+  assert.match(schema, /extra_segments_json TEXT NOT NULL DEFAULT '\[\]'/);
+  assert.match(schema, /extra_progress_json TEXT NOT NULL DEFAULT '\[\]'/);
 });
