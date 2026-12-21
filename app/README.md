@@ -4,12 +4,25 @@
 
 导航只有三个：今日の練習、復習、記録（カレンダー／これまでの回／聞き取れなかった言葉是「記録」页的三个子页签，2026-12-20 合并）。
 
-界面（2026-12-20 重构）：Things 骨架 + Duolingo 激励——95% 中性色、颜色只表语义、层级靠间距、当前步突出完成态弱化（绿勾圆圈）；连续天数常驻顶栏、五步进度点、完成即时反馈、大圆角主按钮带克制底边，不做吉祥物不高饱和。渐进披露：每步默认只露当前任务，说明折叠进「やり方」；首次 Onboarding 6 枚可跳过、顶栏「使い方」可重看。磨砂只留顶栏与底部导航，深色纯黑；手机底部 Tab。今日练习是五步专注流程：01 字幕なしで3回聞く → 02 自分の言葉で言う（录音关卡）→ 03 文のフレーム（造句产出只在此处，AI 批改）→ 04 構造の問題（逐字稿入口在此步之后，统一防剧透）→ 05 シャドーイングとメモ（逐词卡片队列），第 5 步后折叠「詳しい解説」。完成自动判定为最小完成（issue #7：盲听≥1＋开口关卡，关卡＝整段复述录音≥15秒、分段复述做一个、或「今日はスキップ」任一；题目与跟读是加分项不再是完成条件；旧已完成且过关卡的保留），无手动状态。记录卡练习中隐藏、完成整期后才出现；分数拆两条曲线：「聞き取り」= 第1遍自评50%+结构题50%，「アウトプット」= 整段复述30%+分段复述20%+跟读15%+句型口头回答15%+AI批改20%（回答与 AI 每错一处扣20分，缺项按剩余权重折算，全部缺失为 null）。手机端步进按钮并入播放条一行，底部 dock 隐藏。**界面文案全日语**（简单完整句、です・ます）；只有理解脚手架保留中文：题目 explanation、框架 meaning、精读中文意思、whyText、applyText。
+界面（设计规范 issue #11，2026-12-21 落地）：
+
+设计原则：
+
+- 95% 中性色，颜色只表语义：蓝 = 当前/操作，绿 = 完成，橙 = 提醒和「アウトプット」，红 = 录音和错误。
+- 层级靠间距和底色；阴影只给浮层（播放条、弹层、Toast）。
+- 每屏最多一个 primary 按钮。
+- 听的时候少看屏：暂停时最大的控件是录音键。
+- 不剧透：字幕和逐字稿默认隐藏。
+- 界面文案全日语（简单完整句、です・ます）；中文只用于理解脚手架，加 `lang="zh"`。
+
+Token 与控件：颜色、字号、间距、圆角、阴影、控件高度、层级、动效全部收在 `public/tokens.css`（浅/深两套主题，`<html data-theme="dark">` 切换；字号层级 `.display/.title/.body/.caption/.label/.numeral/.transcript/.scaffold-zh` 也在该文件）。`public/components.css` 是 16 个基础控件（`jl-` 前缀：Button、IconButton、RecordButton、TextField、Switch、Segmented、Chip、Tag、Card、RoundProgress、ScoreChart、PlayerControls、SubtitleLine、Navigation、Toast、Dialog/BottomSheet/States），含全部变体与默认/悬停（`@media (hover:hover)`）/按下/聚焦（`:focus-visible` + `--focus-ring`）/禁用/加载/错误状态，桌面与手机（<720px）尺寸按规范表。`public/styles.css` 只剩页面布局与页面专属样式。**颜色只来自 tokens.css**：styles.css 与 components.css 不写裸十六进制/`rgb(`（白名单只有 `#fff` 开关/轨道滑块），静态测试钉住（INVARIANTS 第 26 条）。控件页 `public/ui.html` 静态列全部控件的变体与状态（`.is-hover/.is-active/.is-focus` 模拟状态、顶部浅/深切换、noindex、不进导航），直接访问 `/ui.html` 核对。对比度：正文/次要文字/按钮/标签文字 ≥4.5:1，控件边框（`--line-strong`）/聚焦环/图标 ≥3:1；`--good` 浅色 #007a29，不用 #8e8e93 作文字。`index.html` 按 tokens→components→styles 顺序带同一 `?v=` 加载，三者 `_headers` immutable 长缓存。
+
+流程不变：今日练习是五步专注流程：01 字幕なしで3回聞く → 02 自分の言葉で言う（录音关卡）→ 03 文のフレーム（造句产出只在此处，AI 批改）→ 04 構造の問題（逐字稿入口在此步之后，统一防剧透）→ 05 シャドーイングとメモ（逐词卡片队列），第 5 步后折叠「詳しい解説」。渐进披露：每步默认只露当前任务，说明折叠进「やり方」；首次 Onboarding 6 枚可跳过、顶栏「使い方」可重看。完成自动判定为最小完成（issue #7：盲听≥1＋开口关卡，关卡＝整段复述录音≥15秒、分段复述做一个、或「今日はスキップ」任一；题目与跟读是加分项不是完成条件；旧已完成且过关卡的保留），无手动状态。记录卡练习中隐藏、完成整期后才出现；分数拆两条曲线：「聞き取り」（实线）= 第1遍自评50%+结构题50%，「アウトプット」（虚线）= 整段复述30%+分段复述20%+跟读15%+句型口头回答15%+AI批改20%（回答与 AI 每错一处扣20分，缺项按剩余权重折算，全部缺失为 null）。手机端步进按钮并入播放条一行，底部 dock 隐藏。中文脚手架保留在题目 explanation、框架 meaning、精读中文意思、whyText、applyText。
 
 ## 架构
 
 - `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
-- `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
+- `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。样式三层：`tokens.css`（设计 token）→ `components.css`（jl- 基础控件）→ `styles.css`（页面布局）；`ui.html` 是控件页（noindex）。
 - `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`、`reviews`；后三表带 `user_email`，progress 主键为 `(episode_id, user_email)`，reviews 主键为 `(episode_id, user_email, offset_days)`。
 - `migrations/014-free-sessions.sql` — 新表 `free_sessions`（2026-12-21 自由練習 issue #6）：过去期的自由练习按邮箱单独记次数（mode=listen/retell/shadow），不改 progress/点数/复习队列/连续天数。手动执行到远程 D1 后再推代码。
 - `migrations/013-extra-segments.sql` — episodes 加 `extra_segments_json`、progress 加 `extra_progress_json`（2026-12-21 もう一段 issue #5）：同一视频相邻加练片段与按邮箱的加练进度。手动执行到远程 D1 后再推代码。
@@ -19,7 +32,7 @@
 - `migrations/001-multi-user.sql` — 单人版升多用户的一次性迁移（已执行，旧记录归站长邮箱）。
 - `migrations/002-transcript-text.sql` — episodes 加 `transcript_text` 列（片段逐字稿，私有）。SQLite 无 ADD COLUMN IF NOT EXISTS，执行前先查 `PRAGMA table_info(episodes)`，列不存在才跑。
 - `scripts/generate-assets.mjs` — 重新生成 `src/assets.generated.js`（只内嵌 PNG 图标的 base64：GitHub 快照推送是纯 UTF-8，CI 里没有 PNG 文件）。文本资源由 Workers Static Assets 绑定直接供，不再内嵌进 Worker（2026-12-20 瘦身，bundle 内嵌部分 248KB→59KB）。改图标后跑 `npm run assets`，不要手改生成文件。
-- `public/_headers` — 静态资源缓存：`app.js`/`styles.css` 带 `?v=NN` 版本号、immutable 长缓存；**发版改前端必须 bump index.html 里的 `?v=`**，否则浏览器拿旧缓存。
+- `public/_headers` — 静态资源缓存：`app.js`/`tokens.css`/`components.css`/`styles.css` 带 `?v=NN` 版本号、immutable 长缓存；**发版改前端必须 bump index.html 里的 `?v=`**，否则浏览器拿旧缓存。
 - `INVARIANTS.md` — 隐含不变量清单，哪些已被测试钉住、哪些没有。
 - 播放器（2026-12-20）：YouTube iframe 常驻底部播放条内（index.html 静态 `#player`），默认裁切隐藏（200×113、opacity 0 + clip-path，不用 display:none 以免浏览器暂停），「動画を表示」只切 CSS class 展开、绝不重建 iframe；第 1 步是主播放 hero 卡（大播放钮+进度，与播放条同步），五步与复习共用同一播放条。
 - `seed.sql` — 第 1 期种子数据和初始进度。

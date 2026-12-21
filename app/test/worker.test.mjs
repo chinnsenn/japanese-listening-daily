@@ -1099,6 +1099,77 @@ test("static: versioned assets immutable, icons embedded fallback, no AI key in 
   assert.ok((await res.arrayBuffer()).byteLength > 1000);
 });
 
+test("design tokens + jl- components (issue #11): colors only from tokens.css", () => {
+  const read = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), "utf8");
+  const tokens = read("tokens.css");
+  const components = read("components.css");
+  const styles = read("styles.css");
+  const html = read("index.html");
+  const ui = read("ui.html");
+  const js = read("app.js");
+  const headers = read("_headers");
+  // Both themes define every color token from the issue table.
+  const colorTokens = ["--bg", "--bg-2", "--surface", "--surface-inverse", "--ink",
+    "--ink-muted", "--ink-inverse", "--line", "--line-strong", "--accent",
+    "--accent-ink", "--accent-soft", "--on-accent", "--listen", "--output",
+    "--kicker", "--good", "--good-soft", "--good-ink", "--record",
+    "--record-soft", "--nav-glass", "--scrim", "--shadow-float", "--shadow-knob"];
+  const light = tokens.match(/:root, \[data-theme="light"\] \{([\s\S]*?)\n\}/)[1];
+  const dark = tokens.match(/\[data-theme="dark"\] \{([\s\S]*?)\n\}/)[1];
+  for (const t of colorTokens) {
+    assert.ok(light.includes(`${t}:`), `light missing ${t}`);
+    assert.ok(dark.includes(`${t}:`), `dark missing ${t}`);
+  }
+  // Contrast fixes: --good light is #007a29; #8e8e93 text is gone everywhere.
+  assert.match(light, /--good: #007a29;/);
+  for (const src of [tokens, components, styles, html, ui, js])
+    assert.ok(!src.includes("#8e8e93"), "no #8e8e93 text");
+  // Load order tokens -> components -> styles, all versioned the same (?v=).
+  const order = ["/tokens.css?v=", "/components.css?v=", "/styles.css?v="]
+    .map((x) => html.indexOf(x));
+  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2],
+    "tokens.css before components.css before styles.css");
+  const versions = [...html.matchAll(/\/(?:tokens|components|styles)\.css\?v=(\d+)/g)]
+    .map((m) => m[1]);
+  assert.equal(new Set(versions).size, 1, "one ?v= for all stylesheets");
+  assert.ok(html.includes(`/app.js?v=${versions[0]}`), "app.js same ?v=");
+  for (const f of ["tokens.css", "components.css"])
+    assert.match(headers,
+      new RegExp(`/${f.replace(".", "\\.")}\\n\\s+Cache-Control: public, max-age=31536000, immutable`));
+  // No bare colors outside tokens.css (whitelist: #fff switch/slider knobs).
+  for (const [name, css] of [["components.css", components], ["styles.css", styles]]) {
+    const bare = css.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g) || [];
+    assert.deepEqual([...new Set(bare)], name === "components.css" ? ["#fff"] : [],
+      `${name} bare colors`);
+    assert.ok(!/var\(--(bg2|card|muted|blue|btn|bad|nav|dock|shadow|r-(sm|md|lg))[,)]/.test(css),
+      `${name} old variable aliases deleted`);
+  }
+  // Input borders use --line-strong (contrast fix 2).
+  assert.match(components, /\.jl-input,\.jl-textarea\{[^}]*border:1px solid var\(--line-strong\)/);
+  // All 16 controls exist in components.css and on the control page.
+  const controls = ["jl-btn", "jl-icon-btn", "jl-rec", "jl-field", "jl-switch",
+    "jl-seg", "jl-chip", "jl-tag", "jl-card", "jl-rounds", "jl-bars",
+    "jl-score", "jl-chart", "jl-player", "jl-track", "jl-lines", "jl-topnav",
+    "jl-tabbar", "jl-toast", "jl-dialog", "jl-sheet", "jl-state", "jl-skel"];
+  for (const c of controls) {
+    assert.ok(components.includes(`.${c}`), `components.css .${c}`);
+    assert.ok(ui.includes(c), `ui.html ${c}`);
+  }
+  assert.match(ui, /name="robots" content="noindex/);
+  assert.ok(ui.includes("data-theme-choice"), "ui.html theme toggle");
+  for (const state of ["is-hover", "is-active", "is-focus", "aria-busy", "aria-invalid"])
+    assert.ok(ui.includes(state), `ui.html state ${state}`);
+  // Existing pages use jl- classes; old button/segmented classes are gone.
+  assert.ok(!/class="btn[ "]/.test(js) && !js.includes("segmented"),
+    "app.js templates use jl-btn/jl-seg");
+  for (const c of ["jl-topnav", "jl-tabbar", "jl-player", "jl-track", "jl-toast", "jl-seg"])
+    assert.ok(html.includes(c), `index.html ${c}`);
+  // RecordButton touch rules.
+  assert.match(components, /\.jl-rec\{[^}]*touch-action:none/);
+  assert.match(components, /\.jl-rec\{[^}]*-webkit-touch-callout:none/);
+  assert.match(components, /prefers-reduced-motion:reduce/);
+});
+
 test("regression: segment end cannot seek-loop (qoe flood freeze, 2026-12-20)", () => {
   const { pbAutoAction } = pureLogic();
   const base = { state: 0, t: 200, segStart: 100, segEnd: 200, abA: null, abB: null,
@@ -1827,7 +1898,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=58/);
+  assert.match(html, /app.js\?v=59/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1909,7 +1980,7 @@ test("structure: nav 3, transcript after step4, one production place, stats afte
   assert.doesNotMatch(js, /data-status/);
   // 7. Mobile step buttons merge into playerbar, dock hidden.
   assert.match(js, /mergeStepButtons/);
-  assert.match(css, /body\.view-today \.pb-step-btn/);
+  assert.match(css, /body.view-today .jl-step-btn/);
 });
 
 test("deriveStatus + computeDayScore pure logic", () => {
@@ -2214,8 +2285,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=58/);
-  assert.match(html, /styles\.css\?v=58/);
+  assert.match(html, /app\.js\?v=59/);
+  assert.match(html, /styles\.css\?v=59/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2481,8 +2552,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=58/);
-  assert.match(html, /styles\.css\?v=58/);
+  assert.match(html, /app\.js\?v=59/);
+  assert.match(html, /styles\.css\?v=59/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2687,8 +2758,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=58/);
-  assert.match(html, /styles\.css\?v=58/);
+  assert.match(html, /app\.js\?v=59/);
+  assert.match(html, /styles\.css\?v=59/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -3074,4 +3145,18 @@ test("learner summary: admin-only, owner-only, windowed, no transcripts (issue #
     "?days=7&email=friend@example.com")).json();
   assert.equal(spoofed.episodes.at(-1).firstListenPct, 80);
   assert.ok(!spoofed.missedWords.some((w) => w.word === "フレンドの言葉"));
+});
+
+test("static: querySelector classes exist in index.html or JS templates", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const defined = new Set();
+  for (const src of [html, js])
+    for (const m of src.matchAll(/class="([^"]+)"/g))
+      for (const c of m[1].split(/[^\w-]+/)) if (/^[a-z][\w-]*$/.test(c)) defined.add(c);
+  for (const m of js.matchAll(/classList\.(?:add|toggle|contains)\("([\w-]+)"/g)) defined.add(m[1]);
+  const missing = [];
+  for (const m of js.matchAll(/querySelector(?:All)?\("\.([\w-]+)"\)/g))
+    if (!defined.has(m[1])) missing.push(m[1]);
+  assert.deepEqual(missing, [], `querySelector classes not found: ${missing.join(", ")}`);
 });

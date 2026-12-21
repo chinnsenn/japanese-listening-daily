@@ -24,56 +24,57 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=58">
+<link rel="stylesheet" href="/tokens.css?v=59">
+<link rel="stylesheet" href="/components.css?v=59">
+<link rel="stylesheet" href="/styles.css?v=59">
 </head>
 <body>
-<header class="topbar"><div class="topbar-in">
+<header class="jl-topnav"><div class="topbar-in">
   <div class="logo"><span class="mark">精聴<b>ノート</b></span><small>DAILY LISTENING</small></div>
-  <nav class="views" aria-label="画面の切り替え">
-    <button type="button" data-view="today" class="tab on">今日の練習</button>
-    <button type="button" data-view="review" class="tab">復習</button>
-    <button type="button" data-view="records" class="tab">記録</button>
+  <nav class="jl-nav" aria-label="画面の切り替え">
+    <button type="button" data-view="today" class="tab jl-nav-item on" aria-current="page">今日の練習</button>
+    <button type="button" data-view="review" class="tab jl-nav-item">復習</button>
+    <button type="button" data-view="records" class="tab jl-nav-item">記録</button>
   </nav>
-  <span class="segmented" role="group" aria-label="表示"><button type="button" data-theme-choice="light">ライト</button><button type="button" data-theme-choice="dark">ダーク</button></span>
-  <button type="button" class="theme-toggle" id="theme-toggle" aria-label="表示を切り替える">◐</button>
-  <span class="streak-chip" id="streak-chip" hidden aria-label="連続日数"></span>
-  <button type="button" class="howto-btn" id="howto-btn">使い方</button>
-  <button type="button" class="ai-open-btn" id="ai-open-btn">AIに聞く</button>
+  <span class="jl-seg" role="group" aria-label="表示"><button type="button" data-theme-choice="light">ライト</button><button type="button" data-theme-choice="dark">ダーク</button></span>
+  <button type="button" class="theme-toggle jl-icon-btn" id="theme-toggle" aria-label="表示を切り替える">◐</button>
+  <span class="streak-chip jl-tag jl-tag--lg" id="streak-chip" hidden aria-label="連続日数"></span>
+  <button type="button" class="howto-btn jl-btn jl-btn--ghost" id="howto-btn">使い方</button>
+  <button type="button" class="ai-open-btn jl-btn jl-btn--primary" id="ai-open-btn">AIに聞く</button>
   <span class="auth" id="auth-area"></span>
 </div></header>
 
 <main id="app" aria-live="polite">
-  <div class="wrap" aria-hidden="true"><div class="skel skel-line" style="width:22%"></div><div class="skel skel-title" style="width:62%"></div><div class="skel skel-line" style="width:38%"></div><div class="skel skel-hero"></div><div class="skel skel-line"></div><div class="skel skel-line" style="width:80%"></div></div>
+  <div class="wrap" aria-hidden="true"><div class="jl-skel skel-line" style="width:22%"></div><div class="jl-skel skel-title" style="width:62%"></div><div class="jl-skel skel-line" style="width:38%"></div><div class="jl-skel skel-hero"></div><div class="jl-skel skel-line"></div><div class="jl-skel skel-line" style="width:80%"></div></div>
 </main>
 
 <p class="note">毎朝6時に新しい回が届きます。</p>
 
-<div class="playerbar" id="playerbar" hidden><div class="playerbar-in">
+<div class="playerbar" id="playerbar" hidden><div class="playerbar-in jl-player jl-player--mini">
   <div class="yt-stage" id="yt-stage"><div id="player"></div></div>
-  <div class="pb-row pb-row-range">
-    <span class="pb-time" id="pb-time">0:00 / 0:00</span>
-    <div class="pb-range-wrap">
-      <div class="pb-track"></div>
-      <div class="pb-ab-zone" id="pb-ab-zone" hidden></div>
-      <span class="pb-marker" id="pb-marker-a" hidden>A</span>
-      <span class="pb-marker" id="pb-marker-b" hidden>B</span>
-      <input type="range" class="pb-range" id="pb-range" min="0" max="100" step="0.1" value="0" aria-label="区間の位置">
+  <div class="jl-player-row">
+    <span class="jl-time" id="pb-time">0:00 / 0:00</span>
+    <div class="jl-track">
+      <div class="jl-track-ab" id="pb-ab-zone" hidden></div>
+      <span class="jl-ab-marker" id="pb-marker-a" hidden>A</span>
+      <span class="jl-ab-marker" id="pb-marker-b" hidden>B</span>
+      <input type="range" id="pb-range" min="0" max="100" step="0.1" value="0" aria-label="区間の位置">
     </div>
-    <span class="pb-ab-status" id="pb-ab-status" aria-live="polite"></span>
+    <span class="jl-ab-status" id="pb-ab-status" aria-live="polite"></span>
   </div>
-  <div class="pb-row pb-row-btns">
-    <button type="button" class="pb-btn" id="pb-restart" aria-label="区間のはじめへ" title="区間のはじめへ">↺</button>
-    <button type="button" class="pb-btn pb-skip" id="pb-back" aria-label="5秒戻る" title="5秒戻る">−5</button>
-    <button type="button" class="pb-btn pb-play" id="pb-play" aria-label="再生" title="再生／止める（スペース）">▶</button>
-    <button type="button" class="pb-btn pb-skip" id="pb-fwd" aria-label="5秒進む" title="5秒進む">+5</button>
-    <button type="button" class="pb-btn" id="pb-loop" aria-label="区間を繰り返す" aria-pressed="false" title="区間を繰り返す">↻</button>
-    <span class="pb-sep" aria-hidden="true"></span>
-    <button type="button" class="pb-btn pb-ab-btn" id="pb-set-a" aria-label="Aの位置を決める" title="今の位置をAにする">A</button>
-    <button type="button" class="pb-btn pb-ab-btn" id="pb-set-b" aria-label="Bの位置を決める" title="今の位置をBにする。AからBまで繰り返します">B</button>
-    <button type="button" class="pb-btn pb-clear" id="pb-clear-ab" aria-label="AとBを解除する" title="AとBを解除する" style="visibility:hidden">解除</button>
-    <span class="pb-spacer"></span>
-    <button type="button" class="pb-btn pb-rate" id="pb-rate" aria-label="再生の速さ：1倍。押すと変わります" title="押すと速さが変わります">1×</button>
-    <button type="button" class="pb-video-toggle" id="pb-video-toggle" aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
+  <div class="jl-controls">
+    <button type="button" class="jl-icon-btn" id="pb-restart" aria-label="区間のはじめへ" title="区間のはじめへ">↺</button>
+    <button type="button" class="jl-icon-btn jl-skip" id="pb-back" aria-label="5秒戻る" title="5秒戻る">−5</button>
+    <button type="button" class="jl-icon-btn jl-icon-btn--play" id="pb-play" aria-label="再生" title="再生／止める（スペース）">▶</button>
+    <button type="button" class="jl-icon-btn jl-skip" id="pb-fwd" aria-label="5秒進む" title="5秒進む">+5</button>
+    <button type="button" class="jl-icon-btn" id="pb-loop" aria-label="区間を繰り返す" aria-pressed="false" title="区間を繰り返す">↻</button>
+    <span class="jl-sep" aria-hidden="true"></span>
+    <button type="button" class="jl-capsule jl-ab-btn" id="pb-set-a" aria-label="Aの位置を決める" title="今の位置をAにする">A</button>
+    <button type="button" class="jl-capsule jl-ab-btn" id="pb-set-b" aria-label="Bの位置を決める" title="今の位置をBにする。AからBまで繰り返します">B</button>
+    <button type="button" class="jl-capsule jl-clear" id="pb-clear-ab" aria-label="AとBを解除する" title="AとBを解除する" style="visibility:hidden">解除</button>
+    <span class="jl-spacer"></span>
+    <button type="button" class="jl-capsule jl-rate" id="pb-rate" aria-label="再生の速さ：1倍。押すと変わります" title="押すと速さが変わります">1×</button>
+    <button type="button" class="jl-capsule jl-video-toggle" id="pb-video-toggle" aria-expanded="false" aria-controls="yt-stage">動画を表示</button>
   </div>
 </div></div>
 
@@ -89,28 +90,28 @@
     </div>
     <form class="memo-form" id="memo-form">
       <div class="memo-row">
-        <input type="text" id="memo-input" class="jp" autocomplete="off"
+        <input type="text" id="memo-input" class="jp jl-input" autocomplete="off"
           placeholder="聞こえたまま書いて、Enter" aria-label="聞きながら言葉をメモ">
         <span class="quick-word-at" id="memo-at" aria-live="polite"></span>
       </div>
-      <p class="memo-login" id="memo-login" hidden>ログインするとメモできます。<button type="button" class="memo-login-btn" id="memo-login-btn">ログイン</button></p>
+      <p class="memo-login" id="memo-login" hidden>ログインするとメモできます。<button type="button" class="memo-login-btn jl-btn jl-btn--ghost" id="memo-login-btn">ログイン</button></p>
       <div class="quick-chips" id="quick-chips"></div>
     </form>
   </section>
 </div>
 
 <footer class="bottombar" id="bottombar" hidden><div class="bottombar-in">
-  <button type="button" class="dock-replay" id="dock-replay" aria-label="区間のはじめから聞く">↺</button>
+  <button type="button" class="dock-replay jl-icon-btn" id="dock-replay" aria-label="区間のはじめから聞く">↺</button>
   <span class="spacer"></span>
   <span class="save-state" id="save-state"></span>
-  <button type="button" class="btn ghost" id="prev-btn">戻る</button>
-  <button type="button" class="btn" id="next-btn">次へ</button>
+  <button type="button" class="jl-btn jl-btn--secondary" id="prev-btn">戻る</button>
+  <button type="button" class="jl-btn jl-btn--primary" id="next-btn">次へ</button>
 </div></footer>
 
-<nav class="tabbar" aria-label="画面の切り替え">
-  <button type="button" data-view="today" class="tab on"><span class="glyph">◎</span>今日</button>
-  <button type="button" data-view="review" class="tab"><span class="glyph">復</span>復習</button>
-  <button type="button" data-view="records" class="tab"><span class="glyph">▦</span>記録</button>
+<nav class="jl-tabbar" aria-label="画面の切り替え">
+  <button type="button" data-view="today" class="tab jl-tab on" aria-current="page"><span class="jl-tab-glyph" aria-hidden="true">◎</span>今日</button>
+  <button type="button" data-view="review" class="tab jl-tab"><span class="jl-tab-glyph" aria-hidden="true">復</span>復習</button>
+  <button type="button" data-view="records" class="tab jl-tab"><span class="jl-tab-glyph" aria-hidden="true">▦</span>記録</button>
 </nav>
 <div class="ai-scrim" id="ai-scrim" hidden></div>
 <div class="ai-panel" id="ai-panel" hidden role="dialog" aria-modal="true" aria-label="AIに聞く">
@@ -123,41 +124,41 @@
   </div>
   <div class="ai-login-note" id="ai-login-note" hidden>
     <p>AIに聞くにはログインしてください。</p>
-    <button type="button" class="btn" id="ai-login-btn">ログイン</button>
+    <button type="button" class="jl-btn jl-btn--primary" id="ai-login-btn">ログイン</button>
   </div>
   <section class="ai-settings" id="ai-settings" hidden aria-label="AIの設定">
     <h2 class="ai-settings-title">設定</h2>
     <div class="ai-field"><span>モデル（探して選べます）</span>
       <div class="ai-combo" id="ai-combo">
-        <input type="text" id="ai-model-search" role="combobox" aria-expanded="false" aria-controls="ai-model-list" aria-autocomplete="list" autocomplete="off" placeholder="モデル名で探す">
+        <input type="text" class="jl-input" id="ai-model-search" role="combobox" aria-expanded="false" aria-controls="ai-model-list" aria-autocomplete="list" autocomplete="off" placeholder="モデル名で探す">
         <button type="button" class="ai-combo-btn" id="ai-combo-btn" aria-label="モデルの一覧を開く"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
         <div class="ai-model-list" id="ai-model-list" role="listbox" hidden></div>
       </div>
       <p class="ai-model-now" id="ai-model-now" aria-live="polite"></p></div>
     <label class="ai-field" id="ai-model-custom-wrap"><span>またはモデル名を書く（書いた方が優先）</span>
-      <input type="text" id="ai-model-custom" placeholder="例：gpt-4o-mini" autocomplete="off"></label>
+      <input type="text" class="jl-input" id="ai-model-custom" placeholder="例：gpt-4o-mini" autocomplete="off"></label>
     <p class="ai-key-state" id="ai-config-state" aria-live="polite"></p>
     <label class="ai-field"><span>プロンプト（AIへの最初の指示）</span>
-      <textarea id="ai-prompt" rows="7"></textarea></label>
+      <textarea class="jl-textarea" id="ai-prompt" rows="7"></textarea></label>
     <p class="ai-note" id="ai-prompt-note" lang="zh" hidden>默认提示词已更新（精通中文的日本人老师、默认中文解释）。你改过的提示词已保留，想用新版点「最初のプロンプトに戻す」。</p>
     <div class="ai-settings-row">
-      <button type="button" class="btn ghost" id="ai-prompt-save" disabled>プロンプトを保存する</button>
-      <button type="button" class="btn ghost" id="ai-prompt-reset">最初のプロンプトに戻す</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="ai-prompt-save" disabled>プロンプトを保存する</button>
+      <button type="button" class="jl-btn jl-btn--secondary" id="ai-prompt-reset">最初のプロンプトに戻す</button>
     </div>
     <details class="how"><summary lang="zh">AI 配置说明</summary><p class="ai-note" lang="zh">AI 服务在 GitHub Secrets 里配置（AI_BASE_URL、AI_API_KEY 必填；AI_MODELS、AI_DEFAULT_MODEL 可选），key 不会下发到浏览器。模型列表自动从上游 /models 获取，这里只选模型和改提示词。</p></details>
   </section>
   <div class="ai-quick" id="ai-quick">
-    <button type="button" data-q="この文を説明してください。">この文を説明して</button>
-    <button type="button" data-q="もっと簡単な言葉で言ってください。">もっと簡単な言葉で</button>
-    <button type="button" data-q="このフレームで例文を3つください。私の生活の例も1つ入れてください。">例文をください</button>
-    <button type="button" data-q="聞き取れなかったところがあります。どこを聞けばいいですか。ヒントだけください。">ヒントだけください</button>
+    <button type="button" class="jl-chip" data-q="この文を説明してください。">この文を説明して</button>
+    <button type="button" class="jl-chip" data-q="もっと簡単な言葉で言ってください。">もっと簡単な言葉で</button>
+    <button type="button" class="jl-chip" data-q="このフレームで例文を3つください。私の生活の例も1つ入れてください。">例文をください</button>
+    <button type="button" class="jl-chip" data-q="聞き取れなかったところがあります。どこを聞けばいいですか。ヒントだけください。">ヒントだけください</button>
   </div>
   <div class="ai-messages" id="ai-messages" aria-live="polite"></div>
   <p class="ai-context-note" id="ai-context-note"></p>
   <form class="ai-form" id="ai-form">
-    <textarea id="ai-input" rows="2" placeholder="質問を書いてください。日本語でも中国語でも大丈夫です。Shift+Enterで送信します。"></textarea>
-    <button type="submit" class="btn" id="ai-send" title="⌘/Ctrl+Enterでも送れます" disabled>送る</button>
-    <button type="button" class="btn ghost" id="ai-stop" hidden>止める</button>
+    <textarea class="jl-textarea" id="ai-input" rows="2" placeholder="質問を書いてください。日本語でも中国語でも大丈夫です。Shift+Enterで送信します。"></textarea>
+    <button type="submit" class="jl-btn jl-btn--primary" id="ai-send" title="⌘/Ctrl+Enterでも送れます" disabled>送る</button>
+    <button type="button" class="jl-btn jl-btn--secondary" id="ai-stop" hidden>止める</button>
   </form>
 </div>
 <div class="onboard-scrim" id="onboard-scrim" hidden></div>
@@ -165,16 +166,16 @@
   <p class="onboard-kicker" id="onboard-kicker"></p>
   <h2 class="onboard-title jp" id="onboard-title"></h2>
   <p class="onboard-body" id="onboard-body"></p>
-  <p class="onboard-zh" lang="zh" id="onboard-zh"></p>
+  <p class="onboard-zh scaffold-zh" lang="zh" id="onboard-zh"></p>
   <div class="onboard-dots" id="onboard-dots" aria-hidden="true"></div>
   <div class="onboard-row">
-    <button type="button" class="btn ghost" id="onboard-skip">スキップ</button>
+    <button type="button" class="jl-btn jl-btn--secondary" id="onboard-skip">スキップ</button>
     <span class="spacer"></span>
-    <button type="button" class="btn ghost" id="onboard-back">戻る</button>
-    <button type="button" class="btn" id="onboard-next">次へ</button>
+    <button type="button" class="jl-btn jl-btn--secondary" id="onboard-back">戻る</button>
+    <button type="button" class="jl-btn jl-btn--primary" id="onboard-next">次へ</button>
   </div>
 </div>
-<div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=58"></script>
+<div class="jl-toast" id="toast" role="status"><span id="toast-text"></span><button type="button" class="jl-toast-action" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
+<script src="/app.js?v=59"></script>
 </body>
 </html>
