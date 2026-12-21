@@ -48,10 +48,12 @@ function pbAutoAction(o) {
 }
 
 // ---- 声に出す関門と採点（ステップ2）----
-// 関門：15秒以上の録音か「今日はスキップ」でだけ、この回を完了にできる
+// 関門：全体の復述（15秒以上の録音）・区切り復述を1つ・「今日はスキップ」
+// のどれかで、この回を完了にできる（issue #7 で区切り復述も関門に入った）
 function retellGateOk(progress, recordingDurationSec) {
   if (!progress) return false;
   return Boolean(progress.retellDone || progress.retellSkipped ||
+    chunkGateDone(progress.chunkRetells) ||
     (Number(recordingDurationSec) || 0) >= 15);
 }
 function normJa(x) {
@@ -199,40 +201,102 @@ function memoDefaultCollapsed(saved, isMobile) {
   return Boolean(isMobile);
 }
 
-// ---- 完了の自動判定と今日の点数（2026-12-20 構造改動）----
-// 手動の状態ボタンは廃止。完了＝聞いた（盲听1回以上）＋声に出した関門
-// ＋問題を確かめた＋シャドーイング1つ以上。旧データで完了済み（関門通過）
-// の回は、そのまま完了として残す。
+// ---- 完了の自動判定と点数（issue #7：聞き取り／アウトプットに分ける）----
+// 手動の状態ボタンは廃止。最小の完了＝聞いた（盲听1回以上）＋声に出した
+// 関門（全体の復述・区切り復述を1つ・「今日はスキップ」のどれか）。
+// 問題とシャドーイングは加点で、完了の条件ではない。
+// 旧データで完了済み（関門通過）の回は、そのまま完了として残す。
+// この区画は src/index.js の scoring-logic 区画と一字一句同じに保つ
+// （test が両方を抽出して、同じ入力で同じ結果になるか確かめる）。
+function clampScore100(n) {
+  return Math.max(0, Math.min(100, Number(n) || 0));
+}
+function chunkGateDone(chunkRetells) {
+  return Array.isArray(chunkRetells) &&
+    chunkRetells.some((c) => c && !c.skipped);
+}
 function deriveStatus(p) {
   if (!p) return "not_started";
-  const gate = Boolean(p.retellDone || p.retellSkipped);
+  const gate = Boolean(p.retellDone || p.retellSkipped ||
+    chunkGateDone(p.chunkRetells));
   if (p.status === "done" && gate) return "done";
+  if (gate && (p.blindDone || 0) >= 1) return "done";
   const shadow = Array.isArray(p.shadowing) && p.shadowing.some(Boolean);
-  if (gate && (p.blindDone || 0) >= 1 && p.score !== null &&
-      p.score !== undefined && shadow) return "done";
   const active = (p.blindDone || 0) > 0 || gate ||
     (p.score !== null && p.score !== undefined) ||
     (p.firstListenPct !== null && p.firstListenPct !== undefined) ||
     (p.retellScore !== null && p.retellScore !== undefined) || shadow ||
+    (Array.isArray(p.chunkRetells) && p.chunkRetells.length > 0) ||
     (Array.isArray(p.answers) && p.answers.some((a) => a !== null && a !== undefined));
   return active ? "in_progress" : "not_started";
 }
-// 今日の点数：声に出した点数50＋構造の問題30＋AIチェック20。
-// AIは間違い1件で20点引く（0点まで）。まだ無い部分は除いて、
+// 区切り復述の点数：済んだ区切り／区切りの総数。記録が無ければ null
+// （スキップだけの記録は0点。総数が分からなければ既定の3つで数える）。
+function chunkRetellScore(chunkRetells, checkpointTotal) {
+  const list = (Array.isArray(chunkRetells) ? chunkRetells : [])
+    .filter((c) => c && typeof c === "object");
+  if (!list.length) return null;
+  const total = Number(checkpointTotal) > 0
+    ? Number(checkpointTotal) : Math.max(3, list.length);
+  return Math.round(clampScore100(
+    list.filter((c) => !c.skipped).length / total * 100));
+}
+// シャドーイングの点数：チェックした文／文の総数。1つも無ければ
+// まだやっていないものとして null（0点にはしない）。
+function shadowScore(shadowing) {
+  const list = Array.isArray(shadowing) ? shadowing : [];
+  if (!list.length || !list.some(Boolean)) return null;
+  return Math.round(clampScore100(
+    list.filter(Boolean).length / list.length * 100));
+}
+function weightedScore(parts) {
+  if (!parts.length) return null;
+  const w = parts.reduce((a, x) => a + x[0], 0);
+  return Math.round(clampScore100(
+    parts.reduce((a, x) => a + x[0] * x[1], 0) / w));
+}
+// 聞き取り：1回目の自己評価50＋構造の問題50。無い部分は除いて、
 // 残りの重みで割り直す。全部なければ null。
+function computeListenScore(o) {
+  const parts = [];
+  if (o && o.firstListenPct !== null && o.firstListenPct !== undefined)
+    parts.push([50, clampScore100(o.firstListenPct)]);
+  if (o && o.questionScore !== null && o.questionScore !== undefined &&
+      Number(o.questionTotal) > 0)
+    parts.push([50, clampScore100(
+      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100)]);
+  return weightedScore(parts);
+}
+// アウトプット：全体の復述30＋区切り復述20＋シャドーイング15＋
+// フレームの口頭回答15＋AIチェック20。口頭回答とAIチェックは
+// 間違い1件で20点引く（0点まで）。無い部分は除いて割り直す。
+function computeOutputScore(o) {
+  const parts = [];
+  if (o && o.retellScore !== null && o.retellScore !== undefined)
+    parts.push([30, clampScore100(o.retellScore)]);
+  if (o && o.chunkScore !== null && o.chunkScore !== undefined)
+    parts.push([20, clampScore100(o.chunkScore)]);
+  if (o && o.shadowScore !== null && o.shadowScore !== undefined)
+    parts.push([15, clampScore100(o.shadowScore)]);
+  if (o && o.answerErrorCount !== null && o.answerErrorCount !== undefined)
+    parts.push([15, Math.max(0, 100 - 20 * (Number(o.answerErrorCount) || 0))]);
+  if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
+    parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
+  return weightedScore(parts);
+}
+// 旧「今日の点数」（復述50＋問題30＋AI20）。/api/stats の dayScores
+// 互換のためだけに残す。新規の表示は聞き取り／アウトプットを使う。
 function computeDayScore(o) {
   const parts = [];
   if (o && o.retellScore !== null && o.retellScore !== undefined)
-    parts.push([50, Math.max(0, Math.min(100, Number(o.retellScore) || 0))]);
+    parts.push([50, clampScore100(o.retellScore)]);
   if (o && o.questionScore !== null && o.questionScore !== undefined &&
       Number(o.questionTotal) > 0)
-    parts.push([30, Math.max(0, Math.min(100,
-      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100))]);
+    parts.push([30, clampScore100(
+      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100)]);
   if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
     parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
-  if (!parts.length) return null;
-  const w = parts.reduce((a, x) => a + x[0], 0);
-  return Math.round(parts.reduce((a, x) => a + x[0] * x[1], 0) / w);
+  return weightedScore(parts);
 }
 // ---- 2回目の区切り復述（issue #2）----
 // 管理者が点を書いていない回は、区間を3つに分けた既定の点を使う。
@@ -317,7 +381,7 @@ function extraProgressEntry(list, i) {
 }
 // ---- 自由練習（issue #6）----
 // 前の回をいつでももう一度練習できる。記録は free_sessions に別に残り、
-// その回の progress・今日の点数・復習・連続日数は変わらない。
+// その回の progress・点数・復習・連続日数は変わらない。
 const FREE_MODE_LABELS = { listen: "聞く", retell: "言う", shadow: "真似する" };
 function freeModeLabel(mode) {
   return FREE_MODE_LABELS[mode] || FREE_MODE_LABELS.listen;
@@ -1106,19 +1170,15 @@ document.getElementById("dock-replay").onclick = () => { if (current) replaySegm
 document.getElementById("prev-btn").onclick = () => goStep(curStep - 1, "prev");
 document.getElementById("next-btn").onclick = () => {
   if (curStep === STEPS.length - 1) {
-    // 完了は自動判定：聞いた＋声に出した関門＋問題＋シャドーイング。
-    // 足りないステップへ戻す（手動の状態ボタンは廃止）。
+    // 完了は自動判定：最小の完了は聞いた＋声に出した関門だけ（issue #7）。
+    // 問題とシャドーイングは加点。足りないステップへ戻す。
     if (loggedIn && current) {
       collectProgress();
       const p = current.progress;
       const missing =
         (p.blindDone || 0) < 1 ? [0, "先にステップ1で1回聞いて、チェックを付けてください"] :
         !retellGateOk(p, current.recording?.durationSec)
-          ? [1, "先にステップ2で15秒以上声に出してください（スキップもできます）"] :
-        (p.score === null || p.score === undefined)
-          ? [3, "先にステップ4で答えを見てください"] :
-        !(Array.isArray(p.shadowing) && p.shadowing.some(Boolean))
-          ? [4, "ステップ5で1文だけ真似して、チェックを付けてください"] : null;
+          ? [1, "先に声に出してください。ステップ2で15秒以上言うか、区切り復述を1つするか、スキップしてください"] : null;
       if (missing) { showToast(missing[1]); goStep(missing[0], "prev"); return; }
       p.status = deriveStatus(p);
     }
@@ -1582,19 +1642,26 @@ async function loadStatsEntry() {
   }
   const done = current && deriveStatus(current.progress) === "done";
   slot.hidden = !done;
-  const todayScore = (data.dayScores || []).find((r) => r.date === current?.episode?.date);
+  const findScore = (rows) =>
+    (rows || []).find((r) => r.date === current?.episode?.date);
+  const todayListen = findScore(data.listenScores);
+  const todayOutput = findScore(data.outputScores);
   const dayEl = document.getElementById("day-score");
-  if (dayEl && done && todayScore)
-    dayEl.textContent = `今日の点数は${todayScore.score}点です。`;
+  if (dayEl && done && (todayListen || todayOutput))
+    dayEl.textContent = [
+      todayListen ? `聞き取りは${todayListen.score}点です。` : "",
+      todayOutput ? `アウトプットは${todayOutput.score}点です。` : "",
+    ].join("");
   if (!done) { slot.innerHTML = ""; return; }
   slot.innerHTML = `<section class="stats-card" aria-label="記録">
     <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
     <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
     <p class="stats-sub">今週の自由練習 ${data.freeThisWeek || 0}回</p>
-    ${ratingChartHtml(data.ratings || [])}
-    ${ratingChartHtml((data.dayScores || []).map((r) => ({ ...r, pct: r.score })),
-      "今日の点数", "声に出して問題を確かめると、ここに点数の線が出ます。")}
-    <p class="stats-sub" lang="zh">今日分 = 复述 50% + 结构题 30% + AI 批改 20%（AI 每错一处扣 20 分；缺的部分不计、按剩余权重折算）。</p>
+    ${ratingChartHtml((data.listenScores || []).map((r) => ({ ...r, pct: r.score })),
+      "聞き取り", "1回目の自己評価か問題を確かめると、ここに聞き取りの線が出ます。")}
+    ${ratingChartHtml((data.outputScores || []).map((r) => ({ ...r, pct: r.score })),
+      "アウトプット", "声に出すと、ここにアウトプットの線が出ます。")}
+    <p class="stats-sub" lang="zh">聞き取り = 第1遍自评 50% + 结构题 50%；アウトプット = 整段复述 30% + 分段复述 20% + 跟读 15% + 句型口头回答 15% + AI 批改 20%（回答与 AI 每错一处扣 20 分；缺的部分不计、按剩余权重折算）。</p>
     ${data.skipCount ? `<p class="stats-sub">声に出すのをスキップした回：${data.skipCount}回</p>` : ""}
     ${correctionsStatsHtml(data.corrections)}
     ${(data.recordings || []).length ? `<details class="stats-rec-fold"><summary>録音を聞き比べる（${data.recordings.length}件）</summary>
@@ -2297,7 +2364,7 @@ function renderExtraEntry() {
   const extras = pickExtraSegments(current.episode);
   const html = `<section class="extra-entry" aria-label="もう一段">
       <p class="extra-entry-head">もう少し聞きますか。</p>
-      <p class="hint">同じ動画の続きを、短い流れで練習できます。今日の点数には入りません。</p>
+      <p class="hint">同じ動画の続きを、短い流れで練習できます。聞き取りとアウトプットの点数には入りません。</p>
       ${extras.map((s, i) => {
         const entry = extraProgressEntry(current.progress.extraProgress, i);
         const dur = fmtClock(Number(s.endSec) - Number(s.startSec));
@@ -2439,7 +2506,7 @@ function bindExtraView() {
 // ---- 自由練習（issue #6）：前の回をいつでももう一度 ----
 // 今日の練習のプレーヤーとステップ1の部品（焦点カード・区切り復述・
 // シャドーイング箱）を共用する。問題は出さない。その回の progress と
-// 今日の点数は変わらない。終わったら回数だけを別に記録する。
+// 点数は変わらない。終わったら回数だけを別に記録する。
 async function renderFree(date) {
   app.innerHTML = skeletonToday();
   bottombar.hidden = true;
@@ -2501,7 +2568,7 @@ async function renderFree(date) {
       <p class="issue-no">自由練習・第${ep.issueNo}回・${fmtDate(ep.date)}</p>
       <h1 class="ep-title jp">${esc(ep.title)}</h1>
       <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}・<a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a></p>
-      <p class="lede lede-sm">前の回をもう一度練習します。問題はありません。この回の記録と今日の点数は変わりません。</p>
+      <p class="lede lede-sm">前の回をもう一度練習します。問題はありません。この回の記録と点数は変わりません。</p>
       ${loggedIn ? "" : `<p class="why">ログインすると、自由練習の回数が記録されます。</p>`}
     </header>
     <section class="free-controls" aria-label="自由練習の記録">
@@ -3013,8 +3080,10 @@ function bindRecorder() {
     const p = current.progress;
     if (p.retellDone || (current.recording?.durationSec || 0) >= 15)
       return "✓ 声に出しました。この回を完了にできます。";
+    if (chunkGateDone(p.chunkRetells))
+      return "✓ 区切り復述で声に出しました。この回を完了にできます。";
     if (p.retellSkipped) return "今日はスキップとして記録しました。この回を完了にできます。";
-    return "まだ声に出していません。15秒以上録音するか、下の「今日はスキップ」を押してください。";
+    return "まだ声に出していません。15秒以上録音するか、区切り復述を1つするか、下の「今日はスキップ」を押してください。";
   };
   const renderGate = () => { if (gateEl) gateEl.textContent = gateText(); };
   const feedbackZh = (result) => {
@@ -4354,7 +4423,7 @@ function ctxAction(kind) {
 const ONBOARD_STEPS = [
   { title: "毎日1回、20分まで", body: "毎朝6時に新しい回が届きます。5つのステップを順番に進みます。", zh: "每天一期，五步走完，20分钟封顶。" },
   { title: "01 字幕なしで3回聞く", body: "1回目は止めない。2回目はカードの合図。3回目は止まったところだけ。", zh: "盲听三遍：大意、焦点卡、查漏。不逐句听写。" },
-  { title: "02 自分の言葉で言う", body: "問題の前に、声に出して言います。15秒以上録音すると完了にできます。", zh: "先复述后做题。录音满15秒才算过关，可跳过但记次数。" },
+  { title: "02 自分の言葉で言う", body: "問題の前に、声に出して言います。15秒以上録音するか、区切り復述を1つすると完了にできます。", zh: "先复述后做题。录音满15秒、或做一个分段复述，就算过关；也可跳过但记次数。" },
   { title: "03 フレーム、04 問題", body: "文の形を持って帰ります。問題は、自分で言ったことを確かめるためです。", zh: "句型框架带走；题目只是检验，不是训练。" },
   { title: "05 真似とメモ", body: "大切な文だけ真似します。聞こえなかった言葉はメモ窓に書きます。書く間、音声は止まります。", zh: "跟读关键句；边听边记在悬浮便签，打字自动暂停。" },
   { title: "AIと記録", body: "書いた文と録音はAIにチェックしてもらえます。間違いと連続日数は記録に残ります。", zh: "造句和录音可提交AI批改，错题和连续天数都在记录卡。" },

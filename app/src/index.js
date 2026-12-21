@@ -136,40 +136,106 @@ function parseJsonField(value, fallback) {
 }
 
 
-// Completion is derived, not manually set (2026-12-20): done = listened
-// (blind >= 1) + speaking gate + questions checked + shadowing >= 1.
-// Legacy rows already done with the gate passed stay done.
+/* scoring-logic:start — deriveStatus と点数の純関数。public/app.js の
+   pure-logic 区画と一字一句同じに保つ（test が両方を抽出して比べる） */
+// ---- 完了の自動判定と点数（issue #7：聞き取り／アウトプットに分ける）----
+// 手動の状態ボタンは廃止。最小の完了＝聞いた（盲听1回以上）＋声に出した
+// 関門（全体の復述・区切り復述を1つ・「今日はスキップ」のどれか）。
+// 問題とシャドーイングは加点で、完了の条件ではない。
+// 旧データで完了済み（関門通過）の回は、そのまま完了として残す。
+// この区画は src/index.js の scoring-logic 区画と一字一句同じに保つ
+// （test が両方を抽出して、同じ入力で同じ結果になるか確かめる）。
+function clampScore100(n) {
+  return Math.max(0, Math.min(100, Number(n) || 0));
+}
+function chunkGateDone(chunkRetells) {
+  return Array.isArray(chunkRetells) &&
+    chunkRetells.some((c) => c && !c.skipped);
+}
 function deriveStatus(p) {
   if (!p) return "not_started";
-  const gate = Boolean(p.retellDone || p.retellSkipped);
+  const gate = Boolean(p.retellDone || p.retellSkipped ||
+    chunkGateDone(p.chunkRetells));
   if (p.status === "done" && gate) return "done";
+  if (gate && (p.blindDone || 0) >= 1) return "done";
   const shadow = Array.isArray(p.shadowing) && p.shadowing.some(Boolean);
-  if (gate && (p.blindDone || 0) >= 1 && p.score !== null &&
-      p.score !== undefined && shadow) return "done";
   const active = (p.blindDone || 0) > 0 || gate ||
     (p.score !== null && p.score !== undefined) ||
     (p.firstListenPct !== null && p.firstListenPct !== undefined) ||
     (p.retellScore !== null && p.retellScore !== undefined) || shadow ||
+    (Array.isArray(p.chunkRetells) && p.chunkRetells.length > 0) ||
     (Array.isArray(p.answers) && p.answers.some((a) => a !== null && a !== undefined));
   return active ? "in_progress" : "not_started";
 }
-// 今日の点数：retell 50 + questions 30 + AI check 20 (each AI error -20,
-// floor 0). Missing parts are dropped and weights renormalized; null if
-// nothing is available yet. Mirrors computeDayScore in public/app.js.
+// 区切り復述の点数：済んだ区切り／区切りの総数。記録が無ければ null
+// （スキップだけの記録は0点。総数が分からなければ既定の3つで数える）。
+function chunkRetellScore(chunkRetells, checkpointTotal) {
+  const list = (Array.isArray(chunkRetells) ? chunkRetells : [])
+    .filter((c) => c && typeof c === "object");
+  if (!list.length) return null;
+  const total = Number(checkpointTotal) > 0
+    ? Number(checkpointTotal) : Math.max(3, list.length);
+  return Math.round(clampScore100(
+    list.filter((c) => !c.skipped).length / total * 100));
+}
+// シャドーイングの点数：チェックした文／文の総数。1つも無ければ
+// まだやっていないものとして null（0点にはしない）。
+function shadowScore(shadowing) {
+  const list = Array.isArray(shadowing) ? shadowing : [];
+  if (!list.length || !list.some(Boolean)) return null;
+  return Math.round(clampScore100(
+    list.filter(Boolean).length / list.length * 100));
+}
+function weightedScore(parts) {
+  if (!parts.length) return null;
+  const w = parts.reduce((a, x) => a + x[0], 0);
+  return Math.round(clampScore100(
+    parts.reduce((a, x) => a + x[0] * x[1], 0) / w));
+}
+// 聞き取り：1回目の自己評価50＋構造の問題50。無い部分は除いて、
+// 残りの重みで割り直す。全部なければ null。
+function computeListenScore(o) {
+  const parts = [];
+  if (o && o.firstListenPct !== null && o.firstListenPct !== undefined)
+    parts.push([50, clampScore100(o.firstListenPct)]);
+  if (o && o.questionScore !== null && o.questionScore !== undefined &&
+      Number(o.questionTotal) > 0)
+    parts.push([50, clampScore100(
+      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100)]);
+  return weightedScore(parts);
+}
+// アウトプット：全体の復述30＋区切り復述20＋シャドーイング15＋
+// フレームの口頭回答15＋AIチェック20。口頭回答とAIチェックは
+// 間違い1件で20点引く（0点まで）。無い部分は除いて割り直す。
+function computeOutputScore(o) {
+  const parts = [];
+  if (o && o.retellScore !== null && o.retellScore !== undefined)
+    parts.push([30, clampScore100(o.retellScore)]);
+  if (o && o.chunkScore !== null && o.chunkScore !== undefined)
+    parts.push([20, clampScore100(o.chunkScore)]);
+  if (o && o.shadowScore !== null && o.shadowScore !== undefined)
+    parts.push([15, clampScore100(o.shadowScore)]);
+  if (o && o.answerErrorCount !== null && o.answerErrorCount !== undefined)
+    parts.push([15, Math.max(0, 100 - 20 * (Number(o.answerErrorCount) || 0))]);
+  if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
+    parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
+  return weightedScore(parts);
+}
+// 旧「今日の点数」（復述50＋問題30＋AI20）。/api/stats の dayScores
+// 互換のためだけに残す。新規の表示は聞き取り／アウトプットを使う。
 function computeDayScore(o) {
   const parts = [];
   if (o && o.retellScore !== null && o.retellScore !== undefined)
-    parts.push([50, Math.max(0, Math.min(100, Number(o.retellScore) || 0))]);
+    parts.push([50, clampScore100(o.retellScore)]);
   if (o && o.questionScore !== null && o.questionScore !== undefined &&
       Number(o.questionTotal) > 0)
-    parts.push([30, Math.max(0, Math.min(100,
-      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100))]);
+    parts.push([30, clampScore100(
+      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100)]);
   if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
     parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
-  if (!parts.length) return null;
-  const w = parts.reduce((a, x) => a + x[0], 0);
-  return Math.round(parts.reduce((a, x) => a + x[0] * x[1], 0) / w);
+  return weightedScore(parts);
 }
+/* scoring-logic:end */
 function progressForStatus(row) {
   if (!row) return null;
   return {
@@ -180,6 +246,8 @@ function progressForStatus(row) {
     retellDone: Boolean(row.p_retell_done ?? row.retell_done),
     retellSkipped: Boolean(row.p_retell_skipped ?? row.retell_skipped),
     shadowing: parseJsonField(row.p_shadowing_json ?? row.shadowing_json, []),
+    chunkRetells: sanitizeChunkRetells(parseJsonField(
+      row.p_chunk_retells_json ?? row.chunk_retells_json, [])),
     answers: parseJsonField(row.answers_json, []),
   };
 }
@@ -741,7 +809,8 @@ async function getEpisodeRow(env, date, email = "") {
        p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
        p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
        p.retell_skipped AS p_retell_skipped,
-       p.shadowing_json AS p_shadowing_json FROM episodes e
+       p.shadowing_json AS p_shadowing_json,
+       p.chunk_retells_json AS p_chunk_retells_json FROM episodes e
      LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
      WHERE e.date = ?`,
   ).bind(email || "", date).first();
@@ -826,7 +895,8 @@ async function handleApi(request, env, url) {
        p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
        p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
        p.retell_skipped AS p_retell_skipped,
-       p.shadowing_json AS p_shadowing_json FROM episodes e
+       p.shadowing_json AS p_shadowing_json,
+       p.chunk_retells_json AS p_chunk_retells_json FROM episodes e
        LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
        ORDER BY e.date DESC`,
     ).bind(email || "").all();
@@ -843,7 +913,8 @@ async function handleApi(request, env, url) {
        p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
        p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
        p.retell_skipped AS p_retell_skipped,
-       p.shadowing_json AS p_shadowing_json FROM episodes e
+       p.shadowing_json AS p_shadowing_json,
+       p.chunk_retells_json AS p_chunk_retells_json FROM episodes e
        LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
        ORDER BY (e.date > ?) ASC, ABS(julianday(e.date) - julianday(?)) ASC
        LIMIT 1`,
@@ -867,7 +938,8 @@ async function handleApi(request, env, url) {
        p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
        p.retell_score AS p_retell_score, p.retell_done AS p_retell_done,
        p.retell_skipped AS p_retell_skipped,
-       p.shadowing_json AS p_shadowing_json FROM episodes e
+       p.shadowing_json AS p_shadowing_json,
+       p.chunk_retells_json AS p_chunk_retells_json FROM episodes e
        LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
        WHERE substr(e.date, 1, 7) = ? ORDER BY e.date ASC`,
     ).bind(email || "", month).all();
@@ -904,31 +976,83 @@ async function handleApi(request, env, url) {
          AND (p.retell_score IS NOT NULL OR p.retell_skipped = 1)
        ORDER BY e.date ASC`,
     ).bind(email).all();
+    // Scores (issue #7): 聞き取り (first-listen self-rating + questions)
+    // and アウトプット (retell / chunk retells / shadowing / spoken frame
+    // answers / AI check), each renormalized over the parts present.
+    // Spoken answers are the kind='answer' AI corrections; the AI-check
+    // part counts every other kind, so one error is never counted twice.
+    // A perfect AI check saves no rows, so it reads as "not done yet"
+    // (missing part), never as a penalty. dayScores is the deprecated
+    // pre-#7 series, kept one version for compatibility with the exact
+    // old formula and row filter.
     const { results: dayRows } = await env.DB.prepare(
       `SELECT e.date AS date, e.issue_no AS issue_no,
-              e.questions_json AS questions_json, p.score AS score,
-              p.retell_score AS retell_score
+              e.questions_json AS questions_json,
+              e.retell_checkpoints_json AS retell_checkpoints_json,
+              p.score AS score, p.first_listen_pct AS first_listen_pct,
+              p.retell_score AS retell_score,
+              p.chunk_retells_json AS chunk_retells_json,
+              p.shadowing_json AS shadowing_json
        FROM progress p JOIN episodes e ON e.id = p.episode_id
        WHERE p.user_email = ?
-         AND (p.retell_score IS NOT NULL OR p.score IS NOT NULL)
        ORDER BY e.date ASC`,
     ).bind(email).all();
     const { results: aiCounts } = await env.DB.prepare(
-      `SELECT e.date AS date, COUNT(*) AS n FROM ai_corrections c
+      `SELECT e.date AS date, e.issue_no AS issue_no, c.kind AS kind,
+              COUNT(*) AS n FROM ai_corrections c
        JOIN episodes e ON e.id = c.episode_id
-       WHERE c.user_email = ? GROUP BY c.episode_id`,
+       WHERE c.user_email = ? GROUP BY c.episode_id, c.kind`,
     ).bind(email).all();
-    const aiByDate = new Map(aiCounts.map((r) => [r.date, r.n]));
-    const dayScores = dayRows.map((r) => {
-      const total = parseJsonField(r.questions_json, []).length;
-      const score = computeDayScore({
-        retellScore: r.retell_score, questionScore: r.score,
-        questionTotal: total,
-        aiErrorCount: aiByDate.has(r.date) ? aiByDate.get(r.date) : null,
+    const aiByDate = new Map();
+    for (const r of aiCounts) {
+      const entry = aiByDate.get(r.date) ||
+        { issueNo: r.issue_no, answer: 0, other: 0, total: 0 };
+      if (r.kind === "answer") entry.answer += r.n; else entry.other += r.n;
+      entry.total += r.n;
+      aiByDate.set(r.date, entry);
+    }
+    const dayScores = dayRows
+      .filter((r) => (r.retell_score !== null && r.retell_score !== undefined) ||
+        (r.score !== null && r.score !== undefined))
+      .map((r) => {
+        const score = computeDayScore({
+          retellScore: r.retell_score, questionScore: r.score,
+          questionTotal: parseJsonField(r.questions_json, []).length,
+          aiErrorCount: aiByDate.has(r.date) ? aiByDate.get(r.date).total : null,
+        });
+        return score === null ? null
+          : { date: r.date, issueNo: r.issue_no, score };
+      }).filter(Boolean);
+    const scoreRows = new Map(dayRows.map((r) => [r.date, r]));
+    for (const [date, ai] of aiByDate)
+      if (!scoreRows.has(date))
+        scoreRows.set(date, { date, issue_no: ai.issueNo });
+    const listenScores = [];
+    const outputScores = [];
+    for (const r of [...scoreRows.values()]
+        .sort((a, b) => a.date.localeCompare(b.date))) {
+      const ai = aiByDate.get(r.date);
+      const checkpoints = parseJsonField(r.retell_checkpoints_json, []);
+      const listen = computeListenScore({
+        firstListenPct: r.first_listen_pct ?? null,
+        questionScore: r.score ?? null,
+        questionTotal: parseJsonField(r.questions_json, []).length,
       });
-      return score === null ? null
-        : { date: r.date, issueNo: r.issue_no, score };
-    }).filter(Boolean);
+      if (listen !== null)
+        listenScores.push({ date: r.date, issueNo: r.issue_no, score: listen });
+      const output = computeOutputScore({
+        retellScore: r.retell_score ?? null,
+        chunkScore: chunkRetellScore(
+          sanitizeChunkRetells(parseJsonField(r.chunk_retells_json, [])),
+          Array.isArray(checkpoints) && checkpoints.length >= 2 &&
+            checkpoints.length <= 4 ? checkpoints.length : 3),
+        shadowScore: shadowScore(parseJsonField(r.shadowing_json, [])),
+        answerErrorCount: ai && ai.answer > 0 ? ai.answer : null,
+        aiErrorCount: ai && ai.other > 0 ? ai.other : null,
+      });
+      if (output !== null)
+        outputScores.push({ date: r.date, issueNo: r.issue_no, score: output });
+    }
     const { results: eps } = await env.DB.prepare(
       "SELECT date, issue_no, title FROM episodes ORDER BY date ASC").all();
     const epByDate = new Map(eps.map((e) => [e.date, e]));
@@ -968,6 +1092,9 @@ async function handleApi(request, env, url) {
           r.retell_score !== undefined)
         .map((r) => ({ date: r.date, issueNo: r.issue_no, score: r.retell_score })),
       skipCount: retell.filter((r) => r.retell_skipped).length,
+      listenScores,
+      outputScores,
+      // Deprecated (issue #7): pre-split day score, kept one version.
       dayScores,
       recordings,
       corrections: await correctionsSummary(env, email, 5),
@@ -1052,8 +1179,9 @@ async function handleApi(request, env, url) {
     if (!body) return error("リクエストの内容がJSONではありません。");
     const row = await getEpisodeRow(env, progressMatch[1], email);
     if (!row) return error("この日は、まだ練習がありません。", 404);
-    // Manual status is retired: completion is derived below from the
-    // five steps + speaking gate. body.status is ignored.
+    // Manual status is retired: completion is derived below (minimum:
+    // blind >= 1 + speaking gate; questions/shadowing are bonus only,
+    // issue #7). body.status is ignored.
     const answers = Array.isArray(body.answers) ? body.answers.slice(0, 20) : [];
     const shadowing = Array.isArray(body.shadowing)
       ? [0, 1, 2].map((i) => Boolean(body.shadowing[i]))
@@ -1086,6 +1214,7 @@ async function handleApi(request, env, url) {
       status: existing?.status, blindDone, score, firstListenPct,
       retellScore, retellDone: Boolean(retellDone),
       retellSkipped: Boolean(retellSkipped), shadowing, answers,
+      chunkRetells,
     });
     await env.DB.prepare(
       `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
