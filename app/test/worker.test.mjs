@@ -3146,3 +3146,17 @@ test("learner summary: admin-only, owner-only, windowed, no transcripts (issue #
   assert.equal(spoofed.episodes.at(-1).firstListenPct, 80);
   assert.ok(!spoofed.missedWords.some((w) => w.word === "フレンドの言葉"));
 });
+
+test("static: querySelector classes exist in index.html or JS templates", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const defined = new Set();
+  for (const src of [html, js])
+    for (const m of src.matchAll(/class="([^"]+)"/g))
+      for (const c of m[1].split(/[^\w-]+/)) if (/^[a-z][\w-]*$/.test(c)) defined.add(c);
+  for (const m of js.matchAll(/classList\.(?:add|toggle|contains)\("([\w-]+)"/g)) defined.add(m[1]);
+  const missing = [];
+  for (const m of js.matchAll(/querySelector(?:All)?\("\.([\w-]+)"\)/g))
+    if (!defined.has(m[1])) missing.push(m[1]);
+  assert.deepEqual(missing, [], `querySelector classes not found: ${missing.join(", ")}`);
+});

@@ -3393,13 +3393,13 @@ async function loadReviewEntry() {
   if (data.due.length) {
     const late = data.due.filter((d) => d.overdueDays > 0).length;
     slot.innerHTML = `<button type="button" class="review-entry jl-card jl-card--outline due" id="review-entry-btn">
-      <span class="review-entry jl-card jl-card--outline-title">復習が${data.due.length}回分あります</span>
-      <span class="review-entry jl-card jl-card--outline-sub">約2分です。フレームと原音だけです。${late ? `遅れているものが${late}回分あります。` : ""}</span>
-      <span class="review-entry jl-card jl-card--outline-go">復習する →</span></button>`;
+      <span class="review-entry-title">復習が${data.due.length}回分あります</span>
+      <span class="review-entry-sub">約2分です。フレームと原音だけです。${late ? `遅れているものが${late}回分あります。` : ""}</span>
+      <span class="review-entry-go">復習する →</span></button>`;
   } else if (data.nextDueDate) {
     slot.innerHTML = `<button type="button" class="review-entry jl-card jl-card--outline" id="review-entry-btn">
-      <span class="review-entry jl-card jl-card--outline-title">復習</span>
-      <span class="review-entry jl-card jl-card--outline-sub">次は${fmtDate(data.nextDueDate)}です。今日はありません。</span></button>`;
+      <span class="review-entry-title">復習</span>
+      <span class="review-entry-sub">次は${fmtDate(data.nextDueDate)}です。今日はありません。</span></button>`;
   } else {
     slot.innerHTML = "";
     return;
@@ -3827,7 +3827,7 @@ async function renderWords(inRecords = false) {
     else if (acc <= -8) setFolded(false);
   }, { passive: true });
   // 栏内有键盘焦点时不收缩；点收缩中的 Tab 也恢复
-  [document.querySelector(".tabbar"), bottombar].forEach((bar) => {
+  [document.querySelector(".jl-tabbar"), bottombar].forEach((bar) => {
     if (!bar) return;
     bar.addEventListener("focusin", () => setFolded(false));
     bar.addEventListener("pointerdown", () => setFolded(false));
