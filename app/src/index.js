@@ -425,6 +425,23 @@ function originalTiming(row, expr) {
 
 // ---- retelling recordings: latest one per user per episode, in R2 ----
 function recordingKey(email, date) { return `${email}/${date}`; }
+// ---- shadowing recordings (issue #3): up to 5 per user per episode ----
+// Key carries the A point (whole seconds); b/duration live in metadata.
+function shadowKey(email, date, a) { return `${email}/${date}/shadow-${a}`; }
+async function shadowList(env, email, date) {
+  if (!env.RECORDINGS || !email) return [];
+  const prefix = `${email}/${date}/shadow-`;
+  const listed = await env.RECORDINGS.list({ prefix });
+  return (listed.objects || []).map((o) => {
+    const a = Number(o.key.slice(prefix.length));
+    const m = o.customMetadata || {};
+    return { a, b: Number(m.b) || null,
+      durationSec: Number(m.durationSec) || null,
+      updatedAt: m.updatedAt || null, size: o.size,
+      contentType: o.httpMetadata?.contentType || "" };
+  }).filter((x) => Number.isInteger(x.a) && x.a >= 0)
+    .sort((x, y) => x.a - y.a);
+}
 async function recordingMeta(env, email, date) {
   if (!env.RECORDINGS || !email) return null;
   try {
@@ -1119,6 +1136,74 @@ async function handleApi(request, env, url) {
     return json({ ok: true, done: Boolean(complete) });
   }
 
+
+  // Shadowing recordings (issue #3). Listed before the retelling match so
+  // /shadow paths never fall into it; retelling key/interface unchanged.
+  const shadowListMatch = path.match(/^\/api\/recordings\/(\d{4}-\d{2}-\d{2})\/shadow$/);
+  if (shadowListMatch && method === "GET") {
+    if (!email) return error("ログインすると聞けます。", 401);
+    if (!env.RECORDINGS) return error("録音の保存先がまだありません。", 503);
+    return json({ recordings: await shadowList(env, email, shadowListMatch[1]) },
+      200, NO_STORE, { vary: "cookie" });
+  }
+  const shadowMatch = path.match(/^\/api\/recordings\/(\d{4}-\d{2}-\d{2})\/shadow\/(\d+)$/);
+  if (shadowMatch && method === "PUT") {
+    if (!email) return error("ログインすると保存できます。", 401);
+    if (!env.RECORDINGS) return error("録音の保存先がまだありません。", 503);
+    if (rateLimited(request, 60, `shadow:${email}`)) {
+      return error("録音が多すぎます。少し待ってから試してください。", 429);
+    }
+    const [, date, aStr] = shadowMatch;
+    const a = Number(aStr);
+    const row = await getEpisodeRow(env, date, email);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
+    const contentType = (request.headers.get("content-type") || "").split(";")[0].trim();
+    if (!/^audio\/(webm|mp4|ogg|mpeg|wav|x-m4a|aac)$/.test(contentType)) {
+      return error("音声の形式が合いません。");
+    }
+    const durationSec = Number(url.searchParams.get("duration")) || 0;
+    if (durationSec > 30) return error("30秒以内にしてください。区間を短くしてください。", 413);
+    const bRaw = Number(url.searchParams.get("b"));
+    const b = Number.isFinite(bRaw) && bRaw > a ? Math.round(bRaw * 10) / 10 : null;
+    if (b !== null && b - a > 30) return error("区間は30秒以内にしてください。", 413);
+    const buf = await request.arrayBuffer();
+    if (!buf.byteLength) return error("録音が空です。");
+    if (buf.byteLength > 2 * 1024 * 1024) return error("録音が大きすぎます。30秒以内にしてください。", 413);
+    const updatedAt = new Date().toISOString();
+    await env.RECORDINGS.put(shadowKey(email, date, a), buf, {
+      httpMetadata: { contentType },
+      customMetadata: { a: String(a), b: b === null ? "" : String(b),
+        durationSec: String(Math.round(durationSec)), updatedAt },
+    });
+    // At most 5 per episode: the 6th replaces the oldest (never the new one).
+    let list = await shadowList(env, email, date);
+    while (list.length > 5) {
+      const oldest = list.filter((x) => x.a !== a)
+        .sort((x, y) => String(x.updatedAt || "").localeCompare(String(y.updatedAt || "")) || x.a - y.a)[0];
+      if (!oldest) break;
+      await env.RECORDINGS.delete(shadowKey(email, date, oldest.a));
+      list = list.filter((x) => x.a !== oldest.a);
+    }
+    return json({ ok: true, recording: { a, b,
+      durationSec: Math.round(durationSec), updatedAt,
+      size: buf.byteLength, contentType }, recordings: list });
+  }
+  if (shadowMatch && method === "GET") {
+    if (!email) return error("ログインすると聞けます。", 401);
+    if (!env.RECORDINGS) return error("録音の保存先がまだありません。", 503);
+    const obj = await env.RECORDINGS.get(shadowKey(email, shadowMatch[1], Number(shadowMatch[2])));
+    if (!obj) return error("この区間の録音はまだありません。", 404);
+    return new Response(obj.body, { headers: {
+      "content-type": obj.httpMetadata?.contentType || "audio/webm",
+      "cache-control": NO_STORE,
+      "x-content-type-options": "nosniff",
+    } });
+  }
+  if (shadowMatch && method === "DELETE") {
+    if (!email) return error("ログインすると消せます。", 401);
+    if (env.RECORDINGS) await env.RECORDINGS.delete(shadowKey(email, shadowMatch[1], Number(shadowMatch[2])));
+    return json({ ok: true });
+  }
 
   const recordingMatch = path.match(/^\/api\/recordings\/(\d{4}-\d{2}-\d{2})$/);
   if (recordingMatch && method === "PUT") {

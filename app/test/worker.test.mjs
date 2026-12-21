@@ -995,6 +995,9 @@ test("regression: segment end cannot seek-loop (qoe flood freeze, 2026-12-20)", 
   assert.equal(pbAutoAction({ ...ab, cooldownOk: false }), null);
   assert.equal(pbAutoAction({ ...ab, fromTimer: false }), null);
   assert.equal(pbAutoAction({ ...base, state: 1, loopAll: true }), "loop");
+  // Shadow compare switch tick (B = segEnd, loopAll on): no replay from start.
+  assert.equal(pbAutoAction({ ...base, state: 1, loopAll: true,
+    suppressAuto: true }), null);
   // Mid-segment: nothing.
   assert.equal(pbAutoAction({ ...base, state: 1, t: 150 }), null);
   // Transcript sentence playback (freeUntil) suppresses end handling.
@@ -1531,7 +1534,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=52/);
+  assert.match(html, /app.js\?v=54/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1805,4 +1808,89 @@ test("pure: defaultCheckpoints and nextCheckpoint rules", () => {
   assert.equal(nextCheckpoint({ ...base, t: 414, done: [0, 1, 2] }), null);
   // tick landing in the end zone [segEnd-0.08, segEnd) still opens last card
   assert.equal(nextCheckpoint({ ...base, t: 414 - 0.05, done: [0, 1] }).i, 2);
+});
+
+test("shadow recordings: per-email isolation, 5 cap replaces oldest, limits", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  const audio = new Uint8Array([1, 2, 3, 4]);
+  const ip = { "cf-connecting-ip": "203.0.113.3" }; // own rate-limit bucket
+  const authA = { "cf-access-authenticated-user-email": "a@example.com", ...ip };
+  const authB = { "cf-access-authenticated-user-email": "b@example.com", ...ip };
+  const put = (a, headers = ip, qs = "duration=5&b=" + (a + 5), body = audio) =>
+    worker.fetch(req(`/api/recordings/2026-12-17/shadow/${a}?${qs}`, {
+      method: "PUT", headers: { "content-type": "audio/webm", ...headers }, body }), e);
+
+  assert.equal((await put(300)).status, 401); // anonymous
+  let res = await worker.fetch(req("/api/recordings/2026-12-17/shadow", { headers: ip }), e);
+  assert.equal(res.status, 401);
+  res = await put(300, authA);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).recording.a, 300);
+  // other user: list empty, audio 404; owner can play
+  res = await worker.fetch(req("/api/recordings/2026-12-17/shadow", { headers: authB }), e);
+  assert.deepEqual((await res.json()).recordings, []);
+  res = await worker.fetch(req("/api/recordings/2026-12-17/shadow/300", { headers: authB }), e);
+  assert.equal(res.status, 404);
+  res = await worker.fetch(req("/api/recordings/2026-12-17/shadow/300", { headers: authA }), e);
+  assert.equal(res.status, 200);
+  // limits: duration > 30s, range > 30s, body > 2MB; exactly 30s passes
+  assert.equal((await put(305, authA, "duration=30&b=335")).status, 200);
+  assert.equal((await put(310, authA, "duration=31&b=315")).status, 413);
+  assert.equal((await put(310, authA, "duration=5&b=341")).status, 413);
+  assert.equal((await put(310, authA, "duration=5&b=315",
+    new Uint8Array(2 * 1024 * 1024 + 1))).status, 413);
+  // fill to 5, then 6th replaces oldest (300)
+  for (const a of [310, 320, 330, 340]) assert.equal((await put(a, authA)).status, 200);
+  // distinct updatedAt ordering: rewrite oldest marker via direct R2 meta
+  res = await put(350, authA);
+  assert.equal(res.status, 200);
+  const list = (await res.json()).recordings;
+  assert.equal(list.length, 5);
+  assert.ok(!list.some((r) => r.a === 300), "oldest replaced");
+  assert.ok(list.some((r) => r.a === 350));
+  res = await worker.fetch(req("/api/recordings/2026-12-17/shadow/300", { headers: authA }), e);
+  assert.equal(res.status, 404);
+  // retelling recording interface unchanged alongside shadow keys
+  res = await worker.fetch(req("/api/recordings/2026-12-17?duration=42", {
+    method: "PUT", headers: { "content-type": "audio/webm", ...authA }, body: audio }), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/recordings/2026-12-17", { headers: authA }), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/recordings/2026-12-17/shadow", { headers: authA }), e);
+  assert.equal((await res.json()).recordings.length, 5);
+  // delete own shadow recording
+  res = await worker.fetch(req("/api/recordings/2026-12-17/shadow/350",
+    { method: "DELETE", headers: authA }), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/recordings/2026-12-17/shadow/350", { headers: authA }), e);
+  assert.equal(res.status, 404);
+});
+
+test("pure: shadowRangeState, shadowAutoChecks ±1s, merge = manual deriveStatus", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus } =
+    new Function(`${block}; return { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus };`)();
+  assert.equal(shadowRangeState(null, null).ok, false);
+  assert.equal(shadowRangeState(300, null).reason, "no-ab");
+  assert.equal(shadowRangeState(300, 331).reason, "too-long");
+  assert.deepEqual(shadowRangeState(300.4, 312), { ok: true, a: 300, b: 312 });
+  const lines = [{ text: "文1", t: 305 }, { text: "文2", t: 340 }, { text: "文3" }];
+  assert.deepEqual(shadowAutoChecks(lines, [{ a: 304 }]), [true, false, false]);
+  assert.deepEqual(shadowAutoChecks(lines, [{ a: 306 }]), [true, false, false]);
+  assert.deepEqual(shadowAutoChecks(lines, [{ a: 303 }]), [false, false, false]);
+  assert.deepEqual(shadowAutoChecks(lines, [{ a: 341 }]), [false, true, false]);
+  // auto check feeds deriveStatus exactly like a manual check
+  const base = { blindDone: 1, retellDone: true, score: 3 };
+  const auto = mergeShadowChecks([false, false, false], lines, [{ a: 305 }]);
+  assert.equal(deriveStatus({ ...base, shadowing: auto }), "done");
+  assert.equal(deriveStatus({ ...base, shadowing: [true, false, false] }), "done");
+  const none = mergeShadowChecks([false, false, false], lines, [{ a: 320 }]);
+  assert.equal(deriveStatus({ ...base, shadowing: none }), "in_progress");
+  // manual checks survive merging
+  assert.deepEqual(mergeShadowChecks([false, true, false], lines, []),
+    [false, true, false]);
 });

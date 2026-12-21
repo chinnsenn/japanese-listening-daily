@@ -34,6 +34,7 @@ function ctxShouldOpen(o) {
 // 「タイマー経由・冷却明け・未処理」のときだけ許可する（2026-12-20 假死事故：
 // 区間終了で毎tick seek→onStateChange→再seekの無限ループでqoe洪水になった）
 function pbAutoAction(o) {
+  if (o.suppressAuto) return null; // 対比切替・カード表示と同じtickでは自動seekしない
   if (!o.fromTimer || !o.cooldownOk) return null;
   if (o.state !== 1 && o.state !== 0) return null; // 再生中/終了のみ。バッファ中は触らない
   const ab = o.abA !== null && o.abB !== null;
@@ -240,6 +241,30 @@ function nextCheckpoint(o) {
   }
   return null;
 }
+// ---- 3回目のシャドーイング（issue #3）----
+// AB区間の判定：未設定は録音できない、30秒を超えたら短くしてもらう。
+function shadowRangeState(a, b) {
+  if (a === null || a === undefined || b === null || b === undefined)
+    return { ok: false, reason: "no-ab" };
+  if (!(Number(b) > Number(a))) return { ok: false, reason: "no-ab" };
+  if (Number(b) - Number(a) > 30) return { ok: false, reason: "too-long" };
+  return { ok: true, a: Math.round(Number(a)), b: Number(b) };
+}
+// 大切な文の自動チェック：録音のA点が文のtの前後1秒以内なら済み。
+function shadowAutoChecks(lines, recordings) {
+  const list = Array.isArray(lines) ? lines : [];
+  const recs = Array.isArray(recordings) ? recordings : [];
+  return list.map((l) => typeof l?.t === "number" &&
+    recs.some((r) => Math.abs(Number(r?.a) - l.t) <= 1));
+}
+// 自動チェックを既存の手動チェックに重ねる（手動で付けたものは消さない）。
+// deriveStatus はこの shadowing を見るので、手動と自動で判定は同じになる。
+function mergeShadowChecks(shadowing, lines, recordings) {
+  const auto = shadowAutoChecks(lines, recordings);
+  const base = Array.isArray(shadowing) ? [...shadowing] : [];
+  auto.forEach((hit, i) => { if (hit) base[i] = true; });
+  return base;
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -254,6 +279,8 @@ let memoPendingResume = false; // 速メモで止めた再生を、保存／取�
 let chunkDone = new Set();
 let chunkActive = null; // { i, t, jp, zh } | null
 let chunkModeOn = true;
+// 3回目のシャドーイング（issue #3）：録音中・最後の録音・原音→自分再生中
+let shadowCapture = null, shadowPending = null, shadowLast = null, shadowCompare = null;
 try { chunkModeOn = localStorage.getItem("jld-chunk-mode") !== "0"; } catch {}
 function chunkCheckpoints() {
   const list = current?.episode?.retellCheckpoints;
@@ -323,6 +350,7 @@ function renderAB() {
   if (clear) clear.style.visibility = (abA === null && abB === null) ? "hidden" : "visible";
   document.getElementById("pb-set-a")?.classList.toggle("on", abA !== null);
   document.getElementById("pb-set-b")?.classList.toggle("on", abB !== null);
+  renderShadowBox();
   if (status) status.textContent = abActive()
     ? `A–B ${fmtClock(abA - segStart)}–${fmtClock(abB - segStart)}`
     : abA !== null ? `A ${fmtClock(abA - segStart)}` : "";
@@ -336,7 +364,15 @@ function pbUpdate(fromTimer = false) {
   if (!ytPlayer || !ytReady) return;
   let t = pbNow();
   let state = -1; try { state = ytPlayer.getPlayerState(); } catch {}
-  if (freeUntil !== null && state === 1 && t >= freeUntil) { try { ytPlayer.pauseVideo(); } catch {} freeUntil = null; }
+  let shadowSwitched = false;
+  if (shadowCompare && state === 1 && t >= shadowCompare.b - 0.08) {
+    try { ytPlayer.pauseVideo(); ytPlayer.seekTo(shadowCompare.b, true); } catch {}
+    shadowCompare = null; freeUntil = null; shadowSwitched = true;
+    const au = document.getElementById("shadow-audio");
+    if (au) { au.hidden = false; au.currentTime = 0; au.play().catch(() => {}); }
+    const m = document.getElementById("shadow-msg");
+    if (m) m.textContent = "原音の次は、自分の録音です。";
+  } else if (freeUntil !== null && state === 1 && t >= freeUntil) { try { ytPlayer.pauseVideo(); } catch {} freeUntil = null; }
   // スクリプトの今の文を光らせる
   const tlines = document.querySelectorAll(".tline");
   if (tlines.length) { let cur = null; tlines.forEach((el) => { if (Number(el.dataset.t) <= t + 0.1) cur = el; });
@@ -366,7 +402,8 @@ function pbUpdate(fromTimer = false) {
   }
   // 自動seekはタイマー経由だけ。onStateChange経由でseekすると
   // seek→状態変化→seek の無限ループになり、qoe統計が洪水になる。
-  const action = openedChunk ? null : pbAutoAction({ state, t, segStart, segEnd, abA, abB, loopAll,
+  const action = pbAutoAction({ suppressAuto: openedChunk || shadowSwitched,
+    state, t, segStart, segEnd, abA, abB, loopAll,
     freeUntil, ended: pbEnded, fromTimer,
     cooldownOk: Date.now() - pbAutoSeekAt >= 900 });
   if (action) {
@@ -1142,6 +1179,26 @@ async function renderEpisode(date) {
           <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
           <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
         </ul>
+        <div class="shadow-box" id="shadow-box">
+          <h3 class="section-title">3回目：この区間をシャドーイング</h3>
+          <p class="hint">プレーヤーのABで止まった文を選んで、真似して録音します。30秒までです。</p>
+          ${(ep.stepPrompts && Array.isArray(ep.stepPrompts.shadow) ? ep.stepPrompts.shadow.filter((l) => l && l.text && typeof l.t === "number") : []).map((l, i) => `
+          <button type="button" class="btn ghost shadow-line-btn" data-shadow-line="${i}" data-t="${l.t}" data-next="${l.next || l.t + 15}">
+            <span class="jp">${esc(l.text)}</span><span class="hint">${fmtClock(Math.max(0, l.t - ep.segmentStartSec))}</span>
+          </button>`).join("")}
+          <div class="rec-row">
+            <button type="button" class="btn" id="shadow-rec-btn" disabled>● この区間をシャドーイング</button>
+            <span class="rec-time" id="shadow-rec-time" aria-live="polite"></span>
+          </div>
+          <p class="hint" id="shadow-hint" aria-live="polite"></p>
+          <p class="rec-msg" id="shadow-msg" aria-live="polite"></p>
+          <div class="shadow-after" id="shadow-after" hidden>
+            <button type="button" class="btn" id="shadow-compare-btn">原音→自分</button>
+            <button type="button" class="btn ghost" id="shadow-again-btn">もう一度録る</button>
+            <audio id="shadow-audio" controls preload="none" hidden></audio>
+          </div>
+          <ul class="shadow-list" id="shadow-list"></ul>
+        </div>
       </section>
 
       <section class="panel" data-step="1">
@@ -2075,7 +2132,9 @@ async function startVoiceCapture({ maxSec = 180, onTick } = {}) {
     rec.onstop = async () => {
       clearInterval(tick);
       stream.getTracks().forEach((tr) => tr.stop());
-      const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      // 上限で止めても停止処理で少し過ぎるので、上報は上限までに丸める
+      const durationSec = Math.min(maxSec,
+        Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
       const type = (rec.mimeType || mime || "audio/webm").split(";")[0];
       const blob = new Blob(chunks, { type });
       // 文字起こしの最後の結果が届くまで少し待つ
@@ -2218,6 +2277,169 @@ function bindChunkCard() {
     if (!chunkActive || chunkCapture?.recording) return;
     markChunkSkipped(chunkActive);
     closeChunkCard(true);
+  };
+}
+
+
+// ---- 3回目のシャドーイング（issue #3）----
+function shadowLines() {
+  const lines = current?.episode?.stepPrompts?.shadow;
+  return Array.isArray(lines) ? lines.filter((l) => l && l.text) : [];
+}
+function renderShadowBox() {
+  const btn = document.getElementById("shadow-rec-btn");
+  if (!btn) return;
+  const hint = document.getElementById("shadow-hint");
+  if (shadowCapture?.recording) { btn.disabled = false; return; }
+  const st = shadowRangeState(abA, abB);
+  btn.disabled = !st.ok;
+  if (hint) hint.textContent = st.ok
+    ? `区間 ${fmtClock(abA - segStart)}–${fmtClock(abB - segStart)}（${Math.round(abB - abA)}秒）`
+    : st.reason === "too-long"
+      ? "区間が30秒を超えています。短くしてください。"
+      : shadowLast
+        ? "比べ終わりました。もう一度録るときは「もう一度録る」を押してください。"
+        : "先にプレーヤーのABで区間を決めてください。大切な文を押しても決まります。";
+}
+function applyShadowAutoChecks() {
+  if (!current) return;
+  const before = JSON.stringify(current.progress.shadowing || []);
+  current.progress.shadowing = mergeShadowChecks(
+    current.progress.shadowing, shadowLines(), current.shadowRecordings || []);
+  document.querySelectorAll(".shadow").forEach((el) => {
+    const i = Number(el.dataset.i);
+    if (current.progress.shadowing[i]) el.checked = true;
+  });
+  if (loggedIn && JSON.stringify(current.progress.shadowing) !== before)
+    scheduleSave();
+}
+function renderShadowList() {
+  const list = document.getElementById("shadow-list");
+  if (!list || !current) return;
+  const recs = current.shadowRecordings || [];
+  list.innerHTML = recs.map((r) => `
+    <li><span>${fmtClock(Math.max(0, r.a - segStart))}${r.b ? `–${fmtClock(Math.max(0, r.b - segStart))}` : ""}・${r.durationSec || "?"}秒</span>
+      <button type="button" class="btn ghost shadow-play-btn" data-a="${r.a}">自分の録音を聞く</button>
+      <button type="button" class="btn ghost shadow-del-btn" data-a="${r.a}">消す</button></li>`).join("");
+  list.querySelectorAll(".shadow-play-btn").forEach((b) => {
+    b.onclick = () => {
+      const au = document.getElementById("shadow-audio");
+      au.src = `/api/recordings/${current.episode.date}/shadow/${b.dataset.a}`;
+      au.hidden = false; au.play().catch(() => {});
+    };
+  });
+  list.querySelectorAll(".shadow-del-btn").forEach((b) => {
+    b.onclick = async () => {
+      try {
+        await api(`/api/recordings/${current.episode.date}/shadow/${b.dataset.a}`,
+          { method: "DELETE" });
+        current.shadowRecordings = (current.shadowRecordings || [])
+          .filter((r) => r.a !== Number(b.dataset.a));
+        renderShadowList();
+      } catch (err) { showToast(`消せませんでした：${err.message}`); }
+    };
+  });
+}
+function bindShadowBox() {
+  const btn = document.getElementById("shadow-rec-btn");
+  if (!btn || !current) return;
+  current.shadowRecordings = current.shadowRecordings || [];
+  shadowCapture = null; shadowPending = null; shadowLast = null; shadowCompare = null;
+  const msg = document.getElementById("shadow-msg");
+  const timeEl = document.getElementById("shadow-rec-time");
+  const after = document.getElementById("shadow-after");
+  const audio = document.getElementById("shadow-audio");
+  renderShadowBox(); renderShadowList();
+  if (loggedIn) {
+    api(`/api/recordings/${current.episode.date}/shadow`)
+      .then((data) => {
+        current.shadowRecordings = data.recordings || [];
+        renderShadowList(); applyShadowAutoChecks();
+      }).catch(() => {});
+  }
+  document.querySelectorAll("[data-shadow-line]").forEach((b) => {
+    b.onclick = () => {
+      const t = Number(b.dataset.t);
+      const next = Math.min(segEnd, Number(b.dataset.next) || t + 15);
+      if (!(next > t + 0.3)) return;
+      abA = t; abB = next; renderAB();
+      pbSeek(abA, true);
+      msg.textContent = "この文の区間です。聞いて、真似してください。";
+    };
+  });
+  const startRec = async () => {
+    const st = shadowRangeState(abA, abB);
+    if (!st.ok) { renderShadowBox(); return; }
+    try { ytPlayer?.pauseVideo?.(); } catch {}
+    shadowCompare = null; freeUntil = null;
+    try {
+      shadowCapture = await startVoiceCapture({ maxSec: 30,
+        onTick: (sec) => { timeEl.textContent = fmtClock(sec); } });
+    } catch (err) { msg.textContent = err.message; return; }
+    shadowPending = { a: st.a, b: st.b };
+    btn.disabled = false;
+    btn.textContent = "■ 止める";
+    btn.classList.add("recording");
+    msg.textContent = "録音しています。原音のすぐ後ろで真似してください。";
+  };
+  btn.onclick = async () => {
+    if (!shadowCapture?.recording) { await startRec(); return; }
+    btn.disabled = true;
+    const result = await shadowCapture.stop();
+    shadowCapture = null;
+    btn.disabled = false;
+    btn.textContent = "● この区間をシャドーイング";
+    btn.classList.remove("recording");
+    timeEl.textContent = fmtClock(result.durationSec);
+    const range = shadowPending || { a: Math.round(abA || segStart), b: abB };
+    shadowPending = null;
+    shadowLast = { ...range, durationSec: result.durationSec };
+    audio.src = URL.createObjectURL(result.blob);
+    audio.hidden = false;
+    after.hidden = false;
+    if (!loggedIn) {
+      msg.textContent = "ログインすると、この録音が保存されます。今はこの画面で比べられます。";
+      current.shadowRecordings = [...(current.shadowRecordings || [])
+        .filter((r) => r.a !== range.a),
+        { a: range.a, b: range.b, durationSec: result.durationSec }]
+        .slice(-5);
+      applyShadowAutoChecks();
+      renderShadowBox();
+      return;
+    }
+    msg.textContent = "保存しています…";
+    try {
+      const res = await fetch(
+        `/api/recordings/${current.episode.date}/shadow/${range.a}` +
+        `?duration=${result.durationSec}&b=${range.b}`,
+        { method: "PUT", headers: { "content-type": result.type }, body: result.blob });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `保存できませんでした（${res.status}）`);
+      current.shadowRecordings = data.recordings || current.shadowRecordings;
+      msg.textContent = "✓ 保存しました。「原音→自分」で比べてください。";
+      renderShadowList(); applyShadowAutoChecks();
+    } catch (err) {
+      msg.textContent = `保存できませんでした：${err.message}。録音はこの画面で聞けます。`;
+    }
+    renderShadowBox();
+  };
+  document.getElementById("shadow-compare-btn").onclick = () => {
+    if (!shadowLast || !ytPlayer || !ytReady) return;
+    try { audio.pause(); } catch {}
+    // 原音はA–Bを1回だけ。Bで止めて、自分の録音へ移る（AB繰り返しは解除）。
+    const { a, b } = shadowLast;
+    clearAB();
+    shadowCompare = { a, b };
+    freeUntil = b;
+    msg.textContent = "原音を聞いています。";
+    try { ytPlayer.seekTo(a, true); ytPlayer.playVideo(); } catch {}
+    startPbTimer();
+  };
+  document.getElementById("shadow-again-btn").onclick = async () => {
+    if (!shadowLast || shadowCapture?.recording) return;
+    abA = shadowLast.a; abB = shadowLast.b; renderAB();
+    after.hidden = true;
+    await startRec();
   };
 }
 
@@ -2397,6 +2619,7 @@ function bindEpisodeEvents() {
     if (el) el.onchange = () => { collectProgress(); scheduleSave(); };
   });
   bindChunkCard();
+  bindShadowBox();
   document.querySelectorAll(".shadow").forEach((el) => { el.onchange = scheduleSave; });
   document.querySelectorAll("[data-rate]").forEach((b) => {
     b.onclick = () => {

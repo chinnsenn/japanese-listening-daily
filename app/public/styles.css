@@ -1128,3 +1128,16 @@ body.celebrate .streak-chip{animation:celebrate-pop 520ms var(--ease-out-strong)
 .chunk-card-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 .chunk-card-actions .btn{min-height:48px}
 @media (max-width:880px){.chunk-card{padding:17px}.chunk-card-actions .btn{flex:1}}
+.shadow-box{margin:22px 0 4px;padding:20px 22px;border:1px solid var(--line);border-radius:var(--r-md)}
+.shadow-box .section-title{margin-top:0}
+.shadow-line-btn{display:flex;justify-content:space-between;gap:12px;width:100%;min-height:44px;margin:8px 0;text-align:left}
+.shadow-after{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.shadow-after[hidden]{display:none}
+.shadow-after .btn{min-height:48px}
+.shadow-after audio{flex:1;min-width:200px}
+.shadow-list{list-style:none;margin:14px 0 0;padding:0}
+.shadow-list li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--line)}
+.shadow-list .btn{min-height:44px}
+@media (max-width:880px){.shadow-box{padding:17px}.shadow-after .btn{flex:1}}
+.shadow-line-btn>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.shadow-line-btn .hint{flex:none}
