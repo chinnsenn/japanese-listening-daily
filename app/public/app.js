@@ -315,6 +315,35 @@ function extraProgressEntry(list, i) {
   const found = (Array.isArray(list) ? list : []).find((e) => e && e.i === i);
   return found || { i, blindDone: 0, chunkRetells: [], doneAt: null };
 }
+// ---- 自由練習（issue #6）----
+// 前の回をいつでももう一度練習できる。記録は free_sessions に別に残り、
+// その回の progress・今日の点数・復習・連続日数は変わらない。
+const FREE_MODE_LABELS = { listen: "聞く", retell: "言う", shadow: "真似する" };
+function freeModeLabel(mode) {
+  return FREE_MODE_LABELS[mode] || FREE_MODE_LABELS.listen;
+}
+// 入口は前の回だけ。今日と未来の回には出さない。
+function freeEntryVisible(date, today) {
+  return Boolean(date && today && date < today);
+}
+function freeAddDays(date, n) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+// 直近4週（今日で終わる7日×4）の回数。古い週から新しい週の順。
+// サーバーの freeWeeklyBuckets と同じ数え方（日付はJST）。
+function freeWeeklyCounts(dates, today) {
+  const buckets = [0, 1, 2, 3].map((i) => {
+    const from = freeAddDays(today, -27 + i * 7);
+    return { from, to: freeAddDays(from, 6), count: 0 };
+  });
+  for (const d of Array.isArray(dates) ? dates : []) {
+    const bucket = buckets.find((b) => d >= b.from && d <= b.to);
+    if (bucket) bucket.count += 1;
+  }
+  return buckets;
+}
 /* pure-logic:end */
 
 const app = document.getElementById("app");
@@ -334,6 +363,13 @@ let shadowCapture = null, shadowPending = null, shadowLast = null, shadowCompare
 // もう一段（issue #5）：null＝今日の区間、0/1＝加練区間。
 // 切り替えは segStart/segEnd と再生位置だけ。iframe は作り直さない。
 let curExtra = null;
+// 自由練習（issue #6）：前の回の再練習中だけ true。この間 progress は
+// 絶対に書かない（scheduleSave は何もしない）。盲听のチェックと
+// 小さい復述はこの画面の中だけの状態で、録音も保存しない。
+let freeMode = false;
+let freeBlind = 0; // 自由練習の盲听チェック数（ローカルだけ）
+let freeChunkList = []; // 自由練習の小さい復述（ローカルだけ）
+let freeState = null; // { date, mode, startedAt, timer } | null
 try { chunkModeOn = localStorage.getItem("jld-chunk-mode") !== "0"; } catch {}
 function chunkCheckpoints() {
   const list = curExtra === null
@@ -343,7 +379,9 @@ function chunkCheckpoints() {
     ? list : defaultCheckpoints(segStart, segEnd);
 }
 // 区切り復述の保存先：今日の区間は chunkRetells、加練は extraProgress。
+// 自由練習では画面の中だけのリストで、progress には触らない。
 function currentChunkList() {
+  if (freeMode) return freeChunkList;
   if (!current) return [];
   return curExtra === null
     ? (current.progress.chunkRetells || [])
@@ -351,6 +389,7 @@ function currentChunkList() {
         .chunkRetells || []);
 }
 function setCurrentChunkList(list) {
+  if (freeMode) { freeChunkList = list; return; }
   if (!current) return;
   if (curExtra === null) { current.progress.chunkRetells = list; return; }
   const entry = { ...extraProgressEntry(current.progress.extraProgress, curExtra),
@@ -360,8 +399,9 @@ function setCurrentChunkList(list) {
 }
 function chunkPass2() {
   // 2回目＝1回目のチェックが済んで、2回目がまだの間だけ止まる。
-  // 加練も同じ（盲听は2回まで）。
+  // 加練も同じ（盲听は2回まで）。自由練習はローカルのチェック数で見る。
   if (!chunkModeOn || !current) return false;
+  if (freeMode) return freeBlind === 1;
   if (curExtra !== null)
     return extraProgressEntry(current.progress.extraProgress, curExtra)
       .blindDone === 1;
@@ -964,12 +1004,19 @@ function showView(view, arg) {
     arg = view; view = "records";
   }
   currentView = view;
+  if (view !== "free") {
+    // 自由練習を出たら、progress を書かない状態も終わる。
+    freeMode = false;
+    if (freeState?.timer) clearInterval(freeState.timer);
+    freeState = null;
+  }
   document.body.classList.toggle("view-today", view === "today");
   document.querySelectorAll(".tab").forEach((t) =>
-    t.classList.toggle("on", t.dataset.view === view));
+    t.classList.toggle("on", t.dataset.view === view ||
+      (view === "free" && t.dataset.view === "records")));
   bottombar.hidden = view !== "today";
   if (view !== "today") hideMemoFloat();
-  if (view !== "today" && view !== "review") {
+  if (view !== "today" && view !== "review" && view !== "free") {
     // 操作できない画面では止めて隠す（iframe 自体は常驻したまま）
     try { ytPlayer?.pauseVideo?.(); } catch {}
     playerbar.hidden = true;
@@ -978,6 +1025,7 @@ function showView(view, arg) {
   if (view === "today") renderEpisode(arg);
   else if (view === "review") renderReviews();
   else if (view === "records") renderRecords(arg);
+  else if (view === "free") renderFree(arg);
 }
 
 function defaultProgress() {
@@ -1156,6 +1204,53 @@ function frameAnswerHtml(ep, i) {
         </div>`;
 }
 
+// 区切り復述カードとシャドーイング箱は、今日の練習と自由練習で共用する。
+function chunkCardHtml() {
+  return `
+  <div class="chunk-card" id="chunk-card" hidden>
+    <p class="chunk-card-head"><span id="chunk-card-count"></span>
+      <span lang="zh">暂停一下，用一句话说刚听到的</span></p>
+    <p class="chunk-card-prompt jp" id="chunk-card-prompt"></p>
+    <p class="hint" id="chunk-card-zh" lang="zh"></p>
+    <div class="rec-row">
+      <button type="button" class="btn" id="chunk-rec-btn">● 録音を始める</button>
+      <span class="rec-time" id="chunk-rec-time" aria-live="polite"></span>
+    </div>
+    <p class="rec-msg" id="chunk-rec-msg" aria-live="polite"></p>
+    <p class="rec-transcript jp" id="chunk-transcript"></p>
+    <div class="chunk-card-actions">
+      <button type="button" class="btn" id="chunk-next-btn">次へ</button>
+      <button type="button" class="btn ghost" id="chunk-skip-btn">スキップ</button>
+    </div>
+  </div>
+  `;
+}
+
+function shadowBoxHtml(ep) {
+  return `
+  <div class="shadow-box" id="shadow-box">
+    <h3 class="section-title">3回目：この区間をシャドーイング</h3>
+    <p class="hint">プレーヤーのABで止まった文を選んで、真似して録音します。30秒までです。</p>
+    ${(ep.stepPrompts && Array.isArray(ep.stepPrompts.shadow) ? ep.stepPrompts.shadow.filter((l) => l && l.text && typeof l.t === "number") : []).map((l, i) => `
+    <button type="button" class="btn ghost shadow-line-btn" data-shadow-line="${i}" data-t="${l.t}" data-next="${l.next || l.t + 15}">
+      <span class="jp">${esc(l.text)}</span><span class="hint">${fmtClock(Math.max(0, l.t - ep.segmentStartSec))}</span>
+    </button>`).join("")}
+    <div class="rec-row">
+      <button type="button" class="btn" id="shadow-rec-btn" disabled>● この区間をシャドーイング</button>
+      <span class="rec-time" id="shadow-rec-time" aria-live="polite"></span>
+    </div>
+    <p class="hint" id="shadow-hint" aria-live="polite"></p>
+    <p class="rec-msg" id="shadow-msg" aria-live="polite"></p>
+    <div class="shadow-after" id="shadow-after" hidden>
+      <button type="button" class="btn" id="shadow-compare-btn">原音→自分</button>
+      <button type="button" class="btn ghost" id="shadow-again-btn">もう一度録る</button>
+      <audio id="shadow-audio" controls preload="none" hidden></audio>
+    </div>
+    <ul class="shadow-list" id="shadow-list"></ul>
+  </div>
+  `;
+}
+
 async function renderEpisode(date) {
   app.innerHTML = skeletonToday();
   bottombar.hidden = true;
@@ -1249,22 +1344,7 @@ async function renderEpisode(date) {
             aria-pressed="${chunkModeOn}">2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}</button>
           <span class="hint" id="chunk-summary"></span>
         </div>
-        <div class="chunk-card" id="chunk-card" hidden>
-          <p class="chunk-card-head"><span id="chunk-card-count"></span>
-            <span lang="zh">暂停一下，用一句话说刚听到的</span></p>
-          <p class="chunk-card-prompt jp" id="chunk-card-prompt"></p>
-          <p class="hint" id="chunk-card-zh" lang="zh"></p>
-          <div class="rec-row">
-            <button type="button" class="btn" id="chunk-rec-btn">● 録音を始める</button>
-            <span class="rec-time" id="chunk-rec-time" aria-live="polite"></span>
-          </div>
-          <p class="rec-msg" id="chunk-rec-msg" aria-live="polite"></p>
-          <p class="rec-transcript jp" id="chunk-transcript"></p>
-          <div class="chunk-card-actions">
-            <button type="button" class="btn" id="chunk-next-btn">次へ</button>
-            <button type="button" class="btn ghost" id="chunk-skip-btn">スキップ</button>
-          </div>
-        </div>
+        ${chunkCardHtml()}
         <div class="listen-for">${focusCardsHtml(ep)}</div>
         <ul class="checks">
           <li><label><input type="checkbox" id="blind-1" ${p.blindDone >= 1 ? "checked" : ""} ${dis}> 1回目を聞き終わりました。止めませんでした。全体の話を聞きました</label></li>
@@ -1282,26 +1362,7 @@ async function renderEpisode(date) {
           <li><label><input type="checkbox" id="blind-2" ${p.blindDone >= 2 ? "checked" : ""} ${dis}> 2回目を聞き終わりました。カードの合図を聞きました</label></li>
           <li><label><input type="checkbox" id="blind-3" ${p.blindDone >= 3 ? "checked" : ""} ${dis}> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
         </ul>
-        <div class="shadow-box" id="shadow-box">
-          <h3 class="section-title">3回目：この区間をシャドーイング</h3>
-          <p class="hint">プレーヤーのABで止まった文を選んで、真似して録音します。30秒までです。</p>
-          ${(ep.stepPrompts && Array.isArray(ep.stepPrompts.shadow) ? ep.stepPrompts.shadow.filter((l) => l && l.text && typeof l.t === "number") : []).map((l, i) => `
-          <button type="button" class="btn ghost shadow-line-btn" data-shadow-line="${i}" data-t="${l.t}" data-next="${l.next || l.t + 15}">
-            <span class="jp">${esc(l.text)}</span><span class="hint">${fmtClock(Math.max(0, l.t - ep.segmentStartSec))}</span>
-          </button>`).join("")}
-          <div class="rec-row">
-            <button type="button" class="btn" id="shadow-rec-btn" disabled>● この区間をシャドーイング</button>
-            <span class="rec-time" id="shadow-rec-time" aria-live="polite"></span>
-          </div>
-          <p class="hint" id="shadow-hint" aria-live="polite"></p>
-          <p class="rec-msg" id="shadow-msg" aria-live="polite"></p>
-          <div class="shadow-after" id="shadow-after" hidden>
-            <button type="button" class="btn" id="shadow-compare-btn">原音→自分</button>
-            <button type="button" class="btn ghost" id="shadow-again-btn">もう一度録る</button>
-            <audio id="shadow-audio" controls preload="none" hidden></audio>
-          </div>
-          <ul class="shadow-list" id="shadow-list"></ul>
-        </div>
+        ${shadowBoxHtml(ep)}
       </section>
 
       <section class="panel" data-step="1">
@@ -1529,6 +1590,7 @@ async function loadStatsEntry() {
   slot.innerHTML = `<section class="stats-card" aria-label="記録">
     <p class="stats-head"><b>${st.current || 0}日</b><span>続いています${st.todayDone ? "（今日も済みました）" : ""}</span></p>
     <p class="stats-sub">一番長くて${st.longest || 0}日・合計${st.totalDays || 0}日</p>
+    <p class="stats-sub">今週の自由練習 ${data.freeThisWeek || 0}回</p>
     ${ratingChartHtml(data.ratings || [])}
     ${ratingChartHtml((data.dayScores || []).map((r) => ({ ...r, pct: r.score })),
       "今日の点数", "声に出して問題を確かめると、ここに点数の線が出ます。")}
@@ -2168,6 +2230,8 @@ async function askAiAboutWord(w) {
 }
 
 function collectProgress() {
+  // 自由練習ではその回の progress を一切変えない。
+  if (freeMode) return current.progress;
   const p = current.progress;
   const blinds = ["blind-1", "blind-2", "blind-3"].map((id) => document.getElementById(id));
   if (blinds.every(Boolean)) {
@@ -2189,6 +2253,8 @@ function setSaveFeedback(html) {
   if (dock) dock.textContent = inline ? "" : dock.textContent;
 }
 function scheduleSave() {
+  // 自由練習（issue #6）：progress は絶対に書かない。
+  if (freeMode) return;
   if (!loggedIn || !current) return;
   collectProgress();
   renderExtraEntry(); // 完了した瞬間に「もう一段」の入口を出す
@@ -2369,6 +2435,199 @@ function bindExtraView() {
 }
 
 
+
+// ---- 自由練習（issue #6）：前の回をいつでももう一度 ----
+// 今日の練習のプレーヤーとステップ1の部品（焦点カード・区切り復述・
+// シャドーイング箱）を共用する。問題は出さない。その回の progress と
+// 今日の点数は変わらない。終わったら回数だけを別に記録する。
+async function renderFree(date) {
+  app.innerHTML = skeletonToday();
+  bottombar.hidden = true;
+  hideMemoFloat();
+  let data;
+  try {
+    data = await loadEpisode(date);
+  } catch (err) {
+    app.innerHTML = errorState(err, "free-retry");
+    bindEmptyActions(() => renderFree(date));
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "btn ghost";
+    back.textContent = "これまでの回に戻る";
+    back.onclick = () => showView("records", "history");
+    app.querySelector(".actions")?.append(back);
+    return;
+  }
+  if (!data) {
+    app.innerHTML = emptyState("◎", "この回はまだありません",
+      "これまでの回から、前の回を選んでください。",
+      `<button type="button" class="btn" id="free-back-empty">これまでの回に戻る</button>`);
+    document.getElementById("free-back-empty").onclick =
+      () => showView("records", "history");
+    return;
+  }
+  loggedIn = data.loggedIn;
+  if (data.email) userEmail = data.email;
+  renderAuth();
+  current = {
+    isOwner: Boolean(data.isOwner),
+    episode: data.episode,
+    progress: data.progress || defaultProgress(),
+    uncertainWords: data.uncertainWords || [],
+    recording: data.recording || null,
+    checked: false,
+    shadowRecordings: [],
+  };
+  // ここから自由練習。progress を書く道は全部閉じる（scheduleSave 等）。
+  freeMode = true;
+  freeBlind = 0;
+  freeChunkList = [];
+  curExtra = null;
+  curStep = 0;
+  chunkActive = null;
+  chunkDone = new Set();
+  if (freeState?.timer) clearInterval(freeState.timer);
+  freeState = { date: data.episode.date, mode: "listen",
+    startedAt: Date.now(), timer: null };
+  const ep = current.episode;
+  const watch = `https://www.youtube.com/watch?v=${encodeURIComponent(ep.videoId)}&t=${ep.segmentStartSec}s`;
+  document.getElementById("prev-btn").hidden = true;
+  document.getElementById("next-btn").hidden = true;
+
+  app.innerHTML = `
+  <div class="wrap view-in free-view">
+    <button type="button" class="btn ghost" id="free-back-btn">これまでの回に戻る</button>
+    <header class="ep-hero free-hero">
+      <p class="issue-no">自由練習・第${ep.issueNo}回・${fmtDate(ep.date)}</p>
+      <h1 class="ep-title jp">${esc(ep.title)}</h1>
+      <p class="ep-meta">${esc(ep.channel)}・区間 ${esc(ep.segmentLabel)}・<a href="${watch}" target="_blank" rel="noopener">YouTubeで開く</a></p>
+      <p class="lede lede-sm">前の回をもう一度練習します。問題はありません。この回の記録と今日の点数は変わりません。</p>
+      ${loggedIn ? "" : `<p class="why">ログインすると、自由練習の回数が記録されます。</p>`}
+    </header>
+    <section class="free-controls" aria-label="自由練習の記録">
+      <div class="free-mode-row">
+        <span class="field-label">今日のやり方</span>
+        <span class="segmented free-mode-seg" role="group" aria-label="自由練習のやり方">
+          ${Object.keys(FREE_MODE_LABELS).map((mode) => `
+          <button type="button" data-free-mode="${mode}"
+            class="${mode === "listen" ? "on" : ""}"
+            aria-pressed="${mode === "listen"}">${freeModeLabel(mode)}</button>`).join("")}
+        </span>
+      </div>
+      <p class="hint" id="free-mode-hint">字幕なしで聞きます。下のカードの合図を聞いてください。</p>
+      <div class="free-finish-row">
+        <span class="free-elapsed">始めてから <b id="free-elapsed">0:00</b></span>
+        <button type="button" class="btn free-finish-btn">終わって記録する</button>
+      </div>
+      <p class="hint" id="free-msg" aria-live="polite"></p>
+    </section>
+    <section class="free-main" aria-label="自由練習">
+      <h2 class="section-title">字幕なしで聞きます</h2>
+      <p class="lede lede-sm">下のプレーヤーで聞きます。分からない言葉は過ぎてください。2回目は、区切りごとに一文で言います。</p>
+      <div class="chunk-mode-row">
+        <button type="button" class="btn ghost chunk-mode-btn" id="chunk-mode-btn"
+          aria-pressed="${chunkModeOn}">2回目：区切りで言う ${chunkModeOn ? "オン" : "オフ"}</button>
+        <span class="hint" id="chunk-summary"></span>
+      </div>
+      ${chunkCardHtml()}
+      <div class="listen-for">${focusCardsHtml(ep)}</div>
+      <ul class="checks">
+        <li><label><input type="checkbox" id="free-blind-1"> 1回目を聞き終わりました。止めませんでした</label></li>
+        <li><label><input type="checkbox" id="free-blind-2"> 2回目を聞き終わりました。区切りごとに言いました</label></li>
+        <li><label><input type="checkbox" id="free-blind-3"> 3回目を聞き終わりました。止まったところだけ聞き直しました</label></li>
+      </ul>
+      ${shadowBoxHtml(ep)}
+      <div class="free-finish-row free-finish-bottom">
+        <button type="button" class="btn ghost" id="free-back-btn-2">これまでの回に戻る</button>
+        <button type="button" class="btn free-finish-btn">終わって記録する</button>
+      </div>
+    </section>
+  </div>`;
+
+  setupPlayer(ep);
+  bindChunkCard();
+  bindShadowBox();
+  bindFreeView();
+  window.scrollTo({ top: 0 });
+}
+
+const FREE_MODE_HINTS = {
+  listen: "字幕なしで聞きます。下のカードの合図を聞いてください。",
+  retell: "区切りごとに、自分の言葉で一文で言います。2回目のチェックの後で止まります。",
+  shadow: "大切な文を選んで、原音のすぐ後ろで真似します。下の箱で録音できます。",
+};
+function bindFreeView() {
+  const back = () => showView("records", "history");
+  document.getElementById("free-back-btn").onclick = back;
+  document.getElementById("free-back-btn-2").onclick = back;
+  const elapsedEl = document.getElementById("free-elapsed");
+  const renderElapsed = () => {
+    if (elapsedEl && freeState)
+      elapsedEl.textContent =
+        fmtClock((Date.now() - freeState.startedAt) / 1000);
+  };
+  renderElapsed();
+  freeState.timer = setInterval(renderElapsed, 1000);
+  app.querySelectorAll("[data-free-mode]").forEach((b) => {
+    b.onclick = () => {
+      if (!freeState) return;
+      freeState.mode = b.dataset.freeMode;
+      app.querySelectorAll("[data-free-mode]").forEach((x) => {
+        x.classList.toggle("on", x === b);
+        x.setAttribute("aria-pressed", String(x === b));
+      });
+      const hint = document.getElementById("free-mode-hint");
+      if (hint) hint.textContent = FREE_MODE_HINTS[freeState.mode] || "";
+    };
+  });
+  ["free-blind-1", "free-blind-2", "free-blind-3"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.onchange = () => {
+      // チェックはこの画面の中だけ。その回の盲听の記録は変えない。
+      freeBlind = ["free-blind-1", "free-blind-2", "free-blind-3"]
+        .filter((x) => document.getElementById(x).checked).length;
+      renderChunkSummary();
+    };
+  });
+  app.querySelectorAll(".free-finish-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      if (!freeState) return;
+      const msg = document.getElementById("free-msg");
+      if (!loggedIn) {
+        if (msg) msg.textContent =
+          "ログインすると、自由練習の回数が記録されます。";
+        showToast("ログインすると記録できます");
+        return;
+      }
+      const durationSec = Math.max(0, Math.min(3600,
+        Math.round((Date.now() - freeState.startedAt) / 1000)));
+      app.querySelectorAll(".free-finish-btn").forEach((b) => {
+        b.disabled = true;
+      });
+      try {
+        const data = await api(`/api/free-sessions/${freeState.date}`, {
+          method: "POST",
+          body: JSON.stringify({ mode: freeState.mode, durationSec }),
+        });
+        const n = data.freeThisWeek ?? 0;
+        showToast(`✓ 記録しました。今週の自由練習は${n}回です`);
+        if (msg) msg.textContent =
+          `記録しました（${freeModeLabel(freeState.mode)}・${fmtClock(durationSec)}）。今週の自由練習は${n}回です。続けても、戻ってもいいです。`;
+        // 次の1回のために時間を数え直す。
+        freeState.startedAt = Date.now();
+        renderElapsed();
+      } catch (err) {
+        if (msg) msg.textContent = `記録できませんでした：${err.message}`;
+        showToast(`記録できませんでした：${err.message}`);
+      } finally {
+        app.querySelectorAll(".free-finish-btn").forEach((b) => {
+          b.disabled = false;
+        });
+      }
+    };
+  });
+}
 
 // ---- 録音の共通部品：MediaRecorder＋ブラウザ文字起こし ----
 // ステップ2の整段復述と、2回目の小復述カードで共用する。
@@ -2583,8 +2842,8 @@ function renderShadowBox() {
         : "先にプレーヤーのABで区間を決めてください。大切な文を押しても決まります。";
 }
 function applyShadowAutoChecks() {
-  // 加練のシャドーイングは今日の区間のチェックを変えない。
-  if (!current || curExtra !== null) return;
+  // 加練と自由練習のシャドーイングは、その回のチェックを変えない。
+  if (!current || curExtra !== null || freeMode) return;
   const before = JSON.stringify(current.progress.shadowing || []);
   current.progress.shadowing = mergeShadowChecks(
     current.progress.shadowing, shadowLines(), current.shadowRecordings || []);
@@ -2598,6 +2857,8 @@ function applyShadowAutoChecks() {
 function renderShadowList() {
   const list = document.getElementById("shadow-list");
   if (!list || !current) return;
+  // 自由練習では保存済み録音の一覧を出さない（消したり置き換えたりしない）。
+  if (freeMode) { list.innerHTML = ""; return; }
   const recs = current.shadowRecordings || [];
   list.innerHTML = recs.map((r) => `
     <li><span>${r.a >= segStart && r.a <= segEnd
@@ -2634,7 +2895,8 @@ function bindShadowBox() {
   const after = document.getElementById("shadow-after");
   const audio = document.getElementById("shadow-audio");
   renderShadowBox(); renderShadowList();
-  if (loggedIn) {
+  // 自由練習では保存済み録音を取りに行かない（前の録音に触らない）。
+  if (loggedIn && !freeMode) {
     api(`/api/recordings/${current.episode.date}/shadow`)
       .then((data) => {
         current.shadowRecordings = data.recordings || [];
@@ -2681,6 +2943,12 @@ function bindShadowBox() {
     audio.src = URL.createObjectURL(result.blob);
     audio.hidden = false;
     after.hidden = false;
+    if (freeMode) {
+      // 自由練習の録音は保存しない。この画面で原音と比べるだけ。
+      msg.textContent = "自由練習です。録音は保存されません。「原音→自分」で比べられます。";
+      renderShadowBox();
+      return;
+    }
     if (!loggedIn) {
       msg.textContent = "ログインすると、この録音が保存されます。今はこの画面で比べられます。";
       current.shadowRecordings = [...(current.shadowRecordings || [])
@@ -3372,11 +3640,17 @@ async function renderHistory(inRecords = false) {
         <p class="meta">第${e.issueNo}回・${fmtDate(e.date)}・${esc(e.channel)} · ${STATUS_LABEL[e.status] || ""}</p>
         <button type="button" class="open-episode jp" data-date="${e.date}">${esc(e.title)}</button>
         <p class="meta">区間 ${esc(e.segmentLabel)}</p>
+        ${freeEntryVisible(e.date, todayStr()) ? `
+        <button type="button" class="btn ghost free-entry-btn" data-free-date="${e.date}">もう一度練習</button>
+        <span class="hint">自由練習です。その回の記録は変わりません。</span>` : ""}
       </div>`).join("")}
   </div>`;
   bindRecordsNav();
   app.querySelectorAll(".open-episode").forEach((btn) => {
     btn.onclick = () => showView("today", btn.dataset.date);
+  });
+  app.querySelectorAll("[data-free-date]").forEach((btn) => {
+    btn.onclick = () => showView("free", btn.dataset.freeDate);
   });
 }
 

@@ -11,6 +11,7 @@
 - `src/index.js` — Worker 入口。`/api/*` 走后端逻辑，其余交给静态资源。
 - `public/` — 前端单页（原生 HTML/CSS/JS，无构建步骤），通过 Workers Static Assets 发布。
 - `schema.sql` — D1 表结构：`episodes`、`progress`、`uncertain_words`、`reviews`；后三表带 `user_email`，progress 主键为 `(episode_id, user_email)`，reviews 主键为 `(episode_id, user_email, offset_days)`。
+- `migrations/014-free-sessions.sql` — 新表 `free_sessions`（2026-12-21 自由練習 issue #6）：过去期的自由练习按邮箱单独记次数（mode=listen/retell/shadow），不改 progress/今日分/复习队列/连续天数。手动执行到远程 D1 后再推代码。
 - `migrations/013-extra-segments.sql` — episodes 加 `extra_segments_json`、progress 加 `extra_progress_json`（2026-12-21 もう一段 issue #5）：同一视频相邻加练片段与按邮箱的加练进度。手动执行到远程 D1 后再推代码。
 - `migrations/007-retell-gate.sql` — progress 加 `retell_score`/`retell_transcript`/`retell_done`/`retell_skipped`（2026-12-20 声に出す関門）：第 2 步录音满 15 秒或点「今日はスキップ」才能标记整期完成（前端拦截 + 服务端把无关卡的 done 降级 in_progress）；录音时并行跑浏览器 SpeechRecognition（ja-JP）转写，本地评分＝框架关键词覆盖 50＋时长 30（45 秒满分）＋转写字数 20（120 字满分），反馈中文指出缺哪个框架；无转写时降级时长 60＋自评 40。转写只存本人 progress，不进公开/stats 接口。记录卡加复述分数曲线与跳过次数（只呈现数字）。手动执行到远程 D1 后再推代码。
 - `migrations/006-first-listen-pct.sql` — progress 加 `first_listen_pct`（第 1 遍理解自评 0–100，可空；2026-12-20 手动执行到远程 D1）。首页左栏「記録」卡显示连续天数（按 progress 在 JST 的活动日期算：当天没练不算断、隔天没练才断，另显历史最长与总天数）、自评折线、录音列表对比；数据走 `GET /api/stats`，按邮箱隔离，未登录 401。
@@ -73,6 +74,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 
 登录后写（只读写自己邮箱的记录）：
 
+- `POST /api/free-sessions/:date` — 记录一次自由练习（登录后）：body `{mode: listen|retell|shadow, durationSec}`（时长夹 0–3600 秒，非法 mode 400、期不存在 404、未登录 401），返回 session 与本周次数。只写 `free_sessions`，不碰 progress。`GET /api/free-sessions?from=&to=` 查本人记录（from/to 为记录日的 JST 日期，可选，格式不对 400；最多 200 条，含 episode date）。`/api/stats` 附带 `freeWeekly`（最近 4 个 7 天桶，以 today 为终点、JST 日期，旧→新）与 `freeThisWeek`（最后一桶）；连续天数只看 progress 活动日期，自由练习不计。
 - `PUT /api/progress/:date` — 保存作答、得分、盲听、跟读、没听懂的词、状态、备注。`chunkRetells`（第 2 遍小复述，最多 4 条 `{i,durationSec,transcript,at}`，单条转写 ≤400 字，只存转写和时长不存音频）只在本人的 progress 里返回，公开详情、他人账号、`/api/stats` 永不带；省略该字段时保留已有值。`extraProgress`（もう一段加练进度，最多 2 条 `{i,blindDone,chunkRetells,doneAt}`，blindDone 夹 0–2）同样只在本人的 progress 里返回、省略保留；完成加练不改变主片段完成判定与今日分，连续天数按 progress 活动日期算（含只有加练活动）。
 - `GET /api/uncertain-words` — 没听懂的词汇总（两类）。
 - `POST /api/uncertain-words` — body `{ "date", "heardText", "context", "atSec" }`。边听边记：入口是练习页常驻的浮动 Memo 窗（macOS 便签式，可拖动并记住位置与开闭；桌面默认展开、可最小化，手机默认收成带已记数量的药丸、点开输入、保存后自动收起；层级低于 AI 面板与右键菜单），开始打字自动暂停播放，回车保存成功或 Esc 取消后若暂停前在播则自动恢复（保存失败保持暂停可重试，手动播放操作取消恢复预约），`atSec` 为开始打字时冻结的播放位置自动回退 6 秒（反应+打字延迟，钳制不早于片段起点；点播从回退点播约 8 秒覆盖该词，界面显示回退后时间）；同词重复记合并到已有条目（补位置/上下文，不重复计数）。记下的词同步出现在第 5 步同一列表，带时间戳按钮可点播回听那一处；与止まった言葉（missedWordsText）合并去重显示。右键菜单「加入」走同一通道并带当前时间。migration `010-uncertain-at-sec.sql` 须先手动执行到远程 D1 再推代码。
@@ -176,3 +178,5 @@ CI 验证：2026-12-18 首次自动部署验证。
 第 3 步声で答える（issue #4）：每个框架卡有「声で答える」——显示 `stepPrompts.frameQuestions` 里能用该框架回答的问题（与 expressions 等长才用，长度不等整体丢弃、回退 frameTasks 文字），录音复用第 2 遍小复述的 `startVoiceCapture`（只转写不存音频），转写可手动改后交 AI 批改（`kind=answer`，提示词注明口头转写同音汉字不算错、先判断是否回答问题与用上框架，输出 `usedFrame`，结果显示「フレームを使いました／使っていません」）；转写为空不发请求，打字回答常驻备用，不支持语音识别的浏览器自动切打字。migration `012-ai-answer-kind.sql` 须先手动执行到远程 D1 再合并推送（CI 不跑 migration）。
 
 もう一段（issue #5）：每期可带 1–2 段同一视频的相邻加练片段 `extraSegments`（`[{startSec,endSec,label,retellCheckpoints?,focusCards?}]`，每段 60–150 秒、与主片段及彼此不重叠、边界相接可，不合法的段逐个丢弃、最多保留 2 段，字段白名单使逐字稿进不了公开详情；管理员重写省略时保留旧值、传 `[]` 清空）。主片段完成（deriveStatus=done）后才显示「もう一段」入口，没有加练段的旧期不显示；进入后简化流程：盲听 2 遍（第 2 遍分段复述，复用第 2 遍小复述卡）→ 跟读（复用 AB 跟读盒），不出题，顶部有「今日の区間に戻る」。切换片段只改播放器的 segStart/segEnd 与播放位置、不重建 iframe；AB 钳制、Memo 时间回退与钳制、片段结束判定都以当前片段为准，记词 `at_sec` 仍存原视频秒、从任何页面点播都回正确位置。加练进度 `extraProgress` 按邮箱隔离，完成加练不改变主片段完成判定和今日分；连续天数规则不变（progress 有活动即算当天活动）。migration `013-extra-segments.sql` 须先手动执行到远程 D1 再合并推送（CI 不跑 migration）。
+
+自由練習（issue #6）：「記録→これまでの回」里过去的每一期有「もう一度練習」，随时进入自由练习重练（盲听三遍+分段复述+跟读），不受第 3/7 天复习日限制，不出题、不显示逐字稿。自由练习页复用今日练习播放器与第 1 步组件（焦点卡/分段复述卡/跟读盒）；盲听勾选与小复述只记在页面本地，`scheduleSave` 在自由练习中直接 no-op，跟读录音只本地对比、不上传也不拉旧录音列表——该期原有 progress、今日分、复习队列、连续天数都不变（连续天数只看 progress 活动日期）。顶部可选模式（聞く/言う/真似する）并显示已用时长，「終わって記録する」POST 记录一次并 toast 本周次数；记录卡显示「今週の自由練習 N回」。退出回「これまでの回」，今日页进入时重载、不受影响。migration `014-free-sessions.sql` 须先手动执行到远程 D1 再合并推送（CI 不跑 migration）。

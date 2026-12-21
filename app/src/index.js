@@ -483,6 +483,39 @@ function computeStreak(dates, today) {
   return { current, longest, totalDays: set.size,
     todayDone: set.has(today), lastDate: sorted.at(-1) || null };
 }
+// ---- free practice (issue #6): re-practising a past episode ----
+// Recorded separately in free_sessions, per email. It never writes
+// progress, so the day score, the +3/+7 review queue and the streak
+// (progress activity dates only, above) cannot move because of it.
+const FREE_MODES = ["listen", "retell", "shadow"];
+function freeSessionView(row) {
+  return {
+    id: row.id, date: row.date, issueNo: row.issue_no ?? null,
+    mode: row.mode, durationSec: row.duration_sec,
+    createdAt: row.created_at,
+  };
+}
+// Last 4 seven-day buckets ending today (JST dates), oldest first.
+// Mirrors freeWeeklyCounts in public/app.js.
+function freeWeeklyBuckets(today, dates) {
+  const buckets = [0, 1, 2, 3].map((i) => {
+    const from = addDays(today, -27 + i * 7);
+    return { from, to: addDays(from, 6), count: 0 };
+  });
+  for (const d of dates) {
+    const bucket = buckets.find((b) => d >= b.from && d <= b.to);
+    if (bucket) bucket.count += 1;
+  }
+  return buckets;
+}
+async function freeWeekly(env, email, today) {
+  const { results } = await env.DB.prepare(
+    `SELECT date(datetime(created_at, '+9 hours')) AS d
+     FROM free_sessions WHERE user_email = ?
+       AND date(datetime(created_at, '+9 hours')) >= ?`,
+  ).bind(email, addDays(today, -27)).all();
+  return freeWeeklyBuckets(today, results.map((r) => r.d).filter(Boolean));
+}
 // Find where a frame's original sentence sits in the timestamped transcript.
 // Only the timestamp leaves the server; transcript text stays owner-only.
 function originalTiming(row, expr) {
@@ -921,8 +954,13 @@ async function handleApi(request, env, url) {
       } while (cursor);
       recordings.sort((a, b) => a.date.localeCompare(b.date));
     }
+    const free = await freeWeekly(env, email, today);
     return json({
       today,
+      // Free practice counts only here; the streak above reads progress
+      // activity dates only and never looks at free_sessions.
+      freeWeekly: free,
+      freeThisWeek: free[free.length - 1].count,
       streak: computeStreak(active.map((r) => r.d), today),
       ratings: ratings.map((r) => ({ date: r.date, issueNo: r.issue_no,
         pct: r.first_listen_pct })),
@@ -934,6 +972,58 @@ async function handleApi(request, env, url) {
       recordings,
       corrections: await correctionsSummary(env, email, 5),
     });
+  }
+
+  // Free practice of a past episode (issue #6): one row per finished
+  // session, per email. Writing here never touches progress/reviews.
+  const freeMatch = path.match(/^\/api\/free-sessions\/(\d{4}-\d{2}-\d{2})$/);
+  if (freeMatch && method === "POST") {
+    if (!email) return error("ログインすると記録できます。", 401);
+    const body = await readJson(request);
+    if (!body || !FREE_MODES.includes(body.mode)) {
+      return error("modeは listen、retell、shadow のどれかにしてください。");
+    }
+    const row = await getEpisodeRow(env, freeMatch[1], email);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
+    const durationSec = Math.max(0, Math.min(3600,
+      Math.round(Number(body.durationSec) || 0)));
+    const result = await env.DB.prepare(
+      `INSERT INTO free_sessions (episode_id, user_email, mode, duration_sec)
+       VALUES (?, ?, ?, ?)`,
+    ).bind(row.id, email, body.mode, durationSec).run();
+    const saved = await env.DB.prepare(
+      `SELECT f.*, e.date AS date, e.issue_no AS issue_no
+       FROM free_sessions f JOIN episodes e ON e.id = f.episode_id
+       WHERE f.id = ? AND f.user_email = ?`,
+    ).bind(result.meta?.last_row_id ?? null, email).first();
+    const weekly = await freeWeekly(env, email, jstToday());
+    return json({ ok: true,
+      session: saved ? freeSessionView(saved)
+        : { id: result.meta?.last_row_id ?? null, date: freeMatch[1],
+            issueNo: row.issue_no, mode: body.mode, durationSec,
+            createdAt: null },
+      freeWeekly: weekly,
+      freeThisWeek: weekly[weekly.length - 1].count }, 201);
+  }
+
+  if (path === "/api/free-sessions" && method === "GET") {
+    if (!email) return error("ログインすると記録が見られます。", 401);
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    if ((from && !DATE_RE.test(from)) || (to && !DATE_RE.test(to)) ||
+        (from && to && from > to)) {
+      return error("fromとtoはYYYY-MM-DDの形で書いてください。");
+    }
+    // from/to filter on the JST date the session was recorded.
+    const { results } = await env.DB.prepare(
+      `SELECT f.*, e.date AS date, e.issue_no AS issue_no
+       FROM free_sessions f JOIN episodes e ON e.id = f.episode_id
+       WHERE f.user_email = ?
+         ${from ? "AND date(datetime(f.created_at, '+9 hours')) >= ?" : ""}
+         ${to ? "AND date(datetime(f.created_at, '+9 hours')) <= ?" : ""}
+       ORDER BY f.created_at DESC, f.id DESC LIMIT 200`,
+    ).bind(email, ...(from ? [from] : []), ...(to ? [to] : [])).all();
+    return json({ sessions: results.map(freeSessionView) });
   }
 
   if (path === "/api/uncertain-words" && method === "GET") {

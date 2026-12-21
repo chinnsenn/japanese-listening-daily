@@ -10,9 +10,22 @@ function makeDb() {
   const uncertain = [];
   const reviews = new Map();
   const corrections = [];
+  const freeSessions = [];
   let nextEpisodeId = 1;
+  let nextFreeId = 1;
   let nextUncertainId = 1;
   let nextCorrectionId = 1;
+
+  // created_at is UTC text; JST date is +9h (mirrors the SQL).
+  function jstDate(ts) {
+    const d = new Date(String(ts).replace(" ", "T") + "Z");
+    return Number.isNaN(d) ? null
+      : new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+  }
+  function freeView(row) {
+    const ep = episodes.find((e) => e.id === row.episode_id);
+    return { ...row, date: ep?.date, issue_no: ep?.issue_no };
+  }
 
   function withStatus(row, email = "") {
     const p = progress.get(`${row.id}:${email}`);
@@ -56,6 +69,11 @@ function makeDb() {
           const ep = episodes.find((e) => e.id === u.episode_id);
           return { at_sec: u.at_sec, transcript_text: ep?.transcript_text || "" };
         }
+        if (s.includes("FROM free_sessions")) {
+          const row = freeSessions.find((f) => f.id === args[0] &&
+            f.user_email === args[1]);
+          return row ? freeView(row) : null;
+        }
         if (s.includes("FROM uncertain_words WHERE id = ?")) {
           return uncertain.find((u) => u.id === args[0] &&
             u.user_email === args[1]) || null;
@@ -63,6 +81,21 @@ function makeDb() {
         throw new Error(`mock first() unhandled: ${s}`);
       },
       async all() {
+        if (s.includes("FROM free_sessions")) {
+          const mine = freeSessions.filter((f) => f.user_email === args[0]);
+          if (s.includes("AS d FROM free_sessions")) { // weekly buckets: JST dates from a bound
+            return { results: mine
+              .map((f) => ({ d: jstDate(f.created_at) }))
+              .filter((r) => r.d && r.d >= args[1]) };
+          }
+          let i = 1;
+          const from = s.includes(">= ?") ? args[i++] : null;
+          const to = s.includes("<= ?") ? args[i++] : null;
+          return { results: mine
+            .filter((f) => (!from || jstDate(f.created_at) >= from) &&
+              (!to || jstDate(f.created_at) <= to))
+            .sort((a, b) => b.id - a.id).slice(0, 200).map(freeView) };
+        }
         if (s.includes("FROM reviews WHERE user_email")) {
           return { results: [...reviews.values()].filter((r) => r.user_email === args[0]) };
         }
@@ -290,13 +323,21 @@ function makeDb() {
             explanation, created_at: "now" });
           return { meta: {} };
         }
+        if (s.startsWith("INSERT INTO free_sessions")) {
+          const [episode_id, user_email, mode, duration_sec] = args;
+          const row = { id: nextFreeId++, episode_id, user_email, mode,
+            duration_sec,
+            created_at: new Date().toISOString().slice(0, 19).replace("T", " ") };
+          freeSessions.push(row);
+          return { meta: { last_row_id: row.id } };
+        }
         throw new Error(`mock run() unhandled: ${s}`);
       },
     };
     return stmt;
   }
 
-  return { prepare, _state: { episodes, progress, uncertain, reviews, corrections } };
+  return { prepare, _state: { episodes, progress, uncertain, reviews, corrections, freeSessions } };
 }
 
 function makeR2() {
@@ -1704,7 +1745,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=56/);
+  assert.match(html, /app.js\?v=57/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -2079,8 +2120,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=56/);
-  assert.match(html, /styles\.css\?v=56/);
+  assert.match(html, /app\.js\?v=57/);
+  assert.match(html, /styles\.css\?v=57/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2344,8 +2385,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=56/);
-  assert.match(html, /styles\.css\?v=56/);
+  assert.match(html, /app\.js\?v=57/);
+  assert.match(html, /styles\.css\?v=57/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2355,4 +2396,209 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
   assert.match(schema, /extra_segments_json TEXT NOT NULL DEFAULT '\[\]'/);
   assert.match(schema, /extra_progress_json TEXT NOT NULL DEFAULT '\[\]'/);
+});
+
+test("free sessions: per-email, progress/reviews/streak untouched (issue #6)", async () => {
+  const e = env();
+  const admin = { authorization: "Bearer test-admin" };
+  const questions = [0, 1, 2, 3].map((i) => ({
+    question: `質問${i}`, options: ["a", "b", "c"], answer: 0, explanation: "" }));
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, questions }, admin), e);
+  const authA = { "cf-access-authenticated-user-email": "a@example.com",
+    "cf-connecting-ip": "203.0.113.8" };
+  const authB = { "cf-access-authenticated-user-email": "b@example.com",
+    "cf-connecting-ip": "203.0.113.8" };
+  // A has finished the episode; snapshot everything free practice must
+  // not move: progress fields, day score, streak, review queue.
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { answers: [0, 0, 1, 1], score: 2, blindDone: 3,
+      shadowing: [true, false, false], retellDone: true, retellScore: 80,
+      notes: "A" }, authA), e);
+  [...e.DB._state.progress.values()]
+    .find((r) => r.user_email === "a@example.com").updated_at =
+    "2026-12-20 01:00:00"; // JST 2026-12-20
+  const progressBefore = (await (await worker.fetch(
+    req("/api/episodes/2026-12-17", { headers: authA }), e)).json()).progress;
+  const statsBefore = await (await worker.fetch(
+    req("/api/stats?today=2026-12-20", { headers: authA }), e)).json();
+  const reviewsBefore = await (await worker.fetch(
+    req("/api/reviews?today=2026-12-20", { headers: authA }), e)).json();
+  assert.equal(reviewsBefore.due.length, 1); // +3 round is due
+  assert.ok(statsBefore.dayScores.length > 0);
+  assert.deepEqual(statsBefore.freeWeekly.map((b) => b.count), [0, 0, 0, 0]);
+  assert.equal(statsBefore.freeThisWeek, 0);
+
+  // Anonymous cannot record or list; bad mode / unknown episode rejected.
+  let res = await worker.fetch(jsonReq("/api/free-sessions/2026-12-17",
+    "POST", { mode: "listen", durationSec: 60 },
+    { "cf-connecting-ip": "203.0.113.8" }), e);
+  assert.equal(res.status, 401);
+  res = await worker.fetch(req("/api/free-sessions",
+    { headers: { "cf-connecting-ip": "203.0.113.8" } }), e);
+  assert.equal(res.status, 401);
+  res = await worker.fetch(jsonReq("/api/free-sessions/2026-12-17",
+    "POST", { mode: "sing", durationSec: 60 }, authA), e);
+  assert.equal(res.status, 400);
+  res = await worker.fetch(jsonReq("/api/free-sessions/2026-12-18",
+    "POST", { mode: "listen", durationSec: 60 }, authA), e);
+  assert.equal(res.status, 404);
+  res = await worker.fetch(req("/api/free-sessions?from=bad",
+    { headers: authA }), e);
+  assert.equal(res.status, 400);
+  res = await worker.fetch(
+    req("/api/free-sessions?from=2026-12-21&to=2026-12-20",
+      { headers: authA }), e);
+  assert.equal(res.status, 400);
+
+  // Two sessions; duration is clamped to 0-3600.
+  res = await worker.fetch(jsonReq("/api/free-sessions/2026-12-17",
+    "POST", { mode: "retell", durationSec: 99999 }, authA), e);
+  assert.equal(res.status, 201);
+  let data = await res.json();
+  assert.equal(data.session.date, "2026-12-17");
+  assert.equal(data.session.mode, "retell");
+  assert.equal(data.session.durationSec, 3600);
+  assert.ok(data.freeThisWeek >= 1);
+  res = await worker.fetch(jsonReq("/api/free-sessions/2026-12-17",
+    "POST", { mode: "shadow", durationSec: -5 }, authA), e);
+  assert.equal((await res.json()).session.durationSec, 0);
+
+  // Progress row is field-for-field identical; score/streak/reviews same.
+  const progressAfter = (await (await worker.fetch(
+    req("/api/episodes/2026-12-17", { headers: authA }), e)).json()).progress;
+  assert.deepEqual(progressAfter, progressBefore);
+  const statsAfter = await (await worker.fetch(
+    req("/api/stats?today=2026-12-20", { headers: authA }), e)).json();
+  assert.deepEqual(statsAfter.dayScores, statsBefore.dayScores);
+  assert.deepEqual(statsAfter.streak, statsBefore.streak);
+  const reviewsAfter = await (await worker.fetch(
+    req("/api/reviews?today=2026-12-20", { headers: authA }), e)).json();
+  assert.deepEqual(reviewsAfter.due, reviewsBefore.due);
+  assert.equal(reviewsAfter.nextDueDate, reviewsBefore.nextDueDate);
+
+  // List is own-only and carries the episode date; from/to filter by the
+  // JST recording date.
+  data = await (await worker.fetch(
+    req("/api/free-sessions", { headers: authA }), e)).json();
+  assert.equal(data.sessions.length, 2);
+  assert.deepEqual(data.sessions.map((s) => s.mode).sort(),
+    ["retell", "shadow"]);
+  assert.ok(data.sessions.every((s) => s.date === "2026-12-17"));
+  data = await (await worker.fetch(
+    req("/api/free-sessions", { headers: authB }), e)).json();
+  assert.equal(data.sessions.length, 0);
+  const statsB = await (await worker.fetch(
+    req("/api/stats?today=2026-12-20", { headers: authB }), e)).json();
+  assert.equal(statsB.freeThisWeek, 0);
+
+  // Weekly buckets: last 4x7 days ending today (JST), oldest first.
+  // created_at is UTC; +9h decides the JST date.
+  const rows = e.DB._state.freeSessions;
+  rows[0].created_at = "2026-12-20 16:30:00"; // JST 2026-12-21 01:30
+  rows[1].created_at = "2026-12-13 15:00:00"; // JST 2026-12-14 00:00
+  const stats = await (await worker.fetch(
+    req("/api/stats?today=2026-12-21", { headers: authA }), e)).json();
+  assert.deepEqual(stats.freeWeekly, [
+    { from: "2026-11-24", to: "2026-11-30", count: 0 },
+    { from: "2026-12-01", to: "2026-12-07", count: 0 },
+    { from: "2026-12-08", to: "2026-12-14", count: 1 },
+    { from: "2026-12-15", to: "2026-12-21", count: 1 },
+  ]);
+  assert.equal(stats.freeThisWeek, 1);
+  data = await (await worker.fetch(
+    req("/api/free-sessions?from=2026-12-15&to=2026-12-21",
+      { headers: authA }), e)).json();
+  assert.equal(data.sessions.length, 1);
+  assert.equal(data.sessions[0].mode, "retell");
+
+  // Free practice alone never starts a streak (progress-only rule).
+  const authC = { "cf-access-authenticated-user-email": "c@example.com",
+    "cf-connecting-ip": "203.0.113.8" };
+  res = await worker.fetch(jsonReq("/api/free-sessions/2026-12-17",
+    "POST", { mode: "listen", durationSec: 300 }, authC), e);
+  assert.equal(res.status, 201);
+  const statsC = await (await worker.fetch(
+    req("/api/stats", { headers: authC }), e)).json();
+  assert.equal(statsC.streak.current, 0);
+  assert.equal(statsC.streak.totalDays, 0);
+  assert.equal(statsC.streak.todayDone, false);
+  assert.ok(statsC.freeThisWeek >= 1);
+});
+
+test("pure: free mode labels, weekly buckets, entry only for past episodes", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { freeModeLabel, freeEntryVisible, freeWeeklyCounts } =
+    new Function(`${block}; return { freeModeLabel, freeEntryVisible,
+      freeWeeklyCounts };`)();
+  assert.equal(freeModeLabel("listen"), "聞く");
+  assert.equal(freeModeLabel("retell"), "言う");
+  assert.equal(freeModeLabel("shadow"), "真似する");
+  assert.equal(freeModeLabel("nope"), "聞く");
+  assert.equal(freeEntryVisible("2026-12-20", "2026-12-21"), true);
+  assert.equal(freeEntryVisible("2026-12-21", "2026-12-21"), false);
+  assert.equal(freeEntryVisible("2026-12-22", "2026-12-21"), false);
+  assert.deepEqual(
+    freeWeeklyCounts(["2026-12-21", "2026-12-15", "2026-12-14",
+      "2026-11-24", "2026-11-23", "2026-12-22"], "2026-12-21"),
+    [
+      { from: "2026-11-24", to: "2026-11-30", count: 1 },
+      { from: "2026-12-01", to: "2026-12-07", count: 0 },
+      { from: "2026-12-08", to: "2026-12-14", count: 1 },
+      { from: "2026-12-15", to: "2026-12-21", count: 2 },
+    ]);
+  assert.deepEqual(freeWeeklyCounts([], "2026-12-21").map((b) => b.count),
+    [0, 0, 0, 0]);
+});
+
+test("free practice UI: entry, guards, no progress writes, migration 014", () => {
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.ok(js.includes("もう一度練習") && js.includes("これまでの回に戻る"));
+  assert.ok(js.includes("終わって記録する") && js.includes("今週の自由練習"));
+  assert.ok(js.includes('showView("free"') && js.includes("renderFree("));
+  assert.ok(js.includes("/api/free-sessions/"));
+  // freeMode closes every progress-writing path
+  const saveBody = js.split("function scheduleSave()")[1].split("\nfunction ")[0];
+  assert.ok(saveBody.includes("if (freeMode) return;"));
+  const collectBody = js.split("function collectProgress()")[1]
+    .split("\nfunction ")[0];
+  assert.ok(collectBody.includes("if (freeMode)"));
+  const autoBody = js.split("function applyShadowAutoChecks()")[1]
+    .split("\nfunction ")[0];
+  assert.ok(autoBody.includes("freeMode"));
+  const shadowBody = js.split("function bindShadowBox()")[1]
+    .split("\n// ---- 録音（ステップ2）")[0];
+  assert.ok(shadowBody.includes("loggedIn && !freeMode"),
+    "free practice does not fetch saved shadow recordings");
+  assert.ok(shadowBody.includes("if (freeMode)"),
+    "free shadow recordings stay local, never PUT to R2");
+  // chunk retells in free practice use the local list, blind count is local
+  assert.ok(js.includes("freeChunkList") && js.includes("freeBlind === 1"));
+  // shared step-1 components, no questions on the free page
+  assert.ok(js.includes("function chunkCardHtml()") &&
+    js.includes("function shadowBoxHtml(ep)"));
+  const freeBody = js.split("async function renderFree(date)")[1]
+    .split("\nconst FREE_MODE_HINTS")[0];
+  assert.ok(freeBody.includes("chunkCardHtml()") &&
+    freeBody.includes("shadowBoxHtml(ep)") &&
+    freeBody.includes("focusCardsHtml(ep)") &&
+    freeBody.includes("setupPlayer(ep)"));
+  assert.ok(!freeBody.includes("questions") &&
+    !freeBody.includes("transcript"));
+  assert.match(css, /\.free-controls\{/);
+  assert.match(css, /\.free-entry-btn\{/);
+  assert.match(html, /app\.js\?v=57/);
+  assert.match(html, /styles\.css\?v=57/);
+  const migration = readFileSync(
+    new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
+  assert.match(migration, /mode TEXT NOT NULL CHECK \(mode IN \('listen', 'retell', 'shadow'\)\)/);
+  assert.match(migration, /idx_free_sessions_user/);
+  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
+  assert.match(schema, /idx_free_sessions_user/);
 });
