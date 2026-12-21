@@ -174,22 +174,27 @@ function makeDb() {
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
             retell_text, apply_text, why_text, study_notes_json, focus_cards_json,
-            step_prompts_json, has_transcript, has_study, has_focus, has_step_prompts] = args;
+            step_prompts_json, retell_checkpoints_json,
+            has_transcript, has_study, has_focus, has_step_prompts,
+            has_checkpoints] = args;
           const existing = episodes.find((e) => e.date === date);
           const row = { date, issue_no, channel, title, youtube_url, video_id,
             segment_start_sec, segment_end_sec, segment_label, transcript_url,
             transcript_locator, transcript_text, questions_json, expressions_json,
-            retell_text, apply_text, why_text, study_notes_json, focus_cards_json, step_prompts_json };
+            retell_text, apply_text, why_text, study_notes_json, focus_cards_json,
+            step_prompts_json, retell_checkpoints_json };
           if (existing) {
             const keep = existing.transcript_text;
             const keepStudy = existing.study_notes_json;
             const keepFocus = existing.focus_cards_json;
             const keepStepPrompts = existing.step_prompts_json;
+            const keepCheckpoints = existing.retell_checkpoints_json;
             Object.assign(existing, row);
             if (!has_transcript) existing.transcript_text = keep;
             if (!has_study) existing.study_notes_json = keepStudy;
             if (!has_focus) existing.focus_cards_json = keepFocus;
             if (!has_step_prompts) existing.step_prompts_json = keepStepPrompts;
+            if (!has_checkpoints) existing.retell_checkpoints_json = keepCheckpoints;
           }
           else episodes.push({ id: nextEpisodeId++, ...row });
           return { meta: {} };
@@ -197,13 +202,15 @@ function makeDb() {
         if (s.startsWith("INSERT INTO progress")) {
           const [episode_id, user_email, answers_json, score, blind_done, shadowing_json,
             missed_words_text, status, notes, first_listen_pct,
-            retell_score, retell_transcript, retell_done, retell_skipped] = args;
+            retell_score, retell_transcript, retell_done, retell_skipped,
+            chunk_retells_json] = args;
           progress.set(`${episode_id}:${user_email}`, { episode_id, user_email,
             answers_json, score, blind_done, shadowing_json, missed_words_text,
             status, notes, first_listen_pct: first_listen_pct ?? null,
             retell_score: retell_score ?? null,
             retell_transcript: retell_transcript || "",
             retell_done: retell_done || 0, retell_skipped: retell_skipped || 0,
+            chunk_retells_json: chunk_retells_json || "[]",
             updated_at: "now" });
           return { meta: {} };
         }
@@ -1524,7 +1531,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app\.js\?v=50/);
+  assert.match(html, /app\.js\?v=51/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1676,4 +1683,120 @@ test("stats dayScores: weighted, AI errors counted, per-email", async () => {
     { headers: { cookie: cookieB } }), e);
   data = await res.json();
   assert.deepEqual(data.dayScores, []);
+});
+
+// ---- issue #2: 第2遍听时分段复述 ----
+test("retellCheckpoints round-trip and survive rewrite without them", async () => {
+  const e = env();
+  const retellCheckpoints = [
+    { t: 330, jp: "ここまでの移動を一文で言ってください。", zh: "说移动" },
+    { t: 370, jp: "ここまでの気持ちを一文で言ってください。", zh: "说感受" },
+    { t: 410, jp: "最後までを一文で言ってください。", zh: "说结尾" },
+  ];
+  let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, retellCheckpoints },
+    { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  let data = await res.json();
+  assert.deepEqual(data.episode.retellCheckpoints, retellCheckpoints);
+  // rewrite without the field keeps the old value
+  res = await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req("/api/episodes/latest"), e);
+  data = await res.json();
+  assert.deepEqual(data.episode.retellCheckpoints, retellCheckpoints);
+});
+
+test("invalid retellCheckpoints are dropped whole, detail returns []", async () => {
+  const cp = (t) => ({ t, jp: "一文で言ってください。", zh: "" });
+  const invalid = [
+    [cp(330)],                                            // 1 point
+    [cp(310), cp(340), cp(370), cp(395), cp(410)],        // 5 points
+    [cp(370), cp(330)],                                   // not increasing
+    [cp(299), cp(370)],                                   // before start+5
+    [cp(330), cp(411)],                                   // past segment end
+    [cp(330), cp(340)],                                   // gap < 15s
+    [cp(330), { t: 370, jp: "  ", zh: "" }],              // empty jp
+    "nope",
+  ];
+  for (const retellCheckpoints of invalid) {
+    const e = env();
+    const res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+      { ...episodeBody, retellCheckpoints },
+      { authorization: "Bearer test-admin" }), e);
+    assert.equal(res.status, 201);
+    const detail = await (await worker.fetch(
+      req("/api/episodes/2026-12-17"), e)).json();
+    assert.deepEqual(detail.episode.retellCheckpoints, [],
+      JSON.stringify(retellCheckpoints));
+  }
+});
+
+test("chunkRetells only in own progress, never public/other/stats", async () => {
+  const e = env();
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
+    { authorization: "Bearer test-admin" }), e);
+  const authA = { "cf-access-authenticated-user-email": "a@example.com" };
+  const authB = { "cf-access-authenticated-user-email": "b@example.com" };
+  const chunkRetells = [
+    { i: 0, durationSec: 8, transcript: "駅まで歩きました。", at: "2026-12-21T00:00:00Z" },
+    { i: 1, durationSec: 999, transcript: "x".repeat(500), at: "" },
+    { i: 1, durationSec: 3, transcript: "dup", at: "" },
+    { i: 9, durationSec: 3, transcript: "bad index", at: "" },
+  ];
+  let res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { blindDone: 1, chunkRetells }, authA), e);
+  assert.equal(res.status, 200);
+  // own progress: capped at 4, transcript <= 400, duration clamped, deduped
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: authA }), e);
+  let data = await res.json();
+  assert.equal(data.progress.chunkRetells.length, 2);
+  assert.equal(data.progress.chunkRetells[0].transcript, "駅まで歩きました。");
+  assert.equal(data.progress.chunkRetells[1].durationSec, 180);
+  assert.equal(data.progress.chunkRetells[1].transcript.length, 400);
+  // omission on later save preserves chunk retells
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { blindDone: 2 }, authA), e);
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: authA }), e);
+  data = await res.json();
+  assert.equal(data.progress.chunkRetells.length, 2);
+  // public detail: no transcript anywhere
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  assert.ok(!(await res.text()).includes("駅まで歩きました"));
+  // other account: own (empty) progress, no A transcript
+  res = await worker.fetch(req("/api/episodes/2026-12-17", { headers: authB }), e);
+  const textB = await res.text();
+  assert.ok(!textB.includes("駅まで歩きました"));
+  // stats: no transcript for A either
+  res = await worker.fetch(req("/api/stats?today=2026-12-21", { headers: authA }), e);
+  assert.ok(!(await res.text()).includes("駅まで歩きました"));
+  // unauthenticated write rejected
+  res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { chunkRetells }), e);
+  assert.equal(res.status, 401);
+});
+
+test("pure: defaultCheckpoints and nextCheckpoint rules", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const { defaultCheckpoints, nextCheckpoint } =
+    new Function(`${block}; return { defaultCheckpoints, nextCheckpoint };`)();
+  const cps = defaultCheckpoints(305, 414); // 109s segment
+  assert.equal(cps.length, 3);
+  assert.ok(cps[0].t < cps[1].t && cps[1].t < cps[2].t);
+  assert.equal(cps[2].t, 414);
+  assert.ok(cps.every((c) => c.jp));
+  const base = { checkpoints: cps, done: [], abActive: false, memoTyping: false };
+  assert.equal(nextCheckpoint({ ...base, t: cps[0].t - 1 }), null);
+  assert.equal(nextCheckpoint({ ...base, t: cps[0].t }).i, 0);
+  // AB loop active or memo typing: never pause
+  assert.equal(nextCheckpoint({ ...base, t: cps[0].t, abActive: true }), null);
+  assert.equal(nextCheckpoint({ ...base, t: cps[0].t, memoTyping: true }), null);
+  // done point never re-triggers, even after seeking back before it
+  assert.equal(nextCheckpoint({ ...base, t: cps[0].t + 5, done: [0] }), null);
+  assert.equal(nextCheckpoint({ ...base, t: cps[1].t, done: [0] }).i, 1);
+  assert.equal(nextCheckpoint({ ...base, t: 414, done: [0, 1, 2] }), null);
 });
