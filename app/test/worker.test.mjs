@@ -82,6 +82,71 @@ function makeDb() {
         throw new Error(`mock first() unhandled: ${s}`);
       },
       async all() {
+        if (s.includes("segment_start_sec AS segment_start_sec")) {
+          // Learner summary (issue #8): episodes in [from, to] with the
+          // bound user's progress joined (nulls when none).
+          const [email, from, to] = args;
+          return { results: episodes
+            .filter((e) => e.date >= from && e.date <= to)
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .map((e) => {
+              const p = progress.get(`${e.id}:${email}`);
+              return { date: e.date, issue_no: e.issue_no, channel: e.channel,
+                segment_start_sec: e.segment_start_sec,
+                segment_end_sec: e.segment_end_sec,
+                questions_json: e.questions_json,
+                retell_checkpoints_json: e.retell_checkpoints_json,
+                status: p?.status ?? null, blind_done: p?.blind_done ?? null,
+                score: p?.score ?? null,
+                first_listen_pct: p?.first_listen_pct ?? null,
+                retell_score: p?.retell_score ?? null,
+                retell_done: p?.retell_done ?? null,
+                retell_skipped: p?.retell_skipped ?? null,
+                shadowing_json: p?.shadowing_json ?? null,
+                chunk_retells_json: p?.chunk_retells_json ?? null,
+                answers_json: p?.answers_json ?? null };
+            }) };
+        }
+        if (s.includes("GROUP BY u.heard_text")) {
+          const [email, from, to] = args;
+          const byWord = new Map();
+          for (const u of uncertain.filter((u) => u.user_email === email)) {
+            const ep = episodes.find((e) => e.id === u.episode_id);
+            if (!ep || ep.date < from || ep.date > to) continue;
+            const row = byWord.get(u.heard_text) ||
+              { word: u.heard_text, n: 0, last_date: ep.date };
+            row.n += 1;
+            if (ep.date > row.last_date) row.last_date = ep.date;
+            byWord.set(u.heard_text, row);
+          }
+          return { results: [...byWord.values()].sort((a, b) =>
+            b.n - a.n || b.last_date.localeCompare(a.last_date) ||
+            a.word.localeCompare(b.word)) };
+        }
+        if (s.includes("error_type AS error_type") &&
+            s.includes("GROUP BY error_type")) {
+          const [email, from, to] = args;
+          const byType = new Map();
+          for (const c of corrections.filter((c) => c.user_email === email)) {
+            const ep = episodes.find((e) => e.id === c.episode_id);
+            if (!ep || ep.date < from || ep.date > to) continue;
+            byType.set(c.error_type, (byType.get(c.error_type) || 0) + 1);
+          }
+          return { results: [...byType].map(([error_type, n]) =>
+            ({ error_type, n })) };
+        }
+        if (s.includes("original_text AS original_text")) {
+          const [email, from, to] = args;
+          return { results: corrections
+            .filter((c) => c.user_email === email)
+            .map((c) => ({ c, ep: episodes.find((e) => e.id === c.episode_id) }))
+            .filter(({ ep }) => ep && ep.date >= from && ep.date <= to)
+            .sort((a, b) => b.c.id - a.c.id).slice(0, 5)
+            .map(({ c, ep }) => ({ date: ep.date, issue_no: ep.issue_no,
+              kind: c.kind, error_type: c.error_type,
+              original_text: c.original_text,
+              corrected_text: c.corrected_text })) };
+        }
         if (s.includes("FROM free_sessions")) {
           const mine = freeSessions.filter((f) => f.user_email === args[0]);
           if (s.includes("AS d FROM free_sessions")) { // weekly buckets: JST dates from a bound
@@ -181,6 +246,9 @@ function makeDb() {
           const byEpKind = new Map();
           for (const c of corrections.filter((c) => c.user_email === args[0])) {
             const ep = episodes.find((e) => e.id === c.episode_id);
+            // Learner summary binds [email, from, to]; stats binds [email].
+            if (args.length > 1 && (ep.date < args[1] || ep.date > args[2]))
+              continue;
             const key = `${ep.date}:${c.kind}`;
             const row = byEpKind.get(key) || { date: ep.date,
               issue_no: ep.issue_no, kind: c.kind, n: 0 };
@@ -197,8 +265,14 @@ function makeDb() {
         }
         if (s.includes("GROUP BY error_type")) {
           const byType = new Map();
-          for (const c of corrections.filter((c) => c.user_email === args[0]))
+          for (const c of corrections.filter((c) => c.user_email === args[0])) {
+            // Learner summary binds [email, from, to]; summary binds [email].
+            if (args.length > 1) {
+              const ep = episodes.find((e) => e.id === c.episode_id);
+              if (!ep || ep.date < args[1] || ep.date > args[2]) continue;
+            }
             byType.set(c.error_type, (byType.get(c.error_type) || 0) + 1);
+          }
           return { results: [...byType].map(([error_type, n]) => ({ error_type, n })) };
         }
         if (s.includes("missed_words_text <> ''")) {
@@ -2850,4 +2924,154 @@ test("stats split scores: listen/output series, dayScores kept, isolated", async
   assert.match(js, /data\.outputScores/);
   assert.match(js, /"聞き取り"/);
   assert.match(js, /"アウトプット"/);
+});
+
+test("learner summary: admin-only, owner-only, windowed, no transcripts (issue #8)", async () => {
+  const e = env();
+  const admin = { authorization: "Bearer test-admin" };
+  const owner = { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" };
+  const friend = { "cf-access-authenticated-user-email": "friend@example.com" };
+  const today = new Intl.DateTimeFormat("en-CA",
+    { timeZone: "Asia/Tokyo" }).format(new Date());
+  const shift = (n) => {
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  const [d40, d10, d2] = [shift(-40), shift(-10), shift(-2)];
+  const questions = [0, 1, 2, 3].map((i) => ({
+    question: `q${i}`, options: ["a", "b", "c"], answer: 0, explanation: "x" }));
+  const post = (date, issueNo, channel, start, end, extra = {}) =>
+    worker.fetch(jsonReq("/api/admin/episodes", "POST", {
+      ...episodeBody, date, issueNo, channel, questions,
+      segmentStartSec: start, segmentEndSec: end, ...extra }, admin), e);
+  await post(d40, 40, "OldChan", 0, 100);
+  await post(d10, 10, "MidChan", 0, 110);
+  await post(d2, 2, "SlowChan", 100, 220,
+    { transcriptText: "SECRET_TRANSCRIPT_D2" });
+  await post(today, 3, "FastChan", 0, 140,
+    { transcriptText: "SECRET_TRANSCRIPT_TODAY" });
+  const put = (date, body, headers) => worker.fetch(
+    jsonReq(`/api/progress/${date}`, "PUT", body, headers), e);
+  // Owner: today done with full parts; d2 blind only; older days done.
+  await put(today, { blindDone: 3, firstListenPct: 80, score: 3,
+    retellDone: true, retellScore: 90, shadowing: [true, true, false],
+    retellTranscript: "SECRET_RETELL_TODAY",
+    chunkRetells: [
+      { i: 0, durationSec: 8, transcript: "SECRET_CHUNK_TODAY" },
+      { i: 1, durationSec: 9, transcript: "b" },
+      { i: 2, durationSec: 0, transcript: "", skipped: true }] }, owner);
+  await put(d2, { blindDone: 1, firstListenPct: 40, score: 2 }, owner);
+  await put(d10, { blindDone: 1, firstListenPct: 100, score: 4,
+    retellSkipped: true }, owner);
+  await put(d40, { blindDone: 1, firstListenPct: 0, score: 0,
+    retellSkipped: true }, owner);
+  // A second user on the same episodes must never leak into the summary.
+  await put(today, { blindDone: 3, firstListenPct: 5, score: 0,
+    retellDone: true, retellScore: 10 }, friend);
+  const word = (date, heardText, headers) => worker.fetch(
+    jsonReq("/api/uncertain-words", "POST", { date, heardText }, headers), e);
+  await word(today, "割り切る", owner);
+  await word(d2, "割り切る", owner);
+  await word(d2, "あいまい", owner);
+  await word(d10, "古い言葉", owner);
+  await word(d40, "もっと古い言葉", owner);
+  await word(today, "フレンドの言葉", friend);
+  // Episode ids follow insertion order: d40=1, d10=2, d2=3, today=4.
+  let cid = 1;
+  const correction = (episode_id, user_email, kind, error_type, tag) => ({
+    id: cid++, episode_id, user_email, kind, error_type,
+    original_text: `orig-${tag}`, corrected_text: `corr-${tag}`,
+    error_original: "", explanation: "", created_at: "now" });
+  e.DB._state.corrections.push(
+    correction(4, "iamchinnsenn@gmail.com", "answer", "particle", "A1"),
+    correction(4, "iamchinnsenn@gmail.com", "frame", "tense", "F1"),
+    correction(4, "iamchinnsenn@gmail.com", "frame", "particle", "F2"),
+    correction(3, "iamchinnsenn@gmail.com", "frame", "tense", "F3"),
+    correction(3, "iamchinnsenn@gmail.com", "apply", "collocation", "F4"),
+    correction(3, "iamchinnsenn@gmail.com", "answer", "meaning", "F5"),
+    correction(2, "iamchinnsenn@gmail.com", "frame", "particle", "OLD10"),
+    correction(1, "iamchinnsenn@gmail.com", "frame", "particle", "OLD40"),
+    correction(4, "friend@example.com", "frame", "particle", "FRIEND"));
+
+  // Auth: no token, wrong token, and a logged-in owner without the
+  // admin token are all 401 (INVARIANTS 5: the key never ships out).
+  let res = await worker.fetch(req("/api/admin/learner-summary"), e);
+  assert.equal(res.status, 401);
+  res = await worker.fetch(req("/api/admin/learner-summary",
+    { headers: { authorization: "Bearer wrong" } }), e);
+  assert.equal(res.status, 401);
+  res = await worker.fetch(req("/api/admin/learner-summary",
+    { headers: owner }), e);
+  assert.equal(res.status, 401);
+
+  const get = async (qs) => {
+    const r = await worker.fetch(
+      req(`/api/admin/learner-summary${qs}`, { headers: admin }), e);
+    assert.equal(r.status, 200);
+    return r;
+  };
+  res = await get("?days=7");
+  const raw = await res.text();
+  // No transcript / retell / chunk text, and no such keys at all.
+  for (const secret of ["SECRET_TRANSCRIPT_D2", "SECRET_TRANSCRIPT_TODAY",
+      "SECRET_RETELL_TODAY", "SECRET_CHUNK_TODAY", "transcript_text",
+      "transcriptText", "retell_transcript", "retellTranscript",
+      "chunk_retells", "chunkRetells", "フレンドの言葉", "FRIEND"])
+    assert.ok(!raw.includes(secret), `summary leaked ${secret}`);
+  const data = JSON.parse(raw);
+  assert.equal(data.days, 7);
+  assert.equal(data.from, shift(-6));
+  assert.equal(data.to, today);
+  assert.deepEqual(data.episodes.map((x) => x.date), [d2, today]);
+  const [epD2, epToday] = data.episodes;
+  assert.deepEqual(
+    { channel: epToday.channel, segmentSeconds: epToday.segmentSeconds,
+      firstListenPct: epToday.firstListenPct, completed: epToday.completed },
+    { channel: "FastChan", segmentSeconds: 140, firstListenPct: 80,
+      completed: true });
+  // 聞き取り today (80+75)/2=78, d2 (40+50)/2=45.
+  assert.equal(epToday.listenScore, 78);
+  assert.equal(epD2.listenScore, 45);
+  // アウトプット today: (30*90+20*67+15*67+15*80+20*60)/100=74;
+  // d2 has only AI parts: (15*80+20*60)/35=69.
+  assert.equal(epToday.outputScore, 74);
+  assert.equal(epD2.outputScore, 69);
+  assert.equal(epD2.completed, false);
+  assert.equal(data.listenScoreAvg, 62);
+  assert.equal(data.outputScoreAvg, 72);
+  assert.equal(data.completedCount, 1);
+  assert.deepEqual(data.missedWords, [
+    { word: "割り切る", count: 2, lastDate: today },
+    { word: "あいまい", count: 1, lastDate: d2 }]);
+  assert.deepEqual(data.aiErrors.byType,
+    { particle: 2, tense: 2, collocation: 1, meaning: 1 });
+  assert.equal(data.aiErrors.total, 6);
+  assert.equal(data.aiErrors.recent.length, 5);
+  assert.deepEqual(data.aiErrors.recent[0], { date: d2, issueNo: 2,
+    kind: "answer", type: "meaning",
+    originalText: "orig-F5", correctedText: "corr-F5" });
+
+  // days clamps to 1-30; missing/invalid falls back to 7.
+  let clamped = await (await get("?days=0")).json();
+  assert.equal(clamped.days, 1);
+  assert.deepEqual(clamped.episodes.map((x) => x.date), [today]);
+  assert.deepEqual(clamped.missedWords,
+    [{ word: "割り切る", count: 1, lastDate: today }]);
+  assert.equal(clamped.aiErrors.total, 3);
+  clamped = await (await get("?days=999")).json();
+  assert.equal(clamped.days, 30);
+  assert.deepEqual(clamped.episodes.map((x) => x.date), [d10, d2, today]);
+  assert.ok(clamped.missedWords.some((w) => w.word === "古い言葉"));
+  assert.ok(!clamped.missedWords.some((w) => w.word === "もっと古い言葉"));
+  assert.equal(clamped.aiErrors.total, 7);
+  assert.equal(clamped.aiErrors.byType.particle, 3);
+  assert.equal((await (await get("")).json()).days, 7);
+  assert.equal((await (await get("?days=abc")).json()).days, 7);
+
+  // Asking for another email still returns only the owner's data.
+  const spoofed = await (await get(
+    "?days=7&email=friend@example.com")).json();
+  assert.equal(spoofed.episodes.at(-1).firstListenPct, 80);
+  assert.ok(!spoofed.missedWords.some((w) => w.word === "フレンドの言葉"));
 });
