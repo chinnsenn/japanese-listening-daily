@@ -297,6 +297,68 @@ function sanitizeChunkRetells(body) {
   return out.sort((a, b) => a.i - b.i);
 }
 
+// Extra segments (issue #5): 1-2 adjacent segments from the same video
+// for optional practice after the main segment is done. Each segment is
+// 60-150s and must not overlap the main segment or another extra
+// segment (touching at a boundary is fine: adjacent means end == start).
+// Invalid segments are dropped one by one; at most 2 are kept. Only
+// whitelisted fields survive, so no transcript can ride along into the
+// public detail. retellCheckpoints/focusCards follow the same rules as
+// the main segment (checkpoints valid whole or dropped, exactly 3 cards).
+function sanitizeExtraSegments(body, mainStart, mainEnd) {
+  if (!Array.isArray(body)) return [];
+  const taken = [{ startSec: Number(mainStart) || 0, endSec: Number(mainEnd) || 0 }];
+  const out = [];
+  for (const seg of body) {
+    if (out.length >= 2) break;
+    if (!seg || typeof seg !== "object") continue;
+    const startSec = Math.round(Number(seg.startSec));
+    const endSec = Math.round(Number(seg.endSec));
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) continue;
+    if (startSec < 0 || endSec - startSec < 60 || endSec - startSec > 150) continue;
+    if (taken.some((t) => startSec < t.endSec && t.startSec < endSec)) continue;
+    const entry = {
+      startSec, endSec,
+      label: String(seg.label || "").trim().slice(0, 60),
+    };
+    const checkpoints = sanitizeRetellCheckpoints(
+      seg.retellCheckpoints, startSec, endSec);
+    if (checkpoints.length) entry.retellCheckpoints = checkpoints;
+    const cards = (Array.isArray(seg.focusCards) ? seg.focusCards : [])
+      .filter((c) => c && typeof c === "object" && c.title && c.hint)
+      .slice(0, 3)
+      .map((c) => ({ title: String(c.title).slice(0, 60),
+                     hint: String(c.hint).slice(0, 300),
+                     zh: String(c.zh || "").slice(0, 200) }));
+    if (cards.length === 3) entry.focusCards = cards;
+    taken.push(entry);
+    out.push(entry);
+  }
+  return out.sort((a, b) => a.startSec - b.startSec);
+}
+// Extra practice progress: one entry per extra segment, per-email like
+// the rest of progress. blindDone is the 2 blind passes of the short
+// flow; chunkRetells reuse the main sanitizer (transcripts stay in the
+// owner's own progress). Extra entries never feed deriveStatus or the
+// day score: finishing an extra segment changes neither.
+function sanitizeExtraProgress(body) {
+  if (!Array.isArray(body)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of body.slice(0, 4)) {
+    const i = Number(entry?.i);
+    if (!Number.isInteger(i) || i < 0 || i > 1 || seen.has(i)) continue;
+    seen.add(i);
+    out.push({
+      i,
+      blindDone: Math.max(0, Math.min(2, Math.round(Number(entry?.blindDone) || 0))),
+      chunkRetells: sanitizeChunkRetells(entry?.chunkRetells),
+      doneAt: entry?.doneAt ? String(entry.doneAt).slice(0, 40) : null,
+    });
+  }
+  return out.sort((a, b) => a.i - b.i);
+}
+
 function episodeDetail(row, email = "", env = {}) {
   const detail = {
     ...episodeSummary(row),
@@ -307,6 +369,12 @@ function episodeDetail(row, email = "", env = {}) {
     studyNotes: parseJsonField(row.study_notes_json, { patterns: [], expressions: [], vocab: [] }),
     focusCards: parseJsonField(row.focus_cards_json, []),
     retellCheckpoints: parseJsonField(row.retell_checkpoints_json, []),
+    // Extra segments are public practice material (times + prompts only);
+    // re-validated on the way out so stored rows can never leak extra
+    // fields or overlap a rewritten main segment.
+    extraSegments: sanitizeExtraSegments(
+      parseJsonField(row.extra_segments_json, []),
+      row.segment_start_sec, row.segment_end_sec),
     stepPrompts: stepPromptsView(row),
     retellText: row.retell_text || "",
     applyText: row.apply_text || "",
@@ -347,6 +415,9 @@ function progressView(row) {
     retellSkipped: Boolean(row.retell_skipped),
     // Chunk retell transcripts: own progress only, never public/stats.
     chunkRetells: sanitizeChunkRetells(parseJsonField(row.chunk_retells_json, [])),
+    // Extra-segment practice: own progress only, like chunkRetells.
+    extraProgress: sanitizeExtraProgress(
+      parseJsonField(row.extra_progress_json, [])),
     status: deriveStatus(progressForStatus(row)),
     notes: row.notes || "",
     updatedAt: row.updated_at,
@@ -781,7 +852,9 @@ async function handleApi(request, env, url) {
       `SELECT DISTINCT date(datetime(p.updated_at, '+9 hours')) AS d
        FROM progress p WHERE p.user_email = ?
          AND (p.status <> 'not_started' OR p.blind_done > 0
-              OR p.score IS NOT NULL OR p.first_listen_pct IS NOT NULL)`,
+              OR p.score IS NOT NULL OR p.first_listen_pct IS NOT NULL
+              OR (p.extra_progress_json IS NOT NULL
+                  AND p.extra_progress_json <> '[]'))`,
     ).bind(email).all();
     const { results: ratings } = await env.DB.prepare(
       `SELECT e.date AS date, e.issue_no AS issue_no,
@@ -915,6 +988,10 @@ async function handleApi(request, env, url) {
     const chunkRetells = body.chunkRetells === undefined
       ? sanitizeChunkRetells(parseJsonField(existing?.chunk_retells_json, []))
       : sanitizeChunkRetells(body.chunkRetells);
+    // Extra practice rides along but never feeds deriveStatus/day score.
+    const extraProgress = body.extraProgress === undefined
+      ? sanitizeExtraProgress(parseJsonField(existing?.extra_progress_json, []))
+      : sanitizeExtraProgress(body.extraProgress);
     const gatedStatus = deriveStatus({
       status: existing?.status, blindDone, score, firstListenPct,
       retellScore, retellDone: Boolean(retellDone),
@@ -924,8 +1001,8 @@ async function handleApi(request, env, url) {
       `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
          shadowing_json, missed_words_text, status, notes, first_listen_pct,
          retell_score, retell_transcript, retell_done, retell_skipped,
-         chunk_retells_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         chunk_retells_json, extra_progress_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(episode_id, user_email) DO UPDATE SET
          answers_json=excluded.answers_json, score=excluded.score,
          blind_done=excluded.blind_done, shadowing_json=excluded.shadowing_json,
@@ -936,6 +1013,7 @@ async function handleApi(request, env, url) {
          retell_done=excluded.retell_done,
          retell_skipped=excluded.retell_skipped,
          chunk_retells_json=excluded.chunk_retells_json,
+         extra_progress_json=excluded.extra_progress_json,
          updated_at=datetime('now')`,
     ).bind(
       row.id,
@@ -953,6 +1031,7 @@ async function handleApi(request, env, url) {
       retellDone,
       retellSkipped,
       JSON.stringify(chunkRetells),
+      JSON.stringify(extraProgress),
     ).run();
     return json({ ok: true });
   }
@@ -1454,8 +1533,8 @@ async function handleApi(request, env, url) {
          segment_start_sec, segment_end_sec, segment_label, transcript_url,
          transcript_locator, transcript_text, questions_json, expressions_json,
          retell_text, apply_text, why_text, study_notes_json, focus_cards_json, step_prompts_json,
-         retell_checkpoints_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         retell_checkpoints_json, extra_segments_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(date) DO UPDATE SET
          issue_no=excluded.issue_no, channel=excluded.channel, title=excluded.title,
          youtube_url=excluded.youtube_url, video_id=excluded.video_id,
@@ -1477,6 +1556,8 @@ async function handleApi(request, env, url) {
                                ELSE episodes.step_prompts_json END,
          retell_checkpoints_json=CASE WHEN ? THEN excluded.retell_checkpoints_json
                                ELSE episodes.retell_checkpoints_json END,
+         extra_segments_json=CASE WHEN ? THEN excluded.extra_segments_json
+                               ELSE episodes.extra_segments_json END,
          updated_at=datetime('now')`,
     ).bind(
       body.date,
@@ -1514,12 +1595,15 @@ async function handleApi(request, env, url) {
         previousFrameQuestions)).slice(0, 10000),
       JSON.stringify(sanitizeRetellCheckpoints(body.retellCheckpoints,
         Number(body.segmentStartSec) || 0, Number(body.segmentEndSec) || 0)),
+      JSON.stringify(sanitizeExtraSegments(body.extraSegments,
+        Number(body.segmentStartSec) || 0, Number(body.segmentEndSec) || 0)),
       // Bound last: placeholders for the CASEs in ON CONFLICT above.
       (body.transcriptText === undefined && body.transcriptLines === undefined) ? 0 : 1,
       body.studyNotes === undefined ? 0 : 1,
       body.focusCards === undefined ? 0 : 1,
       body.stepPrompts === undefined ? 0 : 1,
       body.retellCheckpoints === undefined ? 0 : 1,
+      body.extraSegments === undefined ? 0 : 1,
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);
