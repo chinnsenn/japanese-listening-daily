@@ -1898,7 +1898,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=60/);
+  assert.match(html, /app.js\?v=61/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -1990,6 +1990,19 @@ test("structure: nav today/practice/records, transcript only on result (issue #1
   assert.match(css, /@media \(max-width:719px\)/);
   assert.match(html, /id="pb-memo-btn"/);
   assert.match(html, /id="pb-checkpoints"/);
+  // No duplicate literal ids in the episode page markup (renderEpisode +
+  // shadowBoxHtml): getElementById would bind only the first one, leaving
+  // the later button dead (③「確かめるへ」regression, PR #22 review).
+  const episodeMarkup =
+    js.split("function shadowBoxHtml(ep)")[1]
+      .split("\nfunction renderShadowLoopCount")[0] +
+    js.split("async function renderEpisode(date)")[1]
+      .split("\nfunction ratingChartHtml")[0];
+  const ids = [...episodeMarkup.matchAll(/id="([^"$]+)"/g)].map((m) => m[1]);
+  const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
+  assert.deepEqual([...new Set(dupes)], [], `duplicate ids: ${dupes}`);
+  assert.match(episodeMarkup, /id="shadow-to-check-btn">確かめるへ/);
+  assert.match(js, /getElementById\("shadow-to-check-btn"\)\.onclick/);
 });
 
 test("deriveStatus + computeDayScore pure logic", () => {
@@ -2294,8 +2307,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=60/);
-  assert.match(html, /styles\.css\?v=60/);
+  assert.match(html, /app\.js\?v=61/);
+  assert.match(html, /styles\.css\?v=61/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2561,8 +2574,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=60/);
-  assert.match(html, /styles\.css\?v=60/);
+  assert.match(html, /app\.js\?v=61/);
+  assert.match(html, /styles\.css\?v=61/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2767,8 +2780,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=60/);
-  assert.match(html, /styles\.css\?v=60/);
+  assert.match(html, /app\.js\?v=61/);
+  assert.match(html, /styles\.css\?v=61/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -3240,7 +3253,7 @@ test("static: issue #10 UI wiring (hold-to-talk, beep, markers, practice modes)"
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=60/);
+  assert.match(html, /app\.js\?v=61/);
   // hold-to-talk: pointer hold, <0.5s discarded, aria-pressed, live region
   assert.match(js, /function bindHoldToTalk/);
   assert.match(js, /heldMs < 500/);

@@ -1896,7 +1896,7 @@ async function renderEpisode(date) {
           </ul>
         </details>
         <div class="round-actions">
-          <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="shadow-next-btn">確かめるへ</button>
+          <button type="button" class="jl-btn jl-btn--primary jl-btn--lg" id="shadow-to-check-btn">確かめるへ</button>
           <button type="button" class="jl-btn jl-btn--ghost" data-finish-today>今日はここまで</button>
         </div>
       </section>
@@ -3964,7 +3964,7 @@ function bindEpisodeEvents() {
     unlockedRounds.add("shadow");
     goRound("shadow", "next");
   };
-  document.getElementById("shadow-next-btn").onclick = () => {
+  document.getElementById("shadow-to-check-btn").onclick = () => {
     unlockedRounds.add("check");
     goRound("check", "next");
   };
