@@ -16,10 +16,7 @@ name: Deploy listening app
 
 on:
   push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - ".github/workflows/deploy.yml"
+    tags: ["v*"]
   workflow_dispatch:
 
 concurrency:
