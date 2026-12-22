@@ -969,7 +969,7 @@ function pureLogic() {
   const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  return new Function(`${block}; return { onboardShouldShow, pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction, scoreRetell, frameKeywords, retellGateOk };`)();
+  return new Function(`${block}; return { onboardShouldShow, pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction, scoreRetell, frameKeywords, retellGateOk, roundEnterBlock, checkpointMarkersVisible };`)();
 }
 
 test("regression: AB loop rejects B before A, moving A past B clears B", () => {
@@ -1808,9 +1808,9 @@ test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition",
   const block = src.split("/* pure-logic:start")[1]
     .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
   const { captureAtSec, dedupeMissedWords, memoPauseTransition,
-    clampMemoPos, memoDefaultCollapsed } = new Function(
+    memoDefaultCollapsed } = new Function(
     `${block}; return { captureAtSec, dedupeMissedWords, memoPauseTransition,
-      clampMemoPos, memoDefaultCollapsed };`)();
+      memoDefaultCollapsed };`)();
   // 冻结时回退 6 秒（反应+打字延迟），钳制不早于片段起点
   assert.equal(captureAtSec(321.6, 295, 410), 316);
   assert.equal(captureAtSec(298, 295, 410), 295);  // 回退撞到起点
@@ -1843,12 +1843,7 @@ test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition",
     { pendingResume: false, pause: false, resume: false });
   assert.deepEqual(memoPauseTransition(true, { type: "start", playing: false }),
     { pendingResume: true, pause: false, resume: false });
-  // 浮动メモ窓：位置钳制在视口内（pad 8），窗口比视口大时贴 pad
-  assert.deepEqual(clampMemoPos(100, 120, 324, 300, 1280, 800), { x: 100, y: 120 });
-  assert.deepEqual(clampMemoPos(-50, 9999, 324, 300, 1280, 800),
-    { x: 8, y: 492 });
-  assert.deepEqual(clampMemoPos(500, 500, 400, 900, 360, 640), { x: 8, y: 8 });
-  assert.deepEqual(clampMemoPos(NaN, undefined, 100, 100, 800, 600), { x: 8, y: 8 });
+  // issue #23: 拖动/位置记忆已废止
   // 默认开闭：保存选择优先；无保存时手机收起、桌面展开
   assert.equal(memoDefaultCollapsed(null, true), true);
   assert.equal(memoDefaultCollapsed(null, false), false);
@@ -1856,21 +1851,23 @@ test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition",
   assert.equal(memoDefaultCollapsed("1", false), true);
 });
 
-test("floating memo: single entry, below AI panel and context menu", () => {
+test("memo dock/drawer: single entry, below AI panel and context menu (issue #23)", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   // 旧两入口已撤，只剩悬浮窗一个输入
   assert.ok(!html.includes("pb-quick") && !js.includes("quick-word-form"));
   assert.equal((html.match(/id="memo-input"/g) || []).length, 1);
-  assert.ok(html.includes('id="memo-float"') && html.includes('id="memo-pill"'));
+  assert.ok(html.includes('id="memo-float"') && html.includes('id="memo-scrim"'));
+  assert.ok(!html.includes('id="memo-pill"'));
   // 层级：memo z40 < AI scrim/panel z59/60 < 右键菜单 z80
   assert.match(css, /\.memo-float\{[^}]*z-index:40/);
   assert.match(css, /\.ai-panel\{[^}]*z-index:60/);
   assert.match(css, /\.ctx-menu\{[^}]*z-index:80/);
-  // 位置与开闭记忆、拖动阈值、Esc 收起都在
-  assert.ok(js.includes("jld-memo-pos") && js.includes("jld-memo-collapsed"));
-  assert.ok(js.includes("bindMemoDrag") && js.includes("setMemoCollapsed(true"));
+  // 停靠/抽屉：无拖动与位置记忆；抽屉开闭记忆、遮罩/Esc 关闭都在
+  assert.ok(!js.includes("jld-memo-pos") && js.includes("jld-memo-collapsed"));
+  assert.ok(!js.includes("bindMemoDrag") && js.includes("syncMemoDock"));
+  assert.ok(js.includes("memo-scrim") && js.includes("setMemoCollapsed(true"));
   // 便签内CRUD：AI/直す/消す＋内联编辑，与第5步共用 saveWordEdit/deleteWordWithUndo
   assert.ok(js.includes("memo-item") && js.includes("memo-ai") &&
     js.includes("memo-edit-form") && js.includes("memo-del"));
@@ -1897,17 +1894,17 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="onboard"/);
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
-  assert.doesNotMatch(html, /memo-submit|memo-hint/); // 便签极简：回车即存、无大按钮无说明行
-  assert.match(html, /app.js\?v=61/);
+  assert.doesNotMatch(html, /memo-submit/); // 回车即存、无大按钮
+  assert.match(html, /app.js\?v=62/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
-  assert.ok((js.match(/howHtml\(/g) || []).length >= 4, "instructions fold away");
+  assert.ok((js.match(/howHtml\(/g) || []).length >= 3, "instructions fold away");
   // issue #10: onboarding is 4 cards for the new 4-round flow
   const onboard = js.split("const ONBOARD_STEPS = [")[1].split("];")[0];
   assert.equal((onboard.match(/title:/g) || []).length, 4);
   assert.match(js, /streak-chip/);
-  assert.match(js, /round-bars/); assert.doesNotMatch(js, /hero-play|step-dots/);
+  assert.match(js, /round-progress/); assert.doesNotMatch(js, /hero-play|step-dots/);
   assert.match(js, /celebrate/);
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.streak-chip\{/);
@@ -2307,8 +2304,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=61/);
-  assert.match(html, /styles\.css\?v=61/);
+  assert.match(html, /app\.js\?v=62/);
+  assert.match(html, /styles\.css\?v=62/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2574,8 +2571,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=61/);
-  assert.match(html, /styles\.css\?v=61/);
+  assert.match(html, /app\.js\?v=62/);
+  assert.match(html, /styles\.css\?v=62/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2780,8 +2777,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=61/);
-  assert.match(html, /styles\.css\?v=61/);
+  assert.match(html, /app\.js\?v=62/);
+  assert.match(html, /styles\.css\?v=62/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -3253,7 +3250,7 @@ test("static: issue #10 UI wiring (hold-to-talk, beep, markers, practice modes)"
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=61/);
+  assert.match(html, /app\.js\?v=62/);
   // hold-to-talk: pointer hold, <0.5s discarded, aria-pressed, live region
   assert.match(js, /function bindHoldToTalk/);
   assert.match(js, /heldMs < 500/);
@@ -3303,4 +3300,74 @@ test("static: querySelector classes exist in index.html or JS templates", () => 
   for (const m of js.matchAll(/querySelector(?:All)?\("\.([\w-]+)"\)/g))
     if (!defined.has(m[1])) missing.push(m[1]);
   assert.deepEqual(missing, [], `querySelector classes not found: ${missing.join(", ")}`);
+});
+
+test("pure: roundEnterBlock reasons + checkpoint markers visibility (issue #23)", () => {
+  const { roundEnterBlock, checkpointMarkersVisible } = pureLogic();
+  const ep = { questions: [1, 2, 3, 4], retellCheckpoints: [{ t: 1 }, { t: 2 }, { t: 3 }] };
+  const fresh = { blindDone: 0, firstListenPct: null, chunkRetells: [] };
+  assert.equal(roundEnterBlock("listen", fresh, ep), null);
+  assert.equal(roundEnterBlock("speak", fresh, ep),
+    "先に①を最後まで聞いてください。");
+  assert.equal(roundEnterBlock("speak", { ...fresh, blindDone: 1 }, ep),
+    "「どのくらい分かりましたか」を選んでから進んでください。");
+  assert.equal(roundEnterBlock("speak",
+    { ...fresh, blindDone: 1, firstListenPct: 50 }, ep), null);
+  assert.equal(roundEnterBlock("shadow", { ...fresh, blindDone: 1, firstListenPct: 50 }, ep),
+    "②が終わってから進んでください。");
+  assert.equal(roundEnterBlock("check", { ...fresh, blindDone: 1, firstListenPct: 50 }, ep),
+    "②が終わってから進んでください。");
+  const gated = { blindDone: 2, firstListenPct: 50,
+    chunkRetells: [{ i: 0, skipped: false, durationSec: 5 }] };
+  assert.equal(roundEnterBlock("shadow", gated, ep), null);
+  assert.equal(roundEnterBlock("check", gated, ep),
+    "③が終わってから進んでください。");
+  assert.equal(roundEnterBlock("result", fresh, ep),
+    "①と②が終わると結果が見られます。");
+  assert.equal(roundEnterBlock("result", gated, ep), null);
+  // 合図标记只在合図で止まる场面
+  const base = { chunkModeOn: true, freeMode: false, freeModeKind: null,
+    curExtra: null, extraBlind: null, curRound: "listen" };
+  assert.equal(checkpointMarkersVisible(base), false); // ①
+  assert.equal(checkpointMarkersVisible({ ...base, curRound: "speak" }), true);
+  assert.equal(checkpointMarkersVisible({ ...base, curRound: "shadow" }), false);
+  assert.equal(checkpointMarkersVisible({ ...base, curRound: "check" }), false);
+  assert.equal(checkpointMarkersVisible({ ...base, curRound: "speak", chunkModeOn: false }), false);
+  assert.equal(checkpointMarkersVisible({ ...base, curExtra: 0, extraBlind: 1 }), true);
+  assert.equal(checkpointMarkersVisible({ ...base, curExtra: 0, extraBlind: 0 }), false);
+  assert.equal(checkpointMarkersVisible({ ...base, curExtra: 0, extraBlind: 2 }), false);
+  assert.equal(checkpointMarkersVisible({ ...base, freeMode: true, freeModeKind: "retell" }), true);
+  assert.equal(checkpointMarkersVisible({ ...base, freeMode: true, freeModeKind: "listen" }), false);
+  assert.equal(checkpointMarkersVisible({ ...base, freeMode: true, freeModeKind: "shadow" }), false);
+});
+
+test("static: issue #23 layout (docked memo, no rail in practice, labelled progress)", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  const comp = readFileSync(new URL("../public/components.css", import.meta.url), "utf8");
+  assert.match(html, /app\.js\?v=62/);
+  assert.match(html, /id="memo-scrim"/);
+  assert.match(html, /メモを書いている間、止まっています。Enterで続きます。/);
+  // 进度条 5 段带文字 + aria-disabled toast
+  assert.match(js, /PROGRESS_ROUNDS/);
+  assert.match(js, /round-step-label/);
+  assert.match(js, /aria-disabled/);
+  assert.match(js, /aria-current", "step"/);
+  assert.ok(!js.includes("round-bars") && !js.includes("jl-bar round-bar"));
+  // 主栏内容：合図卡在①、言ったこと在②、侧栏无 side-* 卡
+  assert.ok(!js.includes("side-focus") && !js.includes("side-said") &&
+    !js.includes("side-shadow") && !js.includes("side-memo"));
+  assert.match(js, /id="said-block"/);
+  assert.match(js, /下の3つの合図を聞いてください/);
+  assert.match(js, /rail-start/) && assert.match(js, /rail-result/);
+  // 布局：练习两栏 360+1fr、開始/結果 1fr+340、侧栏无横向滚动
+  assert.match(css, /grid-template-columns:360px minmax\(0,1fr\)/);
+  assert.match(css, /grid-template-columns:minmax\(0,1fr\) 340px/);
+  assert.match(css, /\.rail\{position:static;max-height:none;overflow:visible/);
+  assert.match(css, /overflow-wrap:anywhere/);
+  // 合図刻度+下方编号
+  assert.match(comp, /\.jl-cp i\{[^}]*width:2px;height:12px/);
+  assert.match(comp, /\.jl-cp b\{[^}]*font-size:10\.5px/);
+  assert.match(comp, /\.jl-cp--done b\{color:var\(--good-ink\)\}/);
 });

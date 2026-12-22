@@ -1274,3 +1274,145 @@ body[data-round="result"] .side-focus{display:none}
   .shadow-text-fold summary{height:44px;min-height:44px}
   .shadow-target{align-items:center}
 }
+
+/* ---- issue #23 布局修正：Memo 停靠、练习中无右栏、进度条带文字 ---- */
+.round-progress{display:flex;gap:8px;flex:1;min-width:0}
+.round-step{flex:1;min-width:0;min-height:44px;padding:4px 2px;text-align:left;
+  background:transparent}
+.round-step-bar{display:block;height:5px;border-radius:var(--radius-pill);
+  background:var(--line);margin-bottom:6px}
+.round-step.done .round-step-bar{background:var(--good)}
+.round-step.current .round-step-bar{background:var(--accent)}
+.round-step-label{display:block;font-size:14px;font-weight:650;color:var(--ink-muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.round-step.current .round-step-label{color:var(--ink);font-weight:750}
+.round-step-check{color:var(--good-ink)}
+.round-step[aria-disabled="true"]{cursor:default}
+.round-menu-item[aria-disabled="true"]{opacity:.45;cursor:default}
+.play-card{display:flex;gap:20px;align-items:center;padding:20px 22px;margin-top:20px}
+.play-card-btn{flex:none;min-height:56px}
+.play-card-text{min-width:0}
+.play-card-head{margin:0 0 4px;font-size:17px;font-weight:700}
+.play-card-text .hint{margin:0;line-height:1.6}
+.listen-hint{margin:16px 0 0;padding:13px 17px;border-radius:var(--radius-sm);
+  background:var(--bg-2);color:var(--ink-muted);font-size:15px}
+.listen-hint[hidden]{display:none}
+.focus-no{margin:0 0 4px;color:var(--ink-muted);font-size:13px;font-weight:700;
+  letter-spacing:.06em}
+.memo-where-narrow{display:none}
+.said-block{margin-top:var(--space-6)}
+.chunk-card{border:2px solid var(--accent)}
+body.chunk-open #speak-play-card{display:none}
+.pb-note{margin:8px 2px 0;color:var(--accent-ink);font-size:13.5px;font-weight:650}
+.pb-note[hidden]{display:none}
+.memo-hint{margin:8px 0 0;color:var(--ink-muted);font-size:13px}
+.memo-head{cursor:default;touch-action:auto}
+.memo-min{width:auto;height:44px;padding:0 10px;font-size:14px;font-weight:650;
+  color:var(--accent-ink)}
+/* 侧栏只在開始/結果出现；练习中没有右栏 */
+.rail{display:none;min-width:0}
+body[data-round="start"] .rail,body[data-round="result"] .rail{display:block}
+.rail-start,.rail-result{display:none}
+body[data-round="start"] .rail-start{display:block}
+body[data-round="result"] .rail-result{display:block}
+.side-card,.review-entry{overflow-wrap:anywhere}
+.review-entry{width:100%;text-align:left;white-space:normal;margin-top:0}
+.review-entry-title,.review-entry-sub,.review-entry-go{overflow-wrap:anywhere}
+.start-stats-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.start-stats-list li{display:flex;justify-content:space-between;gap:12px;
+  color:var(--ink-muted);font-size:15px}
+.start-stats-list b{color:var(--ink);font-variant-numeric:tabular-nums}
+.rail-result .extra-entry{margin-top:0}
+.rail-result #result-old .section-title{margin-top:24px}
+.rail .field-label{display:block;margin-bottom:8px;color:var(--ink-muted);
+  font-size:13.5px;font-weight:650}
+.rail .jl-input{width:100%}
+/* Memo：<1100 底部抽屉 + 遮罩 */
+.memo-scrim{position:fixed;inset:0;z-index:39;background:var(--scrim)}
+.memo-scrim[hidden]{display:none}
+@media (max-width:1099px){
+  .memo-where-wide{display:none}
+  .memo-where-narrow{display:inline}
+  .pb-memo-btn{display:inline-flex}
+  .memo-float{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;
+    max-height:72dvh;z-index:40}
+  .memo-float.collapsed{display:none}
+  .memo-window{border-radius:var(--radius-lg) var(--radius-lg) 0 0;
+    max-height:72dvh;overflow-y:auto;overscroll-behavior:contain;
+    padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+}
+@media (min-width:1100px){
+  .wrap.round-wrap,.wrap.free-view{max-width:1320px;padding:28px 24px 90px}
+  body.player-open .wrap{padding-left:24px}
+  body.player-open .sheet{margin-left:auto;margin-right:auto}
+  .ep-grid{gap:40px}
+  body[data-round="listen"] .ep-grid,body[data-round="speak"] .ep-grid,
+  body[data-round="shadow"] .ep-grid,body[data-round="check"] .ep-grid{
+    grid-template-columns:360px minmax(0,1fr)}
+  body[data-round="listen"] .ep-grid>main,body[data-round="speak"] .ep-grid>main,
+  body[data-round="shadow"] .ep-grid>main,body[data-round="check"] .ep-grid>main{
+    grid-column:2}
+  body[data-round="start"] .wrap,body[data-round="result"] .wrap{max-width:1320px}
+  body[data-round="start"] .ep-grid,body[data-round="result"] .ep-grid{
+    grid-template-columns:minmax(0,1fr) 340px}
+  .rail{position:static;max-height:none;overflow:visible;padding-right:0}
+  .playerbar{left:calc(max(24px,(100vw - 1320px)/2 + 24px));right:auto;
+    top:76px;bottom:auto;width:360px;padding:0}
+  .playerbar-in{width:360px;max-width:360px}
+  .memo-float{left:calc(max(24px,(100vw - 1320px)/2 + 24px));right:auto;
+    top:320px;width:360px;max-width:360px;z-index:40}
+  .memo-float.collapsed{width:360px}
+  .memo-float.collapsed .memo-window{display:block}
+  .memo-min{display:none}
+  .memo-scrim{display:none}
+  .pb-memo-btn{display:none}
+  .free-view{display:grid;grid-template-columns:360px minmax(0,1fr);gap:40px;
+    align-items:start}
+  .free-view>*{grid-column:2;min-width:0}
+}
+@media (min-width:720px) and (max-width:1099px){
+  .ep-grid{grid-template-columns:minmax(0,1fr);gap:24px}
+  .rail{position:static}
+}
+@media (max-width:719px){
+  .round-note{display:none}
+  .round-step-label .round-step-name,.round-step-bonus{display:none}
+  .round-step.current .round-step-label .round-step-name{display:inline}
+  .play-card{flex-direction:column;align-items:stretch;gap:14px;padding:18px}
+  .play-card-btn{width:100%}
+  .listen-for{grid-template-columns:1fr}
+  .self-rate-seg{flex-direction:column;align-items:stretch}
+  .self-rate-seg>button{min-height:44px}
+}
+@media (min-width:1100px){
+  body.extra-open .ep-grid{grid-template-columns:360px minmax(0,1fr)}
+  body.extra-open .ep-grid>main{grid-column:2}
+  body.extra-open .rail{display:none}
+}
+/* issue #23 修正：左栏不压进度条/横条；Memo 编辑默认收起 */
+.memo-edit-form[hidden]{display:none!important}
+.memo-item-actions{opacity:1!important}
+@media (min-width:1100px){
+  body[data-round="listen"] .wrap.round-wrap,body[data-round="speak"] .wrap.round-wrap,
+  body[data-round="shadow"] .wrap.round-wrap,body[data-round="check"] .wrap.round-wrap,
+  body.extra-open .wrap.round-wrap{padding-left:424px}
+  body[data-round="listen"] .ep-grid,body[data-round="speak"] .ep-grid,
+  body[data-round="shadow"] .ep-grid,body[data-round="check"] .ep-grid,
+  body.extra-open .ep-grid{grid-template-columns:minmax(0,1fr)}
+  body[data-round="listen"] .ep-grid>main,body[data-round="speak"] .ep-grid>main,
+  body[data-round="shadow"] .ep-grid>main,body[data-round="check"] .ep-grid>main,
+  body.extra-open .ep-grid>main{grid-column:1}
+  .jl-controls .pb-memo-btn{display:none}
+  .jl-controls{gap:2px}
+  .jl-controls .jl-capsule{padding:0 10px}
+  .jl-video-toggle{width:auto}
+}
+@media (max-width:1099px){
+  .jl-controls .pb-memo-btn{display:inline-flex}
+}
+.round-note{display:none}
+@media (max-width:719px){
+  .round-step-label{font-size:12px}
+  .round-step-check{display:none}
+  .round-back{width:36px}
+}
