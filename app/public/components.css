@@ -243,7 +243,7 @@ a.jl-card[aria-disabled="true"],button.jl-card:disabled{opacity:.4;cursor:defaul
 .jl-player--mini{width:auto;border-radius:var(--radius-pill);
   background:var(--nav-glass);backdrop-filter:saturate(180%) blur(20px);
   -webkit-backdrop-filter:saturate(180%) blur(20px)}
-.jl-track{position:relative;height:54px}
+.jl-track{position:relative;height:58px}
 .jl-track::before{content:"";position:absolute;left:0;right:0;top:17px;height:6px;
   border-radius:var(--radius-pill);background:var(--line)}
 .jl-track-ab{position:absolute;top:17px;height:6px;border-radius:var(--radius-pill);
@@ -264,7 +264,7 @@ a.jl-card[aria-disabled="true"],button.jl-card:disabled{opacity:.4;cursor:defaul
   cursor:default;font-variant-numeric:tabular-nums}
 .jl-cp i{display:block;width:2px;height:12px;margin:0 auto;background:var(--line-strong);
   border-radius:1px;transform:translateX(-1px)}
-.jl-cp b{position:absolute;top:17px;left:0;transform:translateX(-50%);
+.jl-cp b{position:absolute;top:23px;left:0;transform:translateX(-50%);
   font-size:10.5px;font-weight:700;line-height:1;color:var(--ink-muted)}
 .jl-cp--done i{background:var(--good)}
 .jl-cp--done b{color:var(--good-ink)}

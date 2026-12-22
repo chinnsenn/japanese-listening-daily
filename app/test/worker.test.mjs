@@ -1895,7 +1895,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit/); // 回车即存、无大按钮
-  assert.match(html, /app.js\?v=62/);
+  assert.match(html, /app.js\?v=63/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -2304,8 +2304,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=62/);
-  assert.match(html, /styles\.css\?v=62/);
+  assert.match(html, /app\.js\?v=63/);
+  assert.match(html, /styles\.css\?v=63/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2571,8 +2571,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=62/);
-  assert.match(html, /styles\.css\?v=62/);
+  assert.match(html, /app\.js\?v=63/);
+  assert.match(html, /styles\.css\?v=63/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2777,8 +2777,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=62/);
-  assert.match(html, /styles\.css\?v=62/);
+  assert.match(html, /app\.js\?v=63/);
+  assert.match(html, /styles\.css\?v=63/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -3250,7 +3250,7 @@ test("static: issue #10 UI wiring (hold-to-talk, beep, markers, practice modes)"
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=62/);
+  assert.match(html, /app\.js\?v=63/);
   // hold-to-talk: pointer hold, <0.5s discarded, aria-pressed, live region
   assert.match(js, /function bindHoldToTalk/);
   assert.match(js, /heldMs < 500/);
@@ -3346,7 +3346,7 @@ test("static: issue #23 layout (docked memo, no rail in practice, labelled progr
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   const comp = readFileSync(new URL("../public/components.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=62/);
+  assert.match(html, /app\.js\?v=63/);
   assert.match(html, /id="memo-scrim"/);
   assert.match(html, /メモを書いている間、止まっています。Enterで続きます。/);
   // 进度条 5 段带文字 + aria-disabled toast

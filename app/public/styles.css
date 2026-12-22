@@ -332,7 +332,7 @@ table.calendar td button.cell{padding:0;text-align:left;width:100%;height:100%;w
 .jl-rate{width:58px;padding:0}
 .note{max-width:1024px;margin:0 auto;padding:0 22px 320px;color:var(--ink-muted);font-size:13.5px}
 /* 完成轻通知（016）：jl-toast 视觉在 components.css，这里只保留顶部位置 */
-.jl-toast{top:70px;bottom:auto;transform:translate(-50%,-14px)}
+.jl-toast{top:122px;bottom:auto;transform:translate(-50%,-14px)}
 .jl-toast.on{transform:translate(-50%,0)}
 .jl-toast:not(:has(#toast-action:not([hidden]))){padding-right:24px}
 /* action toast（016）：撤销按钮 + 残り時間バー */
@@ -482,7 +482,7 @@ details.study summary{cursor:pointer;font-weight:700;font-size:18px}
   .word-entry dt{float:none;width:auto;margin-top:7px}
   .word-entry dd{margin:0 0 3px}
   .empty-state .actions .jl-btn{flex:1}
-  .jl-toast{white-space:normal;text-align:center;top:62px}
+  .jl-toast{white-space:normal;text-align:center;top:112px}
   .skel-title{height:32px}
 }
 @media (max-width:380px){
@@ -1415,4 +1415,11 @@ body[data-round="result"] .rail-result{display:block}
   .round-step-label{font-size:12px}
   .round-step-check{display:none}
   .round-back{width:36px}
+}
+
+/* #23 验收修复：手机当前段占更宽，名字不截断 */
+@media (max-width:640px){
+  .round-step{flex:.75}
+  .round-step.current{flex:2.6}
+  .round-step.current .round-step-label{white-space:normal;overflow:visible;text-overflow:clip}
 }
