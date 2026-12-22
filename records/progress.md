@@ -8,3 +8,4 @@
 | 2026-12-20 | 4 | Bite Size Japanese 仕事と人生 Japanese Listening Practice N3・N2レベル【中級】Ep.681 | 0:14–2:26 | 提前备好，未开始 |
 | 2026-12-21 | 5 | あかね的日本語教室 【日本語の聴解】箱根と小田原の旅日記 | 5:05–6:54 | 未开始 |
 | 2026-12-22 | 6 | Miku Real Japanese 3 Life-Changing Lessons from Okinawan Wisdom | 1:25–3:05 | 未开始 |
+| 2026-12-23 | 7 | Speak Japanese Naturally PODCAST ここ数年のベストバイ | 7:32–9:49 | 未开始 |
