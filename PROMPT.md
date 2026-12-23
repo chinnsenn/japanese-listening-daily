@@ -21,4 +21,5 @@
     - 出现 ≥ 2 次的漏词（`missedWords` 里 `count` ≥ 2）或同类错题（`aiErrors.byType` 里 ≥ 2 的类型），放进至少一张焦点卡或一个句型问题（`frameQuestions`）；焦点卡仍只指结构信号、不剧透（第 4 条），漏词本身不要写成答案提示。
     - 在 `whyText` 里用一句话写明这次调整的依据（引用均值/漏词/错题类型即可，不贴接口全文）。
     - 接口调用失败时不要编造数据：按原规则选材，并在通知里如实说明这次没拿到表现数据。
+    - 静かモード（issue #25）：摘要每期有 `outputMode`/`typedChunkAvgSec`/`dictationSelf`，汇总有 `voiceDays`/`typedDays`（只有模式与计数、没有打字/听写文字）。最近 7 天 `typedDays` ≥ 4 时，在 `whyText` 里提醒找一天出声练习，跟读句选短的；某期 `dictationSelf.miss` ≥ 1 时，该句型放进下一期焦点卡；`typedChunkAvgSec` ≥ 40 时，合図提示改更短的问法。
 13. 练习记录只保留一套（issue #9）：进度、没听懂的词和分数以应用的「記録」页（D1）为准。不要往仓库的 `records/`（`progress.md`、`missed-words.md`，已停用）写任何进度或漏词，也不要在 `episodes/` 存档里写练习记录一节。仓库只维护去重用的 `data/episodes.json` 和每期存档 `episodes/`。

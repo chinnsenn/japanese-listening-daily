@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS progress (
   retell_skipped INTEGER NOT NULL DEFAULT 0,
   chunk_retells_json TEXT NOT NULL DEFAULT '[]',
   extra_progress_json TEXT NOT NULL DEFAULT '[]',
+  retell_mode TEXT NOT NULL DEFAULT 'voice'
+    CHECK (retell_mode IN ('voice','type')),
+  dictations_json TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (episode_id, user_email)
 );
@@ -97,6 +100,8 @@ CREATE TABLE IF NOT EXISTS ai_corrections (
   error_original TEXT NOT NULL DEFAULT '',
   corrected_text TEXT NOT NULL DEFAULT '',
   explanation TEXT NOT NULL DEFAULT '',
+  input_mode TEXT NOT NULL DEFAULT 'voice'
+    CHECK (input_mode IN ('voice','type')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_corrections_user ON ai_corrections(user_email, created_at);
@@ -109,6 +114,8 @@ CREATE TABLE IF NOT EXISTS free_sessions (
   user_email TEXT NOT NULL DEFAULT '',
   mode TEXT NOT NULL CHECK (mode IN ('listen', 'retell', 'shadow')),
   duration_sec INTEGER NOT NULL DEFAULT 0,
+  input_mode TEXT NOT NULL DEFAULT 'voice'
+    CHECK (input_mode IN ('voice','type')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_free_sessions_user

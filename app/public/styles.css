@@ -1423,3 +1423,38 @@ body[data-round="result"] .rail-result{display:block}
   .round-step.current{flex:2.6}
   .round-step.current .round-step-label{white-space:normal;overflow:visible;text-overflow:clip}
 }
+
+/* 静かモード（issue #25）：色は tokens だけ */
+.quiet-hidden{display:none!important}
+.quiet-chip{flex:none}
+.quiet-tag{display:none;flex:none;cursor:pointer;border:none;font:inherit}
+.quiet-tag.on{background:var(--accent);color:var(--on-accent)}
+@media (max-width:719px){
+  .quiet-chip{display:none}
+  .quiet-tag{display:inline-flex}
+  body.typing-quiet .playerbar{display:none}
+  body.typing-quiet .chunk-card{margin-bottom:var(--keyboard-covered,0px)}
+}
+.quiet-card{margin:18px 0;padding:18px}
+.quiet-seg{margin:10px 0 4px}
+.quiet-list{margin:12px 0;padding-left:1.2em;line-height:1.7}
+.quiet-note{margin:12px 0;padding:12px 14px;border-radius:var(--radius-sm);
+  background:var(--bg-2);color:var(--ink-muted);line-height:1.6}
+.chunk-typed{margin:14px 0}
+.chunk-typed-input{font-size:18px}
+@media (max-width:719px){.chunk-typed-input{font-size:16px}}
+.typed-retell{margin:14px 0}
+.typed-ok{color:var(--good-ink);font-weight:700}
+.dictation-item{margin:16px 0;padding-top:14px;border-top:1px solid var(--line)}
+.dictation-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}
+.dictation-target{font-size:18px;line-height:1.8}
+.dict-miss{color:var(--kicker);text-decoration:underline wavy var(--kicker);
+  text-underline-offset:4px}
+.dictation-self{margin-top:10px}
+.output-detail{margin:18px 0}
+.output-detail-list{margin:8px 0;padding-left:1.2em;line-height:1.8}
+.voice-again{margin:18px 0;padding:18px}
+.jl-chart .jl-chart-dot--type{fill:var(--bg);stroke:var(--output);stroke-width:2}
+.jl-chart .jl-chart-dot--mixed{fill:var(--bg);stroke:var(--output);stroke-width:2;
+  stroke-dasharray:3 2}
+.hold-talk[hidden],.chunk-typed[hidden],.dictation-box[hidden]{display:none!important}

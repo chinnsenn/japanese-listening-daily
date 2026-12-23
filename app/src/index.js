@@ -358,6 +358,11 @@ function sanitizeChunkRetells(body) {
       durationSec: Math.max(0, Math.min(180, Math.round(Number(c?.durationSec) || 0))),
       transcript: String(c?.transcript || "").slice(0, 400),
       ...(c?.skipped ? { skipped: true } : {}),
+      // Quiet mode (issue #25): typed chunk sentences carry mode/typingSec.
+      // Old entries have neither and read as voice.
+      ...(c?.mode === "type" ? { mode: "type",
+        typingSec: Math.max(0, Math.min(600,
+          Math.round(Number(c?.typingSec) || 0))) } : {}),
       at: String(c?.at || "").slice(0, 40),
     });
     if (out.length >= 4) break;
@@ -427,6 +432,45 @@ function sanitizeExtraProgress(body) {
   return out.sort((a, b) => a.i - b.i);
 }
 
+// Dictations (issue #25): at most 3, whitelist only. The typed text is
+// the learner's own production: own progress only, never public/stats.
+function sanitizeDictations(body) {
+  if (!Array.isArray(body)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const d of body.slice(0, 6)) {
+    const i = Number(d?.i);
+    if (!Number.isInteger(i) || i < 0 || i > 2 || seen.has(i)) continue;
+    if (!["ok", "partly", "miss"].includes(d?.self)) continue;
+    seen.add(i);
+    out.push({ i, text: String(d?.text || "").slice(0, 200),
+      self: d.self, at: String(d?.at || "").slice(0, 40) });
+    if (out.length >= 3) break;
+  }
+  return out.sort((a, b) => a.i - b.i);
+}
+function sanitizeInputMode(value) {
+  return value === "type" ? "type" : "voice";
+}
+// その日の出し方（issue #25）。public/app.js の dayOutputMode と同じ判定。
+function dayOutputMode(progress) {
+  if (!progress) return null;
+  let voice = false, type = false;
+  for (const c of Array.isArray(progress.chunkRetells) ? progress.chunkRetells : []) {
+    if (!c || c.skipped) continue;
+    if (c.mode === "type") type = true; else voice = true;
+  }
+  if (progress.retellDone || progress.retellTranscript) {
+    if (progress.retellMode === "type") type = true; else voice = true;
+  }
+  if (Array.isArray(progress.dictations) && progress.dictations.length)
+    type = true;
+  if (voice && type) return "mixed";
+  if (type) return "type";
+  if (voice) return "voice";
+  return null;
+}
+
 function episodeDetail(row, email = "", env = {}) {
   const detail = {
     ...episodeSummary(row),
@@ -481,6 +525,9 @@ function progressView(row) {
     retellTranscript: row.retell_transcript || "",
     retellDone: Boolean(row.retell_done),
     retellSkipped: Boolean(row.retell_skipped),
+    retellMode: sanitizeInputMode(row.retell_mode),
+    // Dictation text: own progress only, like chunkRetells.
+    dictations: sanitizeDictations(parseJsonField(row.dictations_json, [])),
     // Chunk retell transcripts: own progress only, never public/stats.
     chunkRetells: sanitizeChunkRetells(parseJsonField(row.chunk_retells_json, [])),
     // Extra-segment practice: own progress only, like chunkRetells.
@@ -560,6 +607,7 @@ function freeSessionView(row) {
   return {
     id: row.id, date: row.date, issueNo: row.issue_no ?? null,
     mode: row.mode, durationSec: row.duration_sec,
+    inputMode: sanitizeInputMode(row.input_mode),
     createdAt: row.created_at,
   };
 }
@@ -723,14 +771,21 @@ function pickAiModel(env, requested) {
   }
   return { model };
 }
-function buildAiCheckMessages({ kind, text, task, frameText, episode }) {
+function buildAiCheckMessages({ kind, text, task, frameText, episode, inputMode }) {
   const frames = parseJsonField(episode?.expressions_json, [])
     .map((e) => `・${e.text}`).join("\n");
-  const kindNote = kind === "answer"
-    ? "これは、質問に声で答えた文の音声認識の文字起こしです（課題がその質問です）。同音の漢字の違いや句読点のなさは、間違いに数えないでください。まず、質問に答えているか、このフレームを使っているかを判断してください。答えになっていない、またはフレームを使っていないときは、meaning の間違いとして指摘し、usedFrame を false にしてください。"
-    : kind === "retell"
-      ? "これは音声認識の文字起こしです。同音の漢字の違いや句読点のなさは、間違いに数えないでください。文法と意味だけ見てください。"
-      : "これは学生が自分で書いた文です。";
+  // Quiet mode (issue #25): typed retell/answer gets its own note.
+  // Voice wording below is unchanged, character for character.
+  const typedNote = "これは、学生が聞いた直後に打った文です。IMEの変換違い（同音の漢字の違い）やひらがなだけの書き方、句読点のなさは、間違いに数えないでください。文法と意味だけ見てください。";
+  const kindNote = inputMode === "type" && kind === "answer"
+    ? typedNote + "まず、質問に答えているか、このフレームを使っているかを判断してください。答えになっていない、またはフレームを使っていないときは、meaning の間違いとして指摘し、usedFrame を false にしてください。"
+    : inputMode === "type" && kind === "retell"
+      ? typedNote
+      : kind === "answer"
+        ? "これは、質問に声で答えた文の音声認識の文字起こしです（課題がその質問です）。同音の漢字の違いや句読点のなさは、間違いに数えないでください。まず、質問に答えているか、このフレームを使っているかを判断してください。答えになっていない、またはフレームを使っていないときは、meaning の間違いとして指摘し、usedFrame を false にしてください。"
+        : kind === "retell"
+          ? "これは音声認識の文字起こしです。同音の漢字の違いや句読点のなさは、間違いに数えないでください。文法と意味だけ見てください。"
+          : "これは学生が自分で書いた文です。";
   const system = `あなたは精通中文的日语母语老师，正在批改一位中国学习者自己产出的日语句子。他已通过 JLPT N2，听力和口语较弱，在东京便利店打工、找 Android 工程师工作。
 批改约定：
 ・只纠错，不重写他的风格：改好的句子尽量保留他原来的词和说法，只改错的地方。
@@ -785,6 +840,7 @@ function correctionView(row) {
     type: row.error_type, errorOriginal: row.error_original || "",
     correctedText: row.corrected_text || "",
     explanation: row.explanation || "", createdAt: row.created_at,
+    inputMode: sanitizeInputMode(row.input_mode),
   };
 }
 async function correctionsSummary(env, email, limit = 50) {
@@ -827,7 +883,21 @@ async function learnerSummary(env, days) {
             p.retell_skipped AS retell_skipped,
             p.shadowing_json AS shadowing_json,
             p.chunk_retells_json AS chunk_retells_json,
-            p.answers_json AS answers_json
+            p.answers_json AS answers_json,
+            p.retell_mode AS retell_mode,
+            CASE WHEN p.retell_transcript <> '' THEN 1 ELSE 0 END
+              AS has_retell_text,
+            (SELECT AVG(json_extract(value, '$.typingSec'))
+               FROM json_each(p.chunk_retells_json)
+              WHERE json_extract(value, '$.mode') = 'type'
+                AND json_extract(value, '$.skipped') IS NULL)
+              AS typed_avg_sec,
+            (SELECT COUNT(*) FROM json_each(p.dictations_json)
+              WHERE json_extract(value, '$.self') = 'ok') AS dict_ok,
+            (SELECT COUNT(*) FROM json_each(p.dictations_json)
+              WHERE json_extract(value, '$.self') = 'partly') AS dict_partly,
+            (SELECT COUNT(*) FROM json_each(p.dictations_json)
+              WHERE json_extract(value, '$.self') = 'miss') AS dict_miss
      FROM episodes e
      LEFT JOIN progress p ON p.episode_id = e.id AND p.user_email = ?
      WHERE e.date >= ? AND e.date <= ? ORDER BY e.date ASC`,
@@ -870,6 +940,21 @@ async function learnerSummary(env, days) {
         aiErrorCount: ai && ai.other > 0 ? ai.other : null,
       }),
       completed: deriveStatus(progressForStatus(r)) === "done",
+      // Quiet mode (issue #25): aggregates only, never typed text.
+      outputMode: dayOutputMode({
+        chunkRetells: sanitizeChunkRetells(
+          parseJsonField(r.chunk_retells_json, [])),
+        retellDone: Boolean(r.retell_done),
+        retellTranscript: r.has_retell_text ? "x" : "",
+        retellMode: sanitizeInputMode(r.retell_mode),
+        dictations: ((r.dict_ok || 0) + (r.dict_partly || 0) +
+          (r.dict_miss || 0)) ? [{}] : [],
+      }),
+      typedChunkAvgSec: r.typed_avg_sec === null ||
+          r.typed_avg_sec === undefined
+        ? null : Math.round(r.typed_avg_sec),
+      dictationSelf: { ok: r.dict_ok || 0, partly: r.dict_partly || 0,
+        miss: r.dict_miss || 0 },
     };
   });
   const average = (values) => {
@@ -908,6 +993,9 @@ async function learnerSummary(env, days) {
     listenScoreAvg: average(episodes.map((e) => e.listenScore)),
     outputScoreAvg: average(episodes.map((e) => e.outputScore)),
     completedCount: episodes.filter((e) => e.completed).length,
+    voiceDays: episodes.filter((e) => e.outputMode === "voice").length,
+    typedDays: episodes.filter((e) =>
+      e.outputMode === "type" || e.outputMode === "mixed").length,
     episodes,
     missedWords: missed.map((r) => ({
       word: r.word, count: r.n, lastDate: r.last_date })),
@@ -1108,6 +1196,11 @@ async function handleApi(request, env, url) {
               e.retell_checkpoints_json AS retell_checkpoints_json,
               p.score AS score, p.first_listen_pct AS first_listen_pct,
               p.retell_score AS retell_score,
+              p.retell_done AS retell_done,
+              CASE WHEN p.retell_transcript <> '' THEN 1 ELSE 0 END
+                AS has_retell_text,
+              p.retell_mode AS retell_mode,
+              p.dictations_json AS dictations_json,
               p.chunk_retells_json AS chunk_retells_json,
               p.shadowing_json AS shadowing_json
        FROM progress p JOIN episodes e ON e.id = p.episode_id
@@ -1168,7 +1261,20 @@ async function handleApi(request, env, url) {
         aiErrorCount: ai && ai.other > 0 ? ai.other : null,
       });
       if (output !== null)
-        outputScores.push({ date: r.date, issueNo: r.issue_no, score: output });
+        outputScores.push({ date: r.date, issueNo: r.issue_no, score: output,
+          // Quiet mode (issue #25): how the day was produced. Mode only,
+          // never the typed text itself.
+          mode: dayOutputMode({
+            chunkRetells: sanitizeChunkRetells(
+              parseJsonField(r.chunk_retells_json, [])),
+            retellDone: Boolean(r.retell_done),
+            retellTranscript: r.has_retell_text ? "x" : "",
+            retellMode: sanitizeInputMode(r.retell_mode),
+            dictations: sanitizeDictations(
+              parseJsonField(r.dictations_json, [])),
+          }),
+          answerErrors: ai ? ai.answer : 0,
+          aiErrors: ai ? ai.other : 0 });
     }
     const { results: eps } = await env.DB.prepare(
       "SELECT date, issue_no, title FROM episodes ORDER BY date ASC").all();
@@ -1231,10 +1337,11 @@ async function handleApi(request, env, url) {
     if (!row) return error("この日は、まだ練習がありません。", 404);
     const durationSec = Math.max(0, Math.min(3600,
       Math.round(Number(body.durationSec) || 0)));
+    const inputMode = sanitizeInputMode(body.inputMode);
     const result = await env.DB.prepare(
-      `INSERT INTO free_sessions (episode_id, user_email, mode, duration_sec)
-       VALUES (?, ?, ?, ?)`,
-    ).bind(row.id, email, body.mode, durationSec).run();
+      `INSERT INTO free_sessions (episode_id, user_email, mode, duration_sec, input_mode)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(row.id, email, body.mode, durationSec, inputMode).run();
     const saved = await env.DB.prepare(
       `SELECT f.*, e.date AS date, e.issue_no AS issue_no
        FROM free_sessions f JOIN episodes e ON e.id = f.episode_id
@@ -1245,7 +1352,7 @@ async function handleApi(request, env, url) {
       session: saved ? freeSessionView(saved)
         : { id: result.meta?.last_row_id ?? null, date: freeMatch[1],
             issueNo: row.issue_no, mode: body.mode, durationSec,
-            createdAt: null },
+            inputMode, createdAt: null },
       freeWeekly: weekly,
       freeThisWeek: weekly[weekly.length - 1].count }, 201);
   }
@@ -1327,6 +1434,14 @@ async function handleApi(request, env, url) {
     const extraProgress = body.extraProgress === undefined
       ? sanitizeExtraProgress(parseJsonField(existing?.extra_progress_json, []))
       : sanitizeExtraProgress(body.extraProgress);
+    // Quiet mode (issue #25): omitted keeps the stored value, like
+    // chunkRetells above.
+    const retellMode = body.retellMode === undefined
+      ? sanitizeInputMode(existing?.retell_mode)
+      : sanitizeInputMode(body.retellMode);
+    const dictations = body.dictations === undefined
+      ? sanitizeDictations(parseJsonField(existing?.dictations_json, []))
+      : sanitizeDictations(body.dictations);
     const gatedStatus = deriveStatus({
       status: existing?.status, blindDone, score, firstListenPct,
       retellScore, retellDone: Boolean(retellDone),
@@ -1337,8 +1452,9 @@ async function handleApi(request, env, url) {
       `INSERT INTO progress (episode_id, user_email, answers_json, score, blind_done,
          shadowing_json, missed_words_text, status, notes, first_listen_pct,
          retell_score, retell_transcript, retell_done, retell_skipped,
-         chunk_retells_json, extra_progress_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         chunk_retells_json, extra_progress_json, retell_mode,
+         dictations_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(episode_id, user_email) DO UPDATE SET
          answers_json=excluded.answers_json, score=excluded.score,
          blind_done=excluded.blind_done, shadowing_json=excluded.shadowing_json,
@@ -1350,6 +1466,8 @@ async function handleApi(request, env, url) {
          retell_skipped=excluded.retell_skipped,
          chunk_retells_json=excluded.chunk_retells_json,
          extra_progress_json=excluded.extra_progress_json,
+         retell_mode=excluded.retell_mode,
+         dictations_json=excluded.dictations_json,
          updated_at=datetime('now')`,
     ).bind(
       row.id,
@@ -1368,6 +1486,8 @@ async function handleApi(request, env, url) {
       retellSkipped,
       JSON.stringify(chunkRetells),
       JSON.stringify(extraProgress),
+      retellMode,
+      JSON.stringify(dictations),
     ).run();
     return json({ ok: true });
   }
@@ -1796,8 +1916,9 @@ async function handleApi(request, env, url) {
     if (!row) return error("この日は、まだ練習がありません。", 404);
     const picked = pickAiModel(env, body.model);
     if (picked.error) return error(picked.error);
+    const inputMode = sanitizeInputMode(body.inputMode);
     const messages = buildAiCheckMessages({
-      kind, text,
+      kind, text, inputMode,
       task: String(body.task || "").slice(0, 500),
       frameText: String(body.frameText || "").slice(0, 300),
       episode: row,
@@ -1832,10 +1953,10 @@ async function handleApi(request, env, url) {
     for (const e of result.errors) {
       await env.DB.prepare(
         `INSERT INTO ai_corrections (episode_id, user_email, kind, original_text,
-           error_type, error_original, corrected_text, explanation)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           error_type, error_original, corrected_text, explanation, input_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(row.id, email, kind, text, e.type, e.original,
-        result.corrected || e.corrected, e.explanation).run();
+        result.corrected || e.corrected, e.explanation, inputMode).run();
     }
     return json({ ok: true, ...result, saved: result.errors.length });
   }
