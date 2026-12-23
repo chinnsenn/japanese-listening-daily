@@ -9,3 +9,4 @@
 | 2026-12-21 | 5 | あかね的日本語教室 【日本語の聴解】箱根と小田原の旅日記 | 5:05–6:54 | 未开始 |
 | 2026-12-22 | 6 | Miku Real Japanese 3 Life-Changing Lessons from Okinawan Wisdom | 1:25–3:05 | 未开始 |
 | 2026-12-23 | 7 | Speak Japanese Naturally PODCAST ここ数年のベストバイ | 7:32–9:49 | 未开始 |
+| 2026-12-24 | 8 | Sayuri Saying 342. Do You Like Exercise? 運動好き？嫌い？ | 8:21–10:36 | 未开始 |
