@@ -104,7 +104,22 @@ function makeDb() {
                 retell_skipped: p?.retell_skipped ?? null,
                 shadowing_json: p?.shadowing_json ?? null,
                 chunk_retells_json: p?.chunk_retells_json ?? null,
-                answers_json: p?.answers_json ?? null };
+                answers_json: p?.answers_json ?? null,
+                retell_mode: p?.retell_mode ?? null,
+                has_retell_text: p?.retell_transcript ? 1 : 0,
+                typed_avg_sec: (() => {
+                  const typed = JSON.parse(p?.chunk_retells_json || "[]")
+                    .filter((c) => c.mode === "type" && !c.skipped);
+                  return typed.length
+                    ? typed.reduce((a, c) => a + (Number(c.typingSec) || 0), 0) / typed.length
+                    : null;
+                })(),
+                dict_ok: JSON.parse(p?.dictations_json || "[]")
+                  .filter((d) => d.self === "ok").length,
+                dict_partly: JSON.parse(p?.dictations_json || "[]")
+                  .filter((d) => d.self === "partly").length,
+                dict_miss: JSON.parse(p?.dictations_json || "[]")
+                  .filter((d) => d.self === "miss").length };
             }) };
         }
         if (s.includes("GROUP BY u.heard_text")) {
@@ -193,7 +208,7 @@ function makeDb() {
         if (s.includes("date(datetime(p.updated_at")) {
           const jst = (ts) => {
             const d = new Date(String(ts).replace(" ", "T") + "Z");
-            return Number.isNaN(d) ? null
+            return Number.isNaN(d.getTime()) ? null
               : new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10);
           };
           const days = new Set([...progress.values()]
@@ -216,7 +231,11 @@ function makeDb() {
                 first_listen_pct: p.first_listen_pct ?? null,
                 retell_score: p.retell_score ?? null,
                 chunk_retells_json: p.chunk_retells_json || "[]",
-                shadowing_json: p.shadowing_json || "[]" }; })
+                shadowing_json: p.shadowing_json || "[]",
+                retell_done: p.retell_done || 0,
+                has_retell_text: p.retell_transcript ? 1 : 0,
+                retell_mode: p.retell_mode || "voice",
+                dictations_json: p.dictations_json || "[]" }; })
             .sort((a, b) => a.date.localeCompare(b.date)) };
         }
         if (s.includes("p.retell_score IS NOT NULL")) {
@@ -321,7 +340,8 @@ function makeDb() {
           const [episode_id, user_email, answers_json, score, blind_done, shadowing_json,
             missed_words_text, status, notes, first_listen_pct,
             retell_score, retell_transcript, retell_done, retell_skipped,
-            chunk_retells_json, extra_progress_json] = args;
+            chunk_retells_json, extra_progress_json,
+            retell_mode, dictations_json] = args;
           progress.set(`${episode_id}:${user_email}`, { episode_id, user_email,
             answers_json, score, blind_done, shadowing_json, missed_words_text,
             status, notes, first_listen_pct: first_listen_pct ?? null,
@@ -330,6 +350,8 @@ function makeDb() {
             retell_done: retell_done || 0, retell_skipped: retell_skipped || 0,
             chunk_retells_json: chunk_retells_json || "[]",
             extra_progress_json: extra_progress_json || "[]",
+            retell_mode: retell_mode || "voice",
+            dictations_json: dictations_json || "[]",
             updated_at: "now" });
           return { meta: {} };
         }
@@ -399,16 +421,16 @@ function makeDb() {
         }
         if (s.startsWith("INSERT INTO ai_corrections")) {
           const [episode_id, user_email, kind, original_text, error_type,
-            error_original, corrected_text, explanation] = args;
+            error_original, corrected_text, explanation, input_mode] = args;
           corrections.push({ id: nextCorrectionId++, episode_id, user_email, kind,
             original_text, error_type, error_original, corrected_text,
-            explanation, created_at: "now" });
+            explanation, input_mode: input_mode || "voice", created_at: "now" });
           return { meta: {} };
         }
         if (s.startsWith("INSERT INTO free_sessions")) {
-          const [episode_id, user_email, mode, duration_sec] = args;
+          const [episode_id, user_email, mode, duration_sec, input_mode] = args;
           const row = { id: nextFreeId++, episode_id, user_email, mode,
-            duration_sec,
+            duration_sec, input_mode: input_mode || "voice",
             created_at: new Date().toISOString().slice(0, 19).replace("T", " ") };
           freeSessions.push(row);
           return { meta: { last_row_id: row.id } };
@@ -1553,7 +1575,11 @@ test("pure: buildCheckRequest trims, caps, rejects empty/bad kind", () => {
   const req = buildCheckRequest({ date: "2026-12-17", kind: "review",
     text: "  文です  ", task: "t", frameText: "f", model: "m" });
   assert.deepEqual(req, { date: "2026-12-17", kind: "review", text: "文です",
-    task: "t", frameText: "f", model: "m" });
+    task: "t", frameText: "f", model: "m", inputMode: "voice" });
+  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "retell",
+    text: "書きました。", inputMode: "type" }).inputMode, "type");
+  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "retell",
+    text: "書きました。", inputMode: "bogus" }).inputMode, "voice");
   assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "apply",
     text: "あ".repeat(3000) }).text.length, 2000);
   for (const t of ["particle", "tense", "conjugation", "collocation",
@@ -1895,7 +1921,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit/); // 回车即存、无大按钮
-  assert.match(html, /app.js\?v=63/);
+  assert.match(html, /app.js\?v=64/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -2304,8 +2330,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=63/);
-  assert.match(html, /styles\.css\?v=63/);
+  assert.match(html, /app\.js\?v=64/);
+  assert.match(html, /styles\.css\?v=64/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2571,8 +2597,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=63/);
-  assert.match(html, /styles\.css\?v=63/);
+  assert.match(html, /app\.js\?v=64/);
+  assert.match(html, /styles\.css\?v=64/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2777,8 +2803,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=63/);
-  assert.match(html, /styles\.css\?v=63/);
+  assert.match(html, /app\.js\?v=64/);
+  assert.match(html, /styles\.css\?v=64/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -2996,7 +3022,7 @@ test("stats split scores: listen/output series, dayScores kept, isolated", async
     score: 68 }], JSON.stringify(data));
   // (30*80 + 20*67 + 15*33 + 15*80 + 20*60) / 100 = 66.35 -> 66
   assert.deepEqual(data.outputScores, [{ date: "2026-12-17", issueNo: 1,
-    score: 66 }]);
+    score: 66, mode: "voice", answerErrors: 1, aiErrors: 2 }]);
   // Deprecated dayScores: old formula, all 3 AI errors counted.
   assert.deepEqual(data.dayScores, [{ date: "2026-12-17", issueNo: 1,
     score: Math.round((50 * 80 + 30 * 75 + 20 * 40) / 100) }]);
@@ -3006,7 +3032,7 @@ test("stats split scores: listen/output series, dayScores kept, isolated", async
   data = await res.json();
   assert.deepEqual(data.listenScores, []);
   assert.deepEqual(data.outputScores, [{ date: "2026-12-17", issueNo: 1,
-    score: 33 }]);
+    score: 33, mode: "voice", answerErrors: 0, aiErrors: 0 }]);
   assert.deepEqual(data.dayScores, []);
   // Record card shows the two curves with their labels.
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -3250,7 +3276,7 @@ test("static: issue #10 UI wiring (hold-to-talk, beep, markers, practice modes)"
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=63/);
+  assert.match(html, /app\.js\?v=64/);
   // hold-to-talk: pointer hold, <0.5s discarded, aria-pressed, live region
   assert.match(js, /function bindHoldToTalk/);
   assert.match(js, /heldMs < 500/);
@@ -3346,7 +3372,7 @@ test("static: issue #23 layout (docked memo, no rail in practice, labelled progr
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   const comp = readFileSync(new URL("../public/components.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=63/);
+  assert.match(html, /app\.js\?v=64/);
   assert.match(html, /id="memo-scrim"/);
   assert.match(html, /メモを書いている間、止まっています。Enterで続きます。/);
   // 进度条 5 段带文字 + aria-disabled toast
@@ -3370,4 +3396,259 @@ test("static: issue #23 layout (docked memo, no rail in practice, labelled progr
   assert.match(comp, /\.jl-cp i\{[^}]*width:2px;height:12px/);
   assert.match(comp, /\.jl-cp b\{[^}]*font-size:10\.5px/);
   assert.match(comp, /\.jl-cp--done b\{color:var\(--good-ink\)\}/);
+});
+
+// ---- issue #25: quiet mode (typing instead of speaking) ----
+
+function pureFns() {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  return new Function(`${block}; return { outputModeOf, typedChunkVerdict,
+    imeEnterShouldSubmit, scoreRetellTyped, dictationDiff, dayOutputMode,
+    freeModeLabelFor, deriveStatus, computeOutputScore };`)();
+}
+
+test("pure: quiet mode helpers (issue #25)", () => {
+  const f = pureFns();
+  assert.equal(f.outputModeOf("type", true), "type");
+  assert.equal(f.outputModeOf("voice", true), "voice");
+  assert.equal(f.outputModeOf(null, true), "voice");
+  assert.equal(f.outputModeOf(null, false), "type");
+  assert.equal(f.outputModeOf("bogus", false), "type");
+  assert.equal(f.typedChunkVerdict(""), "skip");
+  assert.equal(f.typedChunkVerdict("　"), "skip");
+  assert.equal(f.typedChunkVerdict("あい"), "short");
+  assert.equal(f.typedChunkVerdict("あいう。"), "short");
+  assert.equal(f.typedChunkVerdict("watashi wa gakusei desu"), "romaji");
+  assert.equal(f.typedChunkVerdict("わたしは学生です"), "ok");
+  assert.equal(f.imeEnterShouldSubmit({ key: "Enter" }), true);
+  assert.equal(f.imeEnterShouldSubmit({ key: "Enter", isComposing: true }), false);
+  assert.equal(f.imeEnterShouldSubmit({ key: "Enter", keyCode: 229 }), false);
+  assert.equal(f.imeEnterShouldSubmit({ key: "Enter", composing: true }), false);
+  assert.equal(f.imeEnterShouldSubmit({ key: "a" }), false);
+  // scoreRetellTyped: frames 50 + chars 50, no frames -> 25 cover part.
+  const frames = [{ text: "○○のために" }, { text: "〜てしまう" }];
+  assert.equal(f.scoreRetellTyped({ text: "", frames }).score, 0);
+  assert.equal(f.scoreRetellTyped({ text: "あ".repeat(150), frames }).score, 50);
+  assert.equal(f.scoreRetellTyped({
+    text: "仕事のために勉強しました。" + "あ".repeat(140), frames }).score, 75);
+  assert.equal(f.scoreRetellTyped({ text: "あ".repeat(150), frames: [] }).score, 75);
+  assert.equal(f.scoreRetellTyped({ text: "あ".repeat(39), frames }).chars, 39);
+  // dictationDiff ignores spaces and 、。
+  const d = f.dictationDiff("今日は、いい天気です。", "きょうはいい天気です");
+  assert.equal(d.total, 9);
+  assert.ok(d.matched >= 7 && d.pct >= 70);
+  assert.equal(f.dictationDiff("あいう", "あいう").pct, 100);
+  assert.equal(f.dictationDiff("あいう", "").pct, 0);
+  // dayOutputMode
+  assert.equal(f.dayOutputMode(null), null);
+  assert.equal(f.dayOutputMode({}), null);
+  assert.equal(f.dayOutputMode({ chunkRetells: [{ i: 0, skipped: true }] }), null);
+  assert.equal(f.dayOutputMode({ chunkRetells: [{ i: 0, durationSec: 5 }] }), "voice");
+  assert.equal(f.dayOutputMode({ chunkRetells: [
+    { i: 0, mode: "type", transcript: "書きました" }] }), "type");
+  assert.equal(f.dayOutputMode({ chunkRetells: [
+    { i: 0, durationSec: 5 }, { i: 1, mode: "type", transcript: "書きました" }] }),
+    "mixed");
+  assert.equal(f.dayOutputMode({ retellDone: true, retellMode: "type",
+    retellTranscript: "書きました" }), "type");
+  assert.equal(f.dayOutputMode({ dictations: [{ i: 0, self: "ok" }] }), "type");
+  assert.equal(f.freeModeLabelFor("retell", "type"), "聞いて書く");
+  assert.equal(f.freeModeLabelFor("shadow", "type"), "書き取る");
+  assert.equal(f.freeModeLabelFor("retell", "voice"), "言う");
+  // Typed output passes the same completion gate; weights unchanged.
+  assert.equal(f.deriveStatus({ blindDone: 1, chunkRetells: [
+    { i: 0, mode: "type", transcript: "書きました", typingSec: 20 }] }), "done");
+  assert.equal(f.computeOutputScore({ retellScore: 80, chunkScore: 67,
+    shadowScore: 33, aiErrorCount: 2, answerErrorCount: 1 }), 66);
+});
+
+test("quiet mode: typed progress round-trip, isolation, omit keeps (issue #25)", async () => {
+  const e = env();
+  const admin = { authorization: ["Bearer", "test-admin"].join(" ") };
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody, admin), e);
+  const login = async (email) => {
+    const res = await worker.fetch(req("/api/login",
+      { headers: { "cf-access-authenticated-user-email": email } }), e);
+    return res.headers.get("set-cookie").split(";")[0];
+  };
+  const cookieA = await login("a@example.com");
+  const cookieB = await login("b@example.com");
+  let res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT", {
+    status: "in_progress", blindDone: 1, retellDone: true, retellMode: "type",
+    retellTranscript: "全体を書きました。",
+    chunkRetells: [
+      { i: 0, transcript: "合図を書きました", durationSec: 0, mode: "type",
+        typingSec: 9999, at: "2026-12-17T00:00:00Z" },
+      { i: 1, transcript: "x".repeat(500), durationSec: 0, mode: "type",
+        typingSec: 12 },
+      { i: 2, skipped: true },
+    ],
+    dictations: [
+      { i: 0, text: "聞こえた文です", self: "partly", at: "t" },
+      { i: 0, text: "重複です", self: "ok" },
+      { i: 1, text: "y".repeat(300), self: "miss" },
+      { i: 2, text: "不正です", self: "bogus" },
+      { i: 9, text: "範囲外です", self: "miss" },
+    ],
+  }, { cookie: cookieA, "cf-connecting-ip": "203.0.113.25" }), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { cookie: cookieA, "cf-connecting-ip": "203.0.113.25" } }), e);
+  const mine = (await res.json()).progress;
+  assert.equal(mine.retellMode, "type");
+  assert.equal(mine.chunkRetells[0].mode, "type");
+  assert.equal(mine.chunkRetells[0].typingSec, 600);
+  assert.equal(mine.chunkRetells[1].transcript.length, 400);
+  assert.equal(mine.dictations.length, 2);
+  assert.equal(mine.dictations[0].self, "partly");
+  assert.equal(mine.dictations[1].self, "miss");
+  assert.equal(mine.dictations[1].text.length, 200);
+  // Other user and public detail never see typed text.
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { cookie: cookieB, "cf-connecting-ip": "203.0.113.26" } }), e);
+  assert.ok(!(await res.text()).includes("合図を書きました"));
+  res = await worker.fetch(req("/api/episodes/2026-12-17"), e);
+  const pub = await res.text();
+  assert.ok(!pub.includes("合図を書きました") && !pub.includes("聞こえた文です"));
+  // Omitting retellMode/dictations keeps stored values.
+  res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { status: "in_progress", blindDone: 2 }, { cookie: cookieA, "cf-connecting-ip": "203.0.113.25" }), e);
+  assert.equal(res.status, 200);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { cookie: cookieA, "cf-connecting-ip": "203.0.113.25" } }), e);
+  const kept = (await res.json()).progress;
+  assert.equal(kept.retellMode, "type");
+  assert.equal(kept.dictations.length, 2);
+  // Illegal retellMode normalises to voice.
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { status: "in_progress", retellMode: "bogus" }, { cookie: cookieA, "cf-connecting-ip": "203.0.113.25" }), e);
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: { cookie: cookieA, "cf-connecting-ip": "203.0.113.25" } }), e);
+  assert.equal((await res.json()).progress.retellMode, "voice");
+  // Stats mode for A is type/mixed, and carries no typed text.
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
+    { status: "in_progress", retellMode: "type" }, { cookie: cookieA, "cf-connecting-ip": "203.0.113.25" }), e);
+  res = await worker.fetch(req("/api/stats?today=2026-12-20",
+    { headers: { cookie: cookieA, "cf-connecting-ip": "203.0.113.28" } }), e);
+  const statsText = await res.text();
+  assert.ok(!statsText.includes("合図を書きました"));
+  assert.equal(res.status, 200, statsText);
+  const stats = JSON.parse(statsText);
+  assert.ok(stats.outputScores.length >= 1);
+  assert.equal(stats.outputScores[0].mode, "type");
+});
+
+test("quiet mode: AI check inputMode prompt + storage, free session (issue #25)", async () => {
+  const e = env();
+  const admin = { authorization: ["Bearer", "test-admin"].join(" ") };
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody, admin), e);
+  const cookieA = undefined;
+  const authA = { "cf-access-authenticated-user-email": "a@example.com", "cf-connecting-ip": "203.0.113.27" };
+  e.AI_BASE_URL = "https://ai.example.com/v1";
+  e.AI_API_KEY = ["test", "key"].join("-");
+  const realFetch = globalThis.fetch;
+  let sentBody = null;
+  globalThis.fetch = async (url, opts) => {
+    sentBody = JSON.parse(opts.body);
+    return new Response(JSON.stringify({ choices: [{ message: { content:
+      JSON.stringify({ verdict: "ok", errors: [], corrected: "文です。",
+        comment: "大丈夫です。" }) } }] }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    let res = await worker.fetch(jsonReq("/api/ai/check", "POST", {
+      date: "2026-12-17", kind: "answer", inputMode: "type", model: "m1",
+      text: "しごとのためにべんきょうしました",
+      frameText: "○○のために", task: "なぜ勉強していますか。",
+    }, authA), e);
+    assert.equal(res.status, 200);
+    const prompt = sentBody.messages.map((m) => m.content).join("\n");
+    assert.match(prompt, /打った文です/);
+    assert.match(prompt, /質問に答えているか/);
+    // Voice prompt is unchanged.
+    res = await worker.fetch(jsonReq("/api/ai/check", "POST", {
+      date: "2026-12-17", kind: "retell", model: "m1",
+      text: "全体を言いました。",
+    }, authA), e);
+    assert.equal(res.status, 200);
+    const voicePrompt = sentBody.messages.map((m) => m.content).join("\n");
+    assert.match(voicePrompt, /音声認識の文字起こし/);
+    assert.ok(!voicePrompt.includes("打った文です"));
+    // Stored correction carries inputMode; list is owner-only.
+    res = await worker.fetch(jsonReq("/api/ai/check", "POST", {
+      date: "2026-12-17", kind: "retell", inputMode: "type", model: "m1",
+      text: "まちがえた文です",
+    }, authA), e);
+    assert.equal(res.status, 200);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // Free session records inputMode and writes no progress.
+  let res = await worker.fetch(jsonReq("/api/free-sessions/2026-12-17", "POST",
+    { mode: "shadow", durationSec: 120, inputMode: "type" },
+    authA), e);
+  assert.equal(res.status, 201);
+  const free = await res.json();
+  assert.equal(free.session.inputMode, "type");
+  res = await worker.fetch(req("/api/episodes/2026-12-17",
+    { headers: authA }), e);
+  assert.equal((await res.json()).progress, null);
+});
+
+test("quiet mode: learner summary fields, no typed text (issue #25)", async () => {
+  const e = env();
+  const admin = { authorization: ["Bearer", "test-admin"].join(" ") };
+  await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody, admin), e);
+  const cookie = undefined;
+  const authOwner = { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com" };
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT", {
+    status: "in_progress", blindDone: 1, retellDone: true, retellMode: "type",
+    retellTranscript: "秘密の全体です。",
+    chunkRetells: [{ i: 0, transcript: "秘密の合図です", durationSec: 0,
+      mode: "type", typingSec: 30 }],
+    dictations: [{ i: 0, text: "秘密の書き取りです", self: "miss" }],
+  }, authOwner), e);
+  const res = await worker.fetch(
+    req("/api/admin/learner-summary?days=3650", { headers: admin }), e);
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.ok(!text.includes("秘密の合図です"));
+  assert.ok(!text.includes("秘密の書き取りです"));
+  assert.ok(!text.includes("秘密の全体です"));
+  const data = JSON.parse(text);
+  const ep = data.episodes.find((x) => x.date === "2026-12-17");
+  assert.equal(ep.outputMode, "type");
+  assert.equal(ep.typedChunkAvgSec, 30);
+  assert.deepEqual(ep.dictationSelf, { ok: 0, partly: 0, miss: 1 });
+  assert.equal(data.typedDays, 1);
+  assert.equal(data.voiceDays, 0);
+});
+
+test("static: quiet mode UI wiring + migration 015 (issue #25)", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
+  const migration = readFileSync(
+    new URL("../migrations/015-quiet-mode.sql", import.meta.url), "utf8");
+  assert.match(html, /app\.js\?v=64/);
+  assert.match(html, /quiet-chip/);
+  assert.match(html, /aria-pressed="false"/);
+  for (const s of ["今日は、どうやって言いますか。", "書いて言う（静かモード）",
+    "書いたこと", "書けた・続きを聞く", "答え合わせ",
+    "押すまで、元の文は出ません。", "白い点は書いた日です。",
+    "声でもう一度", "jld-output-mode", "isComposing", "visualViewport",
+    "聞いて書く", "書き取る", "この合図だけ声で言う"])
+    assert.ok(js.includes(s), s);
+  // (The pre-existing AI prompt in app.js names those words to forbid them.)
+  for (const s of ["retell_mode", "dictations_json", "input_mode"])
+    assert.ok(schema.includes(s) && migration.includes(s), s);
+  assert.match(migration, /ALTER TABLE progress ADD COLUMN retell_mode/);
+  assert.match(migration, /ALTER TABLE free_sessions ADD COLUMN input_mode/);
+  assert.match(migration, /ALTER TABLE ai_corrections ADD COLUMN input_mode/);
+  // No raw colours in the quiet-mode CSS block.
+  const quietCss = css.split("静かモード（issue #25）")[1] || "";
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(quietCss));
 });

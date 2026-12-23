@@ -24,9 +24,9 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/tokens.css?v=63">
-<link rel="stylesheet" href="/components.css?v=63">
-<link rel="stylesheet" href="/styles.css?v=63">
+<link rel="stylesheet" href="/tokens.css?v=64">
+<link rel="stylesheet" href="/components.css?v=64">
+<link rel="stylesheet" href="/styles.css?v=64">
 </head>
 <body>
 <header class="jl-topnav"><div class="topbar-in">
@@ -38,6 +38,7 @@
   </nav>
   <span class="jl-seg" role="group" aria-label="表示"><button type="button" data-theme-choice="light">ライト</button><button type="button" data-theme-choice="dark">ダーク</button></span>
   <button type="button" class="theme-toggle jl-icon-btn" id="theme-toggle" aria-label="表示を切り替える">◐</button>
+  <button type="button" class="jl-chip quiet-chip" id="quiet-chip" aria-pressed="false">静かモード オフ</button>
   <span class="streak-chip jl-tag jl-tag--lg" id="streak-chip" hidden aria-label="連続日数"></span>
   <button type="button" class="ai-open-btn jl-btn jl-btn--primary" id="ai-open-btn">AIに聞く</button>
   <span class="auth" id="auth-area"></span>
@@ -170,6 +171,6 @@
   </div>
 </div>
 <div class="jl-toast" id="toast" role="status"><span id="toast-text"></span><button type="button" class="jl-toast-action" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=63"></script>
+<script src="/app.js?v=64"></script>
 </body>
 </html>
