@@ -676,6 +676,8 @@ let outputMode = outputModeOf(
     catch { return null; } })(),
   Boolean(navigator.mediaDevices?.getUserMedia &&
     typeof MediaRecorder !== "undefined"));
+let outputModeSaved = outputMode; // 端末に覚えた出し方
+let outputModeTemp = false; // 「声でもう一度」中だけの一時的な出し方
 let chunkCardMode = null; // 開いている合図カードだけの出し方
 let chunkOpenedAt = 0;
 let chunkComposing = false;
@@ -1443,6 +1445,8 @@ function showView(view, arg) {
   currentView = view;
   if (view !== "free") {
     // 自由練習を出たら、progress を書かない状態も終わる。
+    // 「声でもう一度」の一時的な声モードも終わり、覚えた出し方に戻る。
+    if (outputModeTemp) { outputMode = outputModeSaved; outputModeTemp = false; }
     freeMode = false;
     if (freeState?.timer) clearInterval(freeState.timer);
     freeState = null;
@@ -1471,6 +1475,7 @@ function showView(view, arg) {
   else if (view === "review") renderPractice();
   else if (view === "records") renderRecords(arg);
   else if (view === "free") renderFree(arg);
+  if (view !== "free") applyQuietMode();
 }
 
 function defaultProgress() {
@@ -1658,9 +1663,16 @@ function quietCardHtml() {
     <p class="hint">この端末では、次も同じ出し方で始まります。練習の途中でも、上の「静かモード」で変えられます。</p>
   </section>`;
 }
-function setOutputMode(mode) {
+function setOutputMode(mode, opts = {}) {
   outputMode = mode === "type" ? "type" : "voice";
-  try { localStorage.setItem("jld-output-mode", outputMode); } catch {}
+  if (opts.temporary) {
+    // この自由練習の間だけ。端末に覚えた出し方は変えない。
+    outputModeTemp = true;
+  } else {
+    outputModeSaved = outputMode;
+    outputModeTemp = false;
+    try { localStorage.setItem("jld-output-mode", outputMode); } catch {}
+  }
   // 提示音の設定を自分で決めていない間は、モードに合わせる。
   try {
     if (localStorage.getItem("jld-beep") === null) {
@@ -1765,9 +1777,11 @@ function applyQuietMode() {
       : "自分の文（声に出してから書いてください）";
   });
   // 自由練習の名前と案内。
-  document.querySelectorAll("[data-free-mode]").forEach((b) => {
-    b.textContent = freeModeLabelFor(b.dataset.freeMode, outputMode);
-  });
+  // 「声でもう一度」のボタンは常に声の名前のまま。
+  document.querySelectorAll("[data-free-mode]:not([data-voice-again])")
+    .forEach((b) => {
+      b.textContent = freeModeLabelFor(b.dataset.freeMode, outputMode);
+    });
   const freeHint = document.getElementById("free-mode-hint");
   if (freeHint && freeState)
     freeHint.textContent = freeModeHintFor(freeState.mode);
@@ -1965,7 +1979,7 @@ function voiceAgainHtml(rows) {
 function bindVoiceAgain(root) {
   (root || document).querySelectorAll("[data-voice-again]").forEach((b) => {
     b.onclick = () => {
-      setOutputMode("voice");
+      setOutputMode("voice", { temporary: true });
       showView("free", { date: b.dataset.voiceAgain,
         mode: b.dataset.freeMode, from: "practice" });
     };
@@ -4613,7 +4627,19 @@ function bindEpisodeEvents() {
     typedRetellText.oninput = () => {
       renderTypedHint();
       const text = typedRetellText.value.trim();
-      if (normJa(text).length < 40) return;
+      if (normJa(text).length < 40) {
+        // 一度40字を超えた後の削除：関門は開いたまま、保存する文字だけ合わせる。
+        if (current.progress.retellMode === "type" &&
+            current.progress.retellDone) {
+          current.progress.retellTranscript = text.slice(0, 4000);
+          current.progress.retellScore = scoreRetellTyped({
+            text, frames: current.episode.expressions || [] }).score;
+          renderSaidList();
+          renderRoundChrome();
+          if (loggedIn) scheduleSave();
+        }
+        return;
+      }
       const result = scoreRetellTyped({
         text, frames: current.episode.expressions || [] });
       current.progress.retellTranscript = text.slice(0, 4000);
