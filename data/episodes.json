@@ -110,5 +110,19 @@
     },
     "title": "342. Do You Like Exercise? | 運動好き？嫌い？ 日本語ポッドキャストリレー",
     "url": "https://www.youtube.com/watch?v=TU4adWctvA0"
+  },
+  {
+    "channel": "FujiのJapanese Podcast",
+    "date": "2026-12-25",
+    "episode": 9,
+    "file": "episodes/2026-12-25-fuji-christmas.md",
+    "note": "文化话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "3:23",
+      "start": "1:06"
+    },
+    "title": "日本のクリスマス / Christmas in Japan🎄【日本語ポッドキャスト】",
+    "url": "https://www.youtube.com/watch?v=QA6Ru6SdQtw"
   }
 ]
