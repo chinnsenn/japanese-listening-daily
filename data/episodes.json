@@ -124,5 +124,19 @@
     },
     "title": "日本のクリスマス / Christmas in Japan🎄【日本語ポッドキャスト】",
     "url": "https://www.youtube.com/watch?v=QA6Ru6SdQtw"
+  },
+  {
+    "channel": "Haru no Nihongo",
+    "date": "2026-12-26",
+    "episode": 10,
+    "file": "episodes/2026-12-26-haru-ninja.md",
+    "note": "历史话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "17:23",
+      "start": "15:48"
+    },
+    "title": "忍者って本当はどんな人🥷？忍者の歴史と本当の姿｜日本語ポッドキャスト、N3～N1聴解【中級、上級】",
+    "url": "https://www.youtube.com/watch?v=vHRqsEVNjgw"
   }
 ]
