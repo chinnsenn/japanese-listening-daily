@@ -1,0 +1,143 @@
+name: Mail verification result to Muse
+
+# When a verification result is posted on a PR, mail it to the developer AI
+# (Muse), so nobody has to forward it by hand.
+#
+# What counts as a verification result
+#   An ordinary PR comment (the box at the bottom of the PR's Conversation
+#   tab) that
+#     1. contains the marker line  <!-- verify-to-muse -->  (an HTML comment,
+#        invisible on GitHub; put it on the first line), and
+#     2. was written by the repository owner's account.
+#   Everything else is ignored: comments without the marker (e.g. Muse's own
+#   "fixed, please re-verify" replies, which come from the same account),
+#   comments by anyone else (this repo is public, anyone can comment), edits,
+#   and PR reviews / inline review comments. Post verification results as a
+#   plain comment, not as a review: reviews run with the PR branch's code,
+#   and keeping the mail secrets away from PR-branch code is the point of the
+#   "muse-mail" environment below.
+#
+# Secrets (put them in the "muse-mail" environment, whose deployment branch
+# is limited to main, so only workflows already on main can read them):
+#   GMAIL_ADDRESS       the Gmail address the mail is sent from (Muse only
+#                       accepts mail from the verified owner address)
+#   GMAIL_APP_PASSWORD  a Google app password for that address
+#   MUSE_MAIL_TO        Muse's mail address
+# Addresses are kept in secrets, not in this file, because the repo is public.
+#
+# Manual test (Actions -> this workflow -> Run workflow, on main): mails the
+# newest marked comment of the given PR (or a placeholder if it has none).
+# send_to=self sends it to GMAIL_ADDRESS itself, so Muse gets nothing.
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number"
+        required: true
+      send_to:
+        description: "self = your own Gmail (test), muse = Muse"
+        type: choice
+        options: [self, muse]
+        default: self
+
+permissions:
+  issues: read
+  pull-requests: read
+
+jobs:
+  mail:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       github.event.comment.user.login == github.repository_owner &&
+       contains(github.event.comment.body, '<!-- verify-to-muse -->'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: muse-mail
+    steps:
+      - name: Send mail
+        env:
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MUSE_MAIL_TO: ${{ secrets.MUSE_MAIL_TO }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          EVENT: ${{ github.event_name }}
+          # Event data goes in through env, never into the script text, so a
+          # comment body cannot inject code.
+          PR_NUMBER: ${{ github.event.issue.number || inputs.pr }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          COMMENT_AT: ${{ github.event.comment.created_at }}
+          SEND_TO: ${{ inputs.send_to }}
+        run: |
+          python3 - <<'PY'
+          import json, os, smtplib, ssl, sys, urllib.request
+          from email.message import EmailMessage
+
+          MARKER = "<!-- verify-to-muse -->"
+          env = os.environ
+
+          missing = [k for k in ("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "MUSE_MAIL_TO") if not env.get(k)]
+          if missing:
+              print("::error::Missing secrets: " + ", ".join(missing) + " (see the header of verify-mail.yml)")
+              sys.exit(1)
+
+          def gh(path):
+              req = urllib.request.Request(
+                  "https://api.github.com/repos/" + env["REPO"] + path,
+                  headers={"Authorization": "Bearer " + env["GH_TOKEN"],
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+
+          n = env["PR_NUMBER"].strip().lstrip("#")
+          if not n.isdigit():
+              print("::error::PR number must be a number")
+              sys.exit(1)
+          pr = gh("/pulls/" + n)
+
+          body, url, at = env.get("COMMENT_BODY", ""), env.get("COMMENT_URL", ""), env.get("COMMENT_AT", "")
+          test = env["EVENT"] == "workflow_dispatch"
+          if test:
+              newest = None
+              for page in range(1, 11):
+                  batch = gh("/issues/%s/comments?per_page=100&page=%d" % (n, page))
+                  for c in batch:
+                      if c["user"]["login"] == env["OWNER"] and MARKER in (c.get("body") or ""):
+                          newest = c
+                  if len(batch) < 100:
+                      break
+              if newest:
+                  body, url, at = newest["body"], newest["html_url"], newest["created_at"]
+              else:
+                  body, url, at = "(这个 PR 上还没有带标记的验收评论，这是一封测试邮件。)", pr["html_url"], ""
+
+          to = env["GMAIL_ADDRESS"] if (test and env.get("SEND_TO") != "muse") else env["MUSE_MAIL_TO"]
+          text = body.replace(MARKER, "").strip()
+
+          lines = [
+              "PR #%s：%s" % (n, pr["title"]),
+              "PR 链接：" + pr["html_url"],
+              "验收评论：" + url,
+              "评论时 PR 的最新提交：" + pr["head"]["sha"][:7] + "（分支 " + pr["head"]["ref"] + "）",
+          ]
+          if at:
+              lines.append("评论时间（UTC）：" + at)
+          lines += ["", "----- 验收评论全文 -----", "", text, ""]
+
+          msg = EmailMessage()
+          msg["From"] = env["GMAIL_ADDRESS"]
+          msg["To"] = to
+          msg["Subject"] = ("[测试] " if test else "") + "验收结果 PR #%s：%s" % (n, pr["title"])
+          msg.set_content("\n".join(lines))
+
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as s:
+              s.login(env["GMAIL_ADDRESS"], env["GMAIL_APP_PASSWORD"])
+              s.send_message(msg)
+          print("Mail sent for PR #%s (%s)." % (n, "test, to self" if to == env["GMAIL_ADDRESS"] else "to Muse"))
+          PY
