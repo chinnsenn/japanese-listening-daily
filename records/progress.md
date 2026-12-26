@@ -10,3 +10,6 @@
 | 2026-12-22 | 6 | Miku Real Japanese 3 Life-Changing Lessons from Okinawan Wisdom | 1:25–3:05 | 未开始 |
 | 2026-12-23 | 7 | Speak Japanese Naturally PODCAST ここ数年のベストバイ | 7:32–9:49 | 未开始 |
 | 2026-12-24 | 8 | Sayuri Saying 342. Do You Like Exercise? 運動好き？嫌い？ | 8:21–10:36 | 未开始 |
+| 2026-12-25 | 9 | FujiのJapanese Podcast 日本のクリスマス | 1:06–3:23 | 未开始 |
+| 2026-12-26 | 10 | Haru no Nihongo 忍者って本当はどんな人 | 15:48–17:23 | 未开始 |
+| 2026-12-27 | 11 | Japanese Podcast with Hana How to Increase Focus #72 | 10:09–12:05 | 未开始 |
