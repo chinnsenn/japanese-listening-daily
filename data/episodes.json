@@ -166,5 +166,19 @@
     },
     "title": "Japanese Podcast 359. やっぱり猫が好き",
     "url": "https://www.youtube.com/watch?v=Z6obhnxrMw4"
+  },
+  {
+    "channel": "Bite Size Japanese",
+    "date": "2026-12-29",
+    "episode": 13,
+    "file": "episodes/2026-12-29-bite-size-ichiju-sansai.md",
+    "note": "食物/健康话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "3:14",
+      "start": "1:04"
+    },
+    "title": "597 日本の食・文化・習慣「なぜ細い人が多い？」 #日本語ポッドキャスト",
+    "url": "https://www.youtube.com/watch?v=2Ozdr6lMxUY"
   }
 ]

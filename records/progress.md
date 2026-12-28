@@ -14,3 +14,4 @@
 | 2026-12-26 | 10 | Haru no Nihongo 忍者って本当はどんな人 | 15:48–17:23 | 未开始 |
 | 2026-12-27 | 11 | Japanese Podcast with Hana How to Increase Focus #72 | 10:09–12:05 | 未开始 |
 | 2026-12-28 | 12 | Learn Japanese with Noriko Japanese Podcast 359. やっぱり猫が好き | 4:03–5:48 | 未开始 |
+| 2026-12-29 | 13 | Bite Size Japanese 597 日本の食・文化・習慣「なぜ細い人が多い？」 | 1:04–3:14 | 未开始 |
