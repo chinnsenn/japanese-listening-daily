@@ -180,5 +180,19 @@
     },
     "title": "597 日本の食・文化・習慣「なぜ細い人が多い？」 #日本語ポッドキャスト",
     "url": "https://www.youtube.com/watch?v=2Ozdr6lMxUY"
+  },
+  {
+    "channel": "EASY JAPANESE PODCAST",
+    "date": "2026-12-30",
+    "episode": 14,
+    "file": "episodes/2026-12-30-easy-japanese-winter-sakura.md",
+    "note": "自然/科学话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "1:52",
+      "start": "0:13"
+    },
+    "title": "#965 冬に咲く桜！？ / EASY JAPANESE PODCAST",
+    "url": "https://www.youtube.com/watch?v=oFal8oLnmw4"
   }
 ]
