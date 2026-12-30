@@ -24,9 +24,9 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="stylesheet" href="/tokens.css?v=65">
-<link rel="stylesheet" href="/components.css?v=65">
-<link rel="stylesheet" href="/styles.css?v=65">
+<link rel="stylesheet" href="/tokens.css?v=66">
+<link rel="stylesheet" href="/components.css?v=66">
+<link rel="stylesheet" href="/styles.css?v=66">
 </head>
 <body>
 <header class="jl-topnav"><div class="topbar-in">
@@ -95,7 +95,7 @@
           placeholder="聞こえたまま書いて、Enter" aria-label="聞きながら言葉をメモ">
         <span class="quick-word-at" id="memo-at" aria-live="polite"></span>
       </div>
-      <p class="memo-hint">書いている間、音声は止まります。</p>
+      <p class="memo-hint">書いている間、音声は止まります。閉じても下書きは残ります。 <span class="draft-saved" id="memo-draft-saved" aria-live="polite"></span> <button type="button" class="jl-btn jl-btn--ghost memo-clear-btn" id="memo-clear-btn">消す</button></p>
       <p class="memo-login" id="memo-login" hidden>ログインするとメモできます。<button type="button" class="memo-login-btn jl-btn jl-btn--ghost" id="memo-login-btn">ログイン</button></p>
     </form>
     <div class="quick-chips" id="quick-chips"></div>
@@ -171,6 +171,6 @@
   </div>
 </div>
 <div class="jl-toast" id="toast" role="status"><span id="toast-text"></span><button type="button" class="jl-toast-action" id="toast-action" hidden></button><i class="toast-bar" id="toast-bar" aria-hidden="true"></i></div>
-<script src="/app.js?v=65"></script>
+<script src="/app.js?v=66"></script>
 </body>
 </html>
