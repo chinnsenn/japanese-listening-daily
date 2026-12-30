@@ -67,9 +67,10 @@ export function Hold({ label = "押して話す", max = 60, onDone, big }) {
       .catch((err) => { reset(job); say(err.message); });
   };
   const stop = () => { const job = st.current; if (!job || job.up) return; job.up = true; if (job.rec) finish(job); };
+  useLayoutEffect(() => { btn.current._start = start; }, []); // 画面に出た時にはもう、R キーで始められる
   useEffect(() => {
     const up = () => stop(), hide = () => { if (document.hidden) stop(); };
-    window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up); window.addEventListener("blur", up); document.addEventListener("visibilitychange", hide); btn.current._start = start;
+    window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up); window.addEventListener("blur", up); document.addEventListener("visibilitychange", hide);
     return () => { window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); window.removeEventListener("blur", up); document.removeEventListener("visibilitychange", hide); stop(); };
   }, []);
   return html`<button ref=${btn} type="button" class=${`hold${big ? " hold-big" : ""}`} data-hold disabled=${busy} aria-pressed=${String(sec >= 0 && !busy)} onPointerDown=${start} onContextMenu=${(e) => e.preventDefault()}
@@ -103,7 +104,7 @@ export function bindKeys() {
     if (e.code === "Space") { if (e.target.closest?.("button,a,summary") && !e.target.closest(".dock")) return; e.preventDefault(); if (!e.repeat) player.toggle(); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); player.skip(-5); }
     else if (e.key === "ArrowRight") { e.preventDefault(); player.skip(5); }
-    else if (e.key.toLowerCase() === "r" && !e.repeat && voiceMode.value) { const b = document.querySelector(".row.active [data-hold]") || document.querySelector("[data-hold]"); b?._start(e); }
+    else if (e.key.toLowerCase() === "r" && !e.repeat && voiceMode.value) { const b = document.querySelector(".row.active [data-hold]") || document.querySelector("[data-hold]"); b?._start?.(e); }
     else if (e.key === "?" || e.key === "/") { e.preventDefault(); document.querySelector("[data-mark]")?.click(); }
   });
   document.addEventListener("keyup", (e) => { if (e.key.toLowerCase() === "r" && live && !typing(e)) live(); });
