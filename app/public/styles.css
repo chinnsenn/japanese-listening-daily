@@ -1458,3 +1458,27 @@ body[data-round="result"] .rail-result{display:block}
 .jl-chart .jl-chart-dot--mixed{fill:var(--bg);stroke:var(--output);stroke-width:2;
   stroke-dasharray:3 2}
 .hold-talk[hidden],.chunk-typed[hidden],.dictation-box[hidden]{display:none!important}
+
+/* issue #27：②合図ワークスペース＋下書き表示 */
+.chunk-workspace{margin-top:var(--space-5)}
+.chunk-ws-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}
+.chunk-ws-title{margin:0;font-size:17px;font-weight:700}
+.chunk-rows{display:grid;gap:var(--space-3);margin-top:var(--space-3)}
+.chunk-row{padding:var(--space-4)}
+.chunk-row.on{border:2px solid var(--accent)}
+.chunk-row.done{opacity:.88}
+.chunk-row-head{display:flex;align-items:flex-start;gap:var(--space-3);width:100%;
+  border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:0}
+.chunk-row-no{flex:0 0 auto;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;
+  background:var(--bg-2);font-size:13px;font-weight:700}
+.chunk-row.on .chunk-row-no{background:var(--accent);color:var(--on-accent)}
+.chunk-row.done .chunk-row-no{background:var(--good);color:var(--on-accent)}
+.chunk-row-prompt{flex:1;display:grid;gap:2px;font-weight:650;line-height:1.5}
+.chunk-row-body{margin-top:var(--space-3)}
+.chunk-row-draft{margin-top:var(--space-2);color:var(--ink-muted);line-height:1.6;white-space:pre-wrap}
+.draft-saved{font-size:12px;color:var(--ink-muted)}
+.memo-clear-btn{min-height:0;padding:2px 8px}
+/* 合図マーカーはボタン（押せる）。見た目は従来の刻度＋番号のまま、当たり判定だけ広げる */
+button.jl-cp{border:0;background:none;cursor:pointer;padding:0;
+  width:28px;height:36px;top:2px}
+button.jl-cp:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px;border-radius:8px}

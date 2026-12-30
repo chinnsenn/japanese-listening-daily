@@ -1921,7 +1921,7 @@ test("pure: onboardShouldShow only before seen; onboarding + progressive disclos
   assert.match(html, /id="howto-btn"/);
   assert.match(html, /id="streak-chip"/);
   assert.doesNotMatch(html, /memo-submit/); // 回车即存、无大按钮
-  assert.match(html, /app.js\?v=65/);
+  assert.match(html, /app.js\?v=66/);
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(js, /jld-onboarded-v1/);
   assert.match(js, /function howHtml/);
@@ -2330,8 +2330,8 @@ test("frame answer UI: voice entry per frame, typing fallback, migration 012", (
   assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
   assert.ok(js.includes('kind: "answer"'));
   assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /styles\.css\?v=65/);
+  assert.match(html, /app\.js\?v=66/);
+  assert.match(html, /styles\.css\?v=66/);
   // Migration rebuilds the table with the answer kind and copies rows.
   const migration = readFileSync(
     new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
@@ -2597,8 +2597,8 @@ test("extra segment UI: entry after done, back button, migration 013", () => {
   assert.ok(js.includes('getElementById("extra-shadow-slot")'));
   assert.match(css, /\.extra-entry\{/);
   assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /styles\.css\?v=65/);
+  assert.match(html, /app\.js\?v=66/);
+  assert.match(html, /styles\.css\?v=66/);
   const migration = readFileSync(
     new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
   assert.match(migration,
@@ -2803,8 +2803,8 @@ test("free practice UI: entry, guards, no progress writes, migration 014", () =>
     !freeBody.includes("transcript"));
   assert.match(css, /\.free-controls\{/);
   assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /styles\.css\?v=65/);
+  assert.match(html, /app\.js\?v=66/);
+  assert.match(html, /styles\.css\?v=66/);
   const migration = readFileSync(
     new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
@@ -3276,13 +3276,13 @@ test("static: issue #10 UI wiring (hold-to-talk, beep, markers, practice modes)"
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=65/);
+  assert.match(html, /app\.js\?v=66/);
   // hold-to-talk: pointer hold, <0.5s discarded, aria-pressed, live region
   assert.match(js, /function bindHoldToTalk/);
   assert.match(js, /heldMs < 500/);
   assert.match(js, /aria-pressed/);
   assert.match(js, /aria-live="polite"/);
-  assert.match(js, /止まりました・合図/);
+  assert.match(js, /で止まりました/); // issue #27: live region only, no popup card
   assert.match(js, /今回は言わない/);
   assert.match(js, /今日はスキップ/);
   // checkpoint markers + beep before the point, setting persisted
@@ -3372,7 +3372,7 @@ test("static: issue #23 layout (docked memo, no rail in practice, labelled progr
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
   const comp = readFileSync(new URL("../public/components.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=65/);
+  assert.match(html, /app\.js\?v=66/);
   assert.match(html, /id="memo-scrim"/);
   assert.match(html, /メモを書いている間、止まっています。Enterで続きます。/);
   // 进度条 5 段带文字 + aria-disabled toast
@@ -3633,7 +3633,7 @@ test("static: quiet mode UI wiring + migration 015 (issue #25)", () => {
   const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
   const migration = readFileSync(
     new URL("../migrations/015-quiet-mode.sql", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=65/);
+  assert.match(html, /app\.js\?v=66/);
   assert.match(html, /quiet-chip/);
   assert.match(html, /aria-pressed="false"/);
   for (const s of ["今日は、どうやって言いますか。", "書いて言う（静かモード）",
@@ -3657,4 +3657,60 @@ test("static: quiet mode UI wiring + migration 015 (issue #25)", () => {
   // No raw colours in the quiet-mode CSS block.
   const quietCss = css.split("静かモード（issue #25）")[1] || "";
   assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(quietCss));
+});
+
+// ---- issue #27: draft layer + step-2 workspace ----
+
+test("pure: draft helpers + chunk replay start (issue #27)", () => {
+  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const block = src.split("/* pure-logic:start")[1]
+    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
+  const f = new Function(`${block}; return { draftKeyOf, parseDraft,
+    draftSavedText, chunkReplayStart };`)();
+  assert.equal(f.draftKeyOf("2026-12-30", "chunk", 1),
+    "jld-draft-2026-12-30-chunk-1");
+  assert.deepEqual(f.parseDraft(null), { text: "", at: null });
+  assert.deepEqual(f.parseDraft("旧の下書き"), { text: "旧の下書き", at: null });
+  assert.deepEqual(f.parseDraft(JSON.stringify({ text: "文です", at: 123 })),
+    { text: "文です", at: 123 });
+  assert.deepEqual(f.parseDraft(JSON.stringify({ text: "文です" })),
+    { text: "文です", at: null });
+  assert.equal(f.draftSavedText(null), "");
+  assert.match(f.draftSavedText(Date.now()), /^下書き保存済み \d{2}:\d{2}$/);
+  const cps = [{ t: 130 }, { t: 165 }, { t: 198 }];
+  assert.equal(f.chunkReplayStart(cps, 0, 100), 100);
+  assert.equal(f.chunkReplayStart(cps, 1, 100), 130);
+  assert.equal(f.chunkReplayStart(cps, 2, 100), 165);
+  assert.equal(f.chunkReplayStart([], 1, 100), 100);
+});
+
+test("static: draft layer + chunk workspace wiring (issue #27)", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
+  assert.match(html, /app\.js\?v=66/);
+  assert.match(html, /memo-draft-saved/);
+  assert.match(html, /閉じても下書きは残ります/);
+  for (const s of ["chunk-workspace", "chunk-rows", "data-chunk-auto",
+    "この部分をもう一度聞く", "Enterでは進みません",
+    "入力欄はずっとここにあります", "下書き保存済み",
+    "\"retell\", 0, typedRetellText.value",
+    "draftSave(current.episode.date, \"dictation\"",
+    "draftSave(current.episode.date, \"memo\"",
+    "data-rev-saved", "speak-next-hint",
+    "もう一度聞いても、書いた文と記録は消えません"])
+    assert.ok(js.includes(s), s);
+  // The old popup-card behaviour is gone: replay never hides/clears input.
+  assert.ok(!js.includes("openChunkCard"), "openChunkCard removed");
+  assert.ok(!js.includes("closeChunkCard"), "closeChunkCard removed");
+  assert.ok(!/typedInput\.value = ""/.test(js), "no typed-input clear");
+  assert.ok(!/chunkDone = new Set\(\);\n    clearAB/.test(js),
+    "replay does not reset chunkDone");
+  // Checkpoint markers are buttons now.
+  assert.ok(js.includes('data-cp="${i}"'));
+  assert.ok(css.includes("button.jl-cp"));
+  assert.ok(css.includes(".chunk-row.on"));
+  // No raw colours in the issue-27 CSS block.
+  const block = css.split("issue #27：②合図ワークスペース")[1] || "";
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(block));
 });
