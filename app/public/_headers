@@ -1,12 +1,8 @@
-# Versioned assets (?v=NN in index.html): cache forever, bump v on release.
-/app.js
-  Cache-Control: public, max-age=31536000, immutable
-/tokens.css
-  Cache-Control: public, max-age=31536000, immutable
-/components.css
-  Cache-Control: public, max-age=31536000, immutable
-/styles.css
-  Cache-Control: public, max-age=31536000, immutable
+# 画面のファイルは、開くたびに新しいかだけ確かめる（変わっていなければ 304）。版の番号は付けない。
+/js/*
+  Cache-Control: no-cache
+/css/*
+  Cache-Control: no-cache
 /icon.svg
   Cache-Control: public, max-age=86400
 /manifest.webmanifest

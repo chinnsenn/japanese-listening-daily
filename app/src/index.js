@@ -2,6 +2,10 @@
 // Public read; any email login writes own records; admin token writes episodes.
 
 import { ASSETS_MAP } from "./assets.generated.js";
+import { deriveStatus, chunkRetellScore, shadowScore, listenScore as computeListenScore, outputScore as computeOutputScore, oldDayScore as computeDayScore } from "../public/js/core/score.js";
+import { loadFields, viewFields, withWords, saveDay, absorbProgress, dueCards, answerCard, allCards } from "./day.js";
+import { checkMessages, parseCheck } from "./daycheck.js";
+import { linesFor } from "../public/js/core/day.js";
 
 const COOKIE_NAME = "jld_session";
 const SESSION_DAYS = 30;
@@ -136,106 +140,6 @@ function parseJsonField(value, fallback) {
 }
 
 
-/* scoring-logic:start — deriveStatus と点数の純関数。public/app.js の
-   pure-logic 区画と一字一句同じに保つ（test が両方を抽出して比べる） */
-// ---- 完了の自動判定と点数（issue #7：聞き取り／アウトプットに分ける）----
-// 手動の状態ボタンは廃止。最小の完了＝聞いた（盲听1回以上）＋声に出した
-// 関門（全体の復述・区切り復述を1つ・「今日はスキップ」のどれか）。
-// 問題とシャドーイングは加点で、完了の条件ではない。
-// 旧データで完了済み（関門通過）の回は、そのまま完了として残す。
-// この区画は src/index.js の scoring-logic 区画と一字一句同じに保つ
-// （test が両方を抽出して、同じ入力で同じ結果になるか確かめる）。
-function clampScore100(n) {
-  return Math.max(0, Math.min(100, Number(n) || 0));
-}
-function chunkGateDone(chunkRetells) {
-  return Array.isArray(chunkRetells) &&
-    chunkRetells.some((c) => c && !c.skipped);
-}
-function deriveStatus(p) {
-  if (!p) return "not_started";
-  const gate = Boolean(p.retellDone || p.retellSkipped ||
-    chunkGateDone(p.chunkRetells));
-  if (p.status === "done" && gate) return "done";
-  if (gate && (p.blindDone || 0) >= 1) return "done";
-  const shadow = Array.isArray(p.shadowing) && p.shadowing.some(Boolean);
-  const active = (p.blindDone || 0) > 0 || gate ||
-    (p.score !== null && p.score !== undefined) ||
-    (p.firstListenPct !== null && p.firstListenPct !== undefined) ||
-    (p.retellScore !== null && p.retellScore !== undefined) || shadow ||
-    (Array.isArray(p.chunkRetells) && p.chunkRetells.length > 0) ||
-    (Array.isArray(p.answers) && p.answers.some((a) => a !== null && a !== undefined));
-  return active ? "in_progress" : "not_started";
-}
-// 区切り復述の点数：済んだ区切り／区切りの総数。記録が無ければ null
-// （スキップだけの記録は0点。総数が分からなければ既定の3つで数える）。
-function chunkRetellScore(chunkRetells, checkpointTotal) {
-  const list = (Array.isArray(chunkRetells) ? chunkRetells : [])
-    .filter((c) => c && typeof c === "object");
-  if (!list.length) return null;
-  const total = Number(checkpointTotal) > 0
-    ? Number(checkpointTotal) : Math.max(3, list.length);
-  return Math.round(clampScore100(
-    list.filter((c) => !c.skipped).length / total * 100));
-}
-// シャドーイングの点数：チェックした文／文の総数。1つも無ければ
-// まだやっていないものとして null（0点にはしない）。
-function shadowScore(shadowing) {
-  const list = Array.isArray(shadowing) ? shadowing : [];
-  if (!list.length || !list.some(Boolean)) return null;
-  return Math.round(clampScore100(
-    list.filter(Boolean).length / list.length * 100));
-}
-function weightedScore(parts) {
-  if (!parts.length) return null;
-  const w = parts.reduce((a, x) => a + x[0], 0);
-  return Math.round(clampScore100(
-    parts.reduce((a, x) => a + x[0] * x[1], 0) / w));
-}
-// 聞き取り：1回目の自己評価50＋構造の問題50。無い部分は除いて、
-// 残りの重みで割り直す。全部なければ null。
-function computeListenScore(o) {
-  const parts = [];
-  if (o && o.firstListenPct !== null && o.firstListenPct !== undefined)
-    parts.push([50, clampScore100(o.firstListenPct)]);
-  if (o && o.questionScore !== null && o.questionScore !== undefined &&
-      Number(o.questionTotal) > 0)
-    parts.push([50, clampScore100(
-      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100)]);
-  return weightedScore(parts);
-}
-// アウトプット：全体の復述30＋区切り復述20＋シャドーイング15＋
-// フレームの口頭回答15＋AIチェック20。口頭回答とAIチェックは
-// 間違い1件で20点引く（0点まで）。無い部分は除いて割り直す。
-function computeOutputScore(o) {
-  const parts = [];
-  if (o && o.retellScore !== null && o.retellScore !== undefined)
-    parts.push([30, clampScore100(o.retellScore)]);
-  if (o && o.chunkScore !== null && o.chunkScore !== undefined)
-    parts.push([20, clampScore100(o.chunkScore)]);
-  if (o && o.shadowScore !== null && o.shadowScore !== undefined)
-    parts.push([15, clampScore100(o.shadowScore)]);
-  if (o && o.answerErrorCount !== null && o.answerErrorCount !== undefined)
-    parts.push([15, Math.max(0, 100 - 20 * (Number(o.answerErrorCount) || 0))]);
-  if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
-    parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
-  return weightedScore(parts);
-}
-// 旧「今日の点数」（復述50＋問題30＋AI20）。/api/stats の dayScores
-// 互換のためだけに残す。新規の表示は聞き取り／アウトプットを使う。
-function computeDayScore(o) {
-  const parts = [];
-  if (o && o.retellScore !== null && o.retellScore !== undefined)
-    parts.push([50, clampScore100(o.retellScore)]);
-  if (o && o.questionScore !== null && o.questionScore !== undefined &&
-      Number(o.questionTotal) > 0)
-    parts.push([30, clampScore100(
-      (Number(o.questionScore) || 0) / Number(o.questionTotal) * 100)]);
-  if (o && o.aiErrorCount !== null && o.aiErrorCount !== undefined)
-    parts.push([20, Math.max(0, 100 - 20 * (Number(o.aiErrorCount) || 0))]);
-  return weightedScore(parts);
-}
-/* scoring-logic:end */
 function progressForStatus(row) {
   if (!row) return null;
   return {
@@ -477,7 +381,8 @@ function episodeDetail(row, email = "", env = {}) {
     transcriptUrl: row.transcript_url || "",
     transcriptLocator: row.transcript_locator || "",
     questions: parseJsonField(row.questions_json, []),
-    expressions: parseJsonField(row.expressions_json, []),
+    // Timestamps of the public example sentences only; never transcript text.
+    expressions: parseJsonField(row.expressions_json, []).map((e) => ({ ...e, ...originalTiming(row, e) })),
     studyNotes: parseJsonField(row.study_notes_json, { patterns: [], expressions: [], vocab: [] }),
     focusCards: parseJsonField(row.focus_cards_json, []),
     retellCheckpoints: parseJsonField(row.retell_checkpoints_json, []),
@@ -786,7 +691,7 @@ function buildAiCheckMessages({ kind, text, task, frameText, episode, inputMode 
         : kind === "retell"
           ? "これは音声認識の文字起こしです。同音の漢字の違いや句読点のなさは、間違いに数えないでください。文法と意味だけ見てください。"
           : "これは学生が自分で書いた文です。";
-  const system = `あなたは精通中文的日语母语老师，正在批改一位中国学习者自己产出的日语句子。他已通过 JLPT N2，听力和口语较弱，在东京便利店打工、找 Android 工程师工作。
+  const system = `あなたは精通中文的日语母语老师，正在批改一位中国学习者自己产出的日语句子。水平约 JLPT N2，听力和口语较弱。
 批改约定：
 ・只纠错，不重写他的风格：改好的句子尽量保留他原来的词和说法，只改错的地方。
 ・日语句子用简单、完整的说法，不要省略的碎句；不要混入中文 IT 词汇（比如「接口」「后台」「线程」），要用日语实际的说法。
@@ -804,6 +709,22 @@ type 的意思：particle=助词，tense=时态，conjugation=活用（动词/�
     `学生の文：\n${text}`,
   ].filter(Boolean).join("\n\n");
   return [{ role: "system", content: system }, { role: "user", content: user }];
+}
+async function aiComplete(env, base, model, messages) {
+  let upstream;
+  try {
+    upstream = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.AI_API_KEY}` },
+      body: JSON.stringify({ model, messages, stream: false }),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch {
+    return { error: "AIサービスにつながりませんでした。AI_BASE_URLを確認してください。" };
+  }
+  const data = await upstream.json().catch(() => null);
+  if (!upstream.ok) return { error: `エラー：${data?.error?.message || `うまくいきませんでした（${upstream.status}）`}` };
+  return { content: data?.choices?.[0]?.message?.content };
 }
 function parseAiCheckResult(content) {
   let raw = String(content || "").trim()
@@ -885,6 +806,7 @@ async function learnerSummary(env, days) {
             p.chunk_retells_json AS chunk_retells_json,
             p.answers_json AS answers_json,
             p.retell_mode AS retell_mode,
+            p.listen_score AS listen_score, p.output_score AS output_score,
             CASE WHEN p.retell_transcript <> '' THEN 1 ELSE 0 END
               AS has_retell_text,
             (SELECT AVG(json_extract(value, '$.typingSec'))
@@ -906,6 +828,7 @@ async function learnerSummary(env, days) {
     `SELECT e.date AS date, c.kind AS kind, COUNT(*) AS n
      FROM ai_corrections c JOIN episodes e ON e.id = c.episode_id
      WHERE c.user_email = ? AND e.date >= ? AND e.date <= ?
+       AND c.error_type <> 'mishear'
      GROUP BY c.episode_id, c.kind`,
   ).bind(email, from, to).all();
   const aiByDate = new Map();
@@ -924,12 +847,12 @@ async function learnerSummary(env, days) {
       segmentSeconds: Math.max(0,
         (Number(r.segment_end_sec) || 0) - (Number(r.segment_start_sec) || 0)),
       firstListenPct: r.first_listen_pct ?? null,
-      listenScore: computeListenScore({
+      listenScore: r.listen_score ?? computeListenScore({
         firstListenPct: r.first_listen_pct ?? null,
         questionScore: r.score ?? null,
         questionTotal: parseJsonField(r.questions_json, []).length,
       }),
-      outputScore: computeOutputScore({
+      outputScore: r.output_score ?? computeOutputScore({
         retellScore: r.retell_score ?? null,
         chunkScore: chunkRetellScore(
           sanitizeChunkRetells(parseJsonField(r.chunk_retells_json, [])),
@@ -988,8 +911,16 @@ async function learnerSummary(env, days) {
      WHERE c.user_email = ? AND e.date >= ? AND e.date <= ?
      ORDER BY c.created_at DESC, c.id DESC LIMIT 5`,
   ).bind(email, from, to).all();
+  // 聞き違えた言葉（足しただけ。ほかの項目は変えない）。
+  const { results: misheard } = await env.DB.prepare(
+    `SELECT e.date AS date, c.error_original AS heard, c.corrected_text AS word
+     FROM ai_corrections c JOIN episodes e ON e.id = c.episode_id
+     WHERE c.user_email = ? AND e.date >= ? AND e.date <= ? AND c.error_type = 'mishear'
+     ORDER BY e.date DESC, c.id DESC LIMIT 20`,
+  ).bind(email, from, to).all();
   return {
     days, from, to,
+    misheard: misheard.map((r) => ({ date: r.date, word: r.word, heard: r.heard })),
     listenScoreAvg: average(episodes.map((e) => e.listenScore)),
     outputScoreAvg: average(episodes.map((e) => e.outputScore)),
     completedCount: episodes.filter((e) => e.completed).length,
@@ -1022,7 +953,18 @@ async function getEpisodeRow(env, date, email = "") {
 }
 
 // Shared by /api/episodes/:date and /api/episodes/latest (one request on load).
-async function episodeDetailResponse(env, email, row) {
+// 欄ごとの記録と、今日出す「昨日の続き」。どちらも本人の分だけ。
+async function dayExtras(env, email, row, progress, today) {
+  if (!email) return { today, fields: {}, cards: [], words: [] };
+  const ep = episodeDetail(row, email, env);
+  const { results: words } = await env.DB.prepare(
+    `SELECT u.*, e.date AS date FROM uncertain_words u JOIN episodes e ON e.id = u.episode_id
+     WHERE u.episode_id = ? AND u.user_email = ? ORDER BY u.id ASC`).bind(row.id, email).all();
+  return { today, fields: withWords(viewFields(await loadFields(env, row.id, email), progress, ep), words),
+    cards: await dueCards(env, email, today), words: words.map((w) => uncertainView({ ...w, user_email: undefined })) };
+}
+async function episodeDetailResponse(env, email, row, todayParam = "") {
+  const today = DATE_RE.test(todayParam) ? todayParam : jstToday();
   const loggedIn = Boolean(email);
   let progress = null;
   let uncertainWords = [];
@@ -1042,7 +984,7 @@ async function episodeDetailResponse(env, email, row) {
   return json(
     { episode: episodeDetail(row, email, env), loggedIn, email,
       isOwner: Boolean(email) && email === ownerEmail(env), progress, uncertainWords,
-      recording: await recordingMeta(env, email, row.date) },
+      recording: await recordingMeta(env, email, row.date), ...(await dayExtras(env, email, row, progress, today)) },
     200,
     loggedIn ? NO_STORE : PUBLIC_CACHE,
     { vary: "cookie" },
@@ -1112,7 +1054,7 @@ async function handleApi(request, env, url) {
   // Latest episode (today or most recent past; else earliest future) in one
   // request, so first load needs no list-then-detail round trips.
   if (path === "/api/episodes/latest" && method === "GET") {
-    const today = jstToday();
+    const todayParam = url.searchParams.get("today") || "", today = DATE_RE.test(todayParam) ? todayParam : jstToday();
     const row = await env.DB.prepare(
       `SELECT e.*, p.status AS status, p.blind_done AS p_blind_done,
        p.score AS p_score, p.first_listen_pct AS p_first_listen_pct,
@@ -1125,14 +1067,14 @@ async function handleApi(request, env, url) {
        LIMIT 1`,
     ).bind(email || "", today, today).first();
     if (!row) return error("まだ練習がありません。", 404);
-    return episodeDetailResponse(env, email, row);
+    return episodeDetailResponse(env, email, row, url.searchParams.get("today") || "");
   }
 
   const episodeMatch = path.match(/^\/api\/episodes\/(\d{4}-\d{2}-\d{2})$/);
   if (episodeMatch && method === "GET") {
     const row = await getEpisodeRow(env, episodeMatch[1], email);
     if (!row) return error("この日は、まだ練習がありません。", 404);
-    return episodeDetailResponse(env, email, row);
+    return episodeDetailResponse(env, email, row, url.searchParams.get("today") || "");
   }
 
   if (path === "/api/calendar" && method === "GET") {
@@ -1166,6 +1108,7 @@ async function handleApi(request, env, url) {
               OR (p.extra_progress_json IS NOT NULL
                   AND p.extra_progress_json <> '[]'))`,
     ).bind(email).all();
+    const { results: days } = await env.DB.prepare("SELECT day AS d FROM active_days WHERE user_email = ?").bind(email).all();
     const { results: ratings } = await env.DB.prepare(
       `SELECT e.date AS date, e.issue_no AS issue_no,
               p.first_listen_pct AS first_listen_pct
@@ -1201,6 +1144,7 @@ async function handleApi(request, env, url) {
                 AS has_retell_text,
               p.retell_mode AS retell_mode,
               p.dictations_json AS dictations_json,
+              p.listen_score AS listen_score, p.output_score AS output_score,
               p.chunk_retells_json AS chunk_retells_json,
               p.shadowing_json AS shadowing_json
        FROM progress p JOIN episodes e ON e.id = p.episode_id
@@ -1211,7 +1155,8 @@ async function handleApi(request, env, url) {
       `SELECT e.date AS date, e.issue_no AS issue_no, c.kind AS kind,
               COUNT(*) AS n FROM ai_corrections c
        JOIN episodes e ON e.id = c.episode_id
-       WHERE c.user_email = ? GROUP BY c.episode_id, c.kind`,
+       WHERE c.user_email = ? AND c.error_type <> 'mishear'
+       GROUP BY c.episode_id, c.kind`,
     ).bind(email).all();
     const aiByDate = new Map();
     for (const r of aiCounts) {
@@ -1243,14 +1188,14 @@ async function handleApi(request, env, url) {
         .sort((a, b) => a.date.localeCompare(b.date))) {
       const ai = aiByDate.get(r.date);
       const checkpoints = parseJsonField(r.retell_checkpoints_json, []);
-      const listen = computeListenScore({
+      const listen = r.listen_score ?? computeListenScore({
         firstListenPct: r.first_listen_pct ?? null,
         questionScore: r.score ?? null,
         questionTotal: parseJsonField(r.questions_json, []).length,
       });
       if (listen !== null)
         listenScores.push({ date: r.date, issueNo: r.issue_no, score: listen });
-      const output = computeOutputScore({
+      const output = r.output_score ?? computeOutputScore({
         retellScore: r.retell_score ?? null,
         chunkScore: chunkRetellScore(
           sanitizeChunkRetells(parseJsonField(r.chunk_retells_json, [])),
@@ -1308,7 +1253,7 @@ async function handleApi(request, env, url) {
       // activity dates only and never looks at free_sessions.
       freeWeekly: free,
       freeThisWeek: free[free.length - 1].count,
-      streak: computeStreak(active.map((r) => r.d), today),
+      streak: computeStreak([...active, ...days].map((r) => r.d), today),
       ratings: ratings.map((r) => ({ date: r.date, issueNo: r.issue_no,
         pct: r.first_listen_pct })),
       retellScores: retell.filter((r) => r.retell_score !== null &&
@@ -1489,7 +1434,36 @@ async function handleApi(request, env, url) {
       retellMode,
       JSON.stringify(dictations),
     ).run();
+    // 前の画面からの保存。新しい画面の欄にも入れ、点数は計算し直す。
+    await env.DB.prepare("UPDATE progress SET listen_score = NULL, output_score = NULL WHERE episode_id = ? AND user_email = ?").bind(row.id, email).run();
+    const saved = await env.DB.prepare("SELECT * FROM progress WHERE episode_id = ? AND user_email = ?").bind(row.id, email).first();
+    await absorbProgress(env, { ep: episodeDetail(row, email, env), episodeId: row.id, email, progress: progressView(saved) });
     return json({ ok: true });
+  }
+
+  // 1日の記録（作り直し 2026-12-30）：触った欄だけを送り、欄ごとに新しい方を残す。
+  const dayMatch = path.match(/^\/api\/day\/(\d{4}-\d{2}-\d{2})$/);
+  if (dayMatch && method === "PUT") {
+    if (!email) return error("ログインすると保存できます。", 401);
+    const body = await readJson(request);
+    if (!body) return error("リクエストの内容がJSONではありません。");
+    const row = await getEpisodeRow(env, dayMatch[1], email);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
+    const progressRow = await env.DB.prepare("SELECT * FROM progress WHERE episode_id = ? AND user_email = ?").bind(row.id, email).first();
+    const saved = await saveDay(env, { ep: episodeDetail(row, email, env), episodeId: row.id, email, body, progressRow, progress: progressView(progressRow), today: jstToday() });
+    return json({ ok: true, ...saved });
+  }
+
+  if (path === "/api/cards" && method === "GET") {
+    if (!email) return error("ログインすると見られます。", 401);
+    return json({ cards: await allCards(env, email) });
+  }
+  const cardMatch = path.match(/^\/api\/cards\/(\d+)$/);
+  if (cardMatch && method === "POST") {
+    if (!email) return error("ログインすると保存できます。", 401);
+    const body = await readJson(request) || {};
+    const saved = await answerCard(env, email, Number(cardMatch[1]), Boolean(body.ok), DATE_RE.test(body.today || "") ? body.today : jstToday());
+    return saved ? json({ ok: true, card: saved }) : error("このカードは見つかりません。", 404);
   }
 
   if (path === "/api/uncertain-words" && method === "POST") {
@@ -1643,6 +1617,9 @@ async function handleApi(request, env, url) {
     const reviewByKey = new Map(reviewRows.map((r) => [`${r.episode_id}:${r.offset_days}`, r]));
     const due = [], upcoming = [];
     for (const row of eps) {
+      // 言うか書くかして終わった回だけ。聞いていない回は、思い出せないので出さない。
+      // ログインしていない人の記録はサーバーに無いので、画面の方で選ぶ。
+      if (email && row.status !== "done" && !REVIEW_OFFSETS.some((o) => reviewByKey.has(`${row.id}:${o}`))) continue;
       REVIEW_OFFSETS.forEach((offset, i) => {
         const dueDate = addDays(row.date, offset);
         const rec = reviewByKey.get(`${row.id}:${offset}`);
@@ -1662,13 +1639,18 @@ async function handleApi(request, env, url) {
             .map((x) => x.trim()).filter(Boolean),
           uncertainWords: uncertainRows.filter((u) => u.episode_id === row.id).map(uncertainView),
           sentences: rec ? parseJsonField(rec.sentences_json, []) : [],
+          // 思い出すための質問。どちらも公開している文。
+          frameQuestions: stepPromptsView(row).frameQuestions || [],
+          frameTasks: stepPromptsView(row).frameTasks || [],
         });
       });
     }
     due.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.date.localeCompare(b.date));
     if (email) for (const d of due) d.recording = await recordingMeta(env, email, d.date);
     upcoming.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-    return json({ today, loggedIn: Boolean(email), due,
+    // 復習は1日に1回ずつ勧めるので、今日もう終わったかも返す。
+    const doneToday = reviewRows.filter((r) => r.done_at && new Date(`${r.done_at.replace(" ", "T")}Z`).getTime() + 9 * 3600e3 >= Date.parse(`${today}T00:00:00Z`)).length;
+    return json({ today, loggedIn: Boolean(email), due, doneToday,
       nextDueDate: upcoming[0]?.dueDate || null, upcoming: upcoming.slice(0, 6) },
       200, email ? NO_STORE : PUBLIC_CACHE, { vary: "cookie" });
   }
@@ -1897,6 +1879,29 @@ async function handleApi(request, env, url) {
     });
   }
 
+  // 自分の文と原文を比べる（②の文をまとめて）。原文はサーバーの中だけで使う。
+  if (path === "/api/ai/day-check" && method === "POST") {
+    if (!email) return error("AIに見てもらうにはログインしてください。", 401);
+    if (rateLimited(request, 20, `ai:${email}`)) return error("AIへの質問が多すぎます。少し待ってから試してください。", 429);
+    const { base, message } = aiBaseUrl(env);
+    if (message) return error(message, 503);
+    const body = await readJson(request);
+    if (!body || !DATE_RE.test(body.date || "")) return error("date（YYYY-MM-DD）が必要です。");
+    const texts = (Array.isArray(body.texts) ? body.texts : []).slice(0, 5).map((x) => ({ row: x?.row === "w" ? "w" : Number(x?.row), text: String(x?.text || "").trim().slice(0, 2000), mode: x?.mode === "voice" ? "voice" : "type" }))
+      .filter((x) => x.text && (x.row === "w" || (Number.isInteger(x.row) && x.row >= 0 && x.row <= 3)));
+    if (!texts.length) return error("先に②で文を書いてください。");
+    const row = await getEpisodeRow(env, body.date, email);
+    if (!row) return error("この日は、まだ練習がありません。", 404);
+    const picked = pickAiModel(env, body.model);
+    if (picked.error) return error(picked.error);
+    const ep = episodeDetail(row, email, env), lines = linesFor(ep, ep.transcriptLines);
+    const answer = await aiComplete(env, base, picked.model, checkMessages(ep, lines, texts));
+    if (answer.error) return error(answer.error, 502);
+    const fixes = parseCheck(answer.content, { ep, lines, texts });
+    if (!fixes) return error("AIの返事を読み取れませんでした。もう一度試してください。", 502);
+    return json({ ok: true, fixes });
+  }
+
   // AI check of free production. Login only; errors saved per email.
   // Re-checking the same sentence replaces its old errors (no double count).
   if (path === "/api/ai/check" && method === "POST") {
@@ -1923,26 +1928,9 @@ async function handleApi(request, env, url) {
       frameText: String(body.frameText || "").slice(0, 300),
       episode: row,
     });
-    let upstream;
-    try {
-      upstream = await fetch(`${base}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${env.AI_API_KEY}`,
-        },
-        body: JSON.stringify({ model: picked.model, messages, stream: false }),
-        signal: AbortSignal.timeout(120000),
-      });
-    } catch {
-      return error("AIサービスにつながりませんでした。AI_BASE_URLを確認してください。", 502);
-    }
-    const data = await upstream.json().catch(() => null);
-    if (!upstream.ok) {
-      const detail = data?.error?.message || `うまくいきませんでした（${upstream.status}）`;
-      return error(`エラー：${detail}`, 502);
-    }
-    const result = parseAiCheckResult(data?.choices?.[0]?.message?.content);
+    const answer = await aiComplete(env, base, picked.model, messages);
+    if (answer.error) return error(answer.error, 502);
+    const result = parseAiCheckResult(answer.content);
     if (!result) {
       return error("AIの返事を読み取れませんでした。もう一度試してください。", 502);
     }

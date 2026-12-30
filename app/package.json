@@ -5,11 +5,13 @@
   "name": "japanese-listening-daily-app",
   "private": true,
   "scripts": {
-    "check": "node --check src/index.js && node --check public/app.js && node --check test/worker.test.mjs && node --check scripts/generate-assets.mjs",
+    "assets": "node scripts/generate-assets.mjs",
+    "check": "node scripts/check.mjs && node scripts/preload.mjs --check",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
-    "test": "node --test test/worker.test.mjs",
-    "assets": "node scripts/generate-assets.mjs"
+    "preload": "node scripts/preload.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node test/browser/run.mjs"
   },
   "type": "module"
 }

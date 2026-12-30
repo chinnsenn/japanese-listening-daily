@@ -1,485 +1,17 @@
-import assert from "node:assert/strict";
+// サーバーの動き。本物の SQLite（schema.sql）で確かめる。
 import test from "node:test";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import worker from "../src/index.js";
+import { worker, env, req, jsonReq } from "./helpers.mjs";
+import { deriveStatus, listenScore as computeListenScore, outputScore as computeOutputScore, chunkRetellScore, shadowScore } from "../public/js/core/score.js";
 
-// Minimal in-memory D1 mock: pattern-matches the SQL shapes src/index.js uses.
-function makeDb() {
-  const episodes = [];
-  const progress = new Map();
-  const uncertain = [];
-  const reviews = new Map();
-  const corrections = [];
-  const freeSessions = [];
-  let nextEpisodeId = 1;
-  let nextFreeId = 1;
-  let nextUncertainId = 1;
-  let nextCorrectionId = 1;
-
-  // created_at is UTC text; JST date is +9h (mirrors the SQL).
-  function jstDate(ts) {
-    const d = new Date(String(ts).replace(" ", "T") + "Z");
-    return Number.isNaN(d) ? null
-      : new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10);
-  }
-  function freeView(row) {
-    const ep = episodes.find((e) => e.id === row.episode_id);
-    return { ...row, date: ep?.date, issue_no: ep?.issue_no };
-  }
-
-  function withStatus(row, email = "") {
-    const p = progress.get(`${row.id}:${email}`);
-    return { ...row, status: p?.status || null,
-      p_blind_done: p?.blind_done ?? null, p_score: p?.score ?? null,
-      p_first_listen_pct: p?.first_listen_pct ?? null,
-      p_retell_score: p?.retell_score ?? null,
-      p_retell_done: p?.retell_done ?? null,
-      p_retell_skipped: p?.retell_skipped ?? null,
-      p_shadowing_json: p?.shadowing_json ?? null,
-      p_chunk_retells_json: p?.chunk_retells_json ?? null };
-  }
-
-  function prepare(sql) {
-    const s = sql.replace(/\s+/g, " ").trim();
-    let args = [];
-    const stmt = {
-      bind(...a) { args = a; return stmt; },
-      async first() {
-        if (s.includes("ORDER BY (e.date > ?)")) {
-          const today = args[1];
-          const sorted = [...episodes].sort((x, y) =>
-            ((x.date > today) - (y.date > today)) ||
-            Math.abs(Date.parse(x.date) - Date.parse(today)) -
-            Math.abs(Date.parse(y.date) - Date.parse(today)));
-          return sorted[0] ? withStatus(sorted[0], args[0]) : null;
-        }
-        if (s.includes("FROM episodes e") && s.includes("WHERE e.date = ?")) {
-          const row = episodes.find((e) => e.date === args[1]);
-          return row ? withStatus(row, args[0]) : null;
-        }
-        if (s.includes("FROM progress WHERE episode_id = ?")) {
-          return progress.get(`${args[0]}:${args[1]}`) || null;
-        }
-        if (s.includes("FROM uncertain_words") && s.includes("heard_text = ?")) {
-          return uncertain.find((u) => u.episode_id === args[0] &&
-            u.user_email === args[1] && u.heard_text === args[2]) || null;
-        }
-        if (s.includes("e.transcript_text AS transcript_text")) {
-          const u = uncertain.find((x) => x.id === args[0] && x.user_email === args[1]);
-          if (!u) return null;
-          const ep = episodes.find((e) => e.id === u.episode_id);
-          return { at_sec: u.at_sec, transcript_text: ep?.transcript_text || "" };
-        }
-        if (s.includes("FROM free_sessions")) {
-          const row = freeSessions.find((f) => f.id === args[0] &&
-            f.user_email === args[1]);
-          return row ? freeView(row) : null;
-        }
-        if (s.includes("FROM uncertain_words WHERE id = ?")) {
-          return uncertain.find((u) => u.id === args[0] &&
-            u.user_email === args[1]) || null;
-        }
-        throw new Error(`mock first() unhandled: ${s}`);
-      },
-      async all() {
-        if (s.includes("segment_start_sec AS segment_start_sec")) {
-          // Learner summary (issue #8): episodes in [from, to] with the
-          // bound user's progress joined (nulls when none).
-          const [email, from, to] = args;
-          return { results: episodes
-            .filter((e) => e.date >= from && e.date <= to)
-            .sort((a, b) => a.date.localeCompare(b.date))
-            .map((e) => {
-              const p = progress.get(`${e.id}:${email}`);
-              return { date: e.date, issue_no: e.issue_no, channel: e.channel,
-                segment_start_sec: e.segment_start_sec,
-                segment_end_sec: e.segment_end_sec,
-                questions_json: e.questions_json,
-                retell_checkpoints_json: e.retell_checkpoints_json,
-                status: p?.status ?? null, blind_done: p?.blind_done ?? null,
-                score: p?.score ?? null,
-                first_listen_pct: p?.first_listen_pct ?? null,
-                retell_score: p?.retell_score ?? null,
-                retell_done: p?.retell_done ?? null,
-                retell_skipped: p?.retell_skipped ?? null,
-                shadowing_json: p?.shadowing_json ?? null,
-                chunk_retells_json: p?.chunk_retells_json ?? null,
-                answers_json: p?.answers_json ?? null,
-                retell_mode: p?.retell_mode ?? null,
-                has_retell_text: p?.retell_transcript ? 1 : 0,
-                typed_avg_sec: (() => {
-                  const typed = JSON.parse(p?.chunk_retells_json || "[]")
-                    .filter((c) => c.mode === "type" && !c.skipped);
-                  return typed.length
-                    ? typed.reduce((a, c) => a + (Number(c.typingSec) || 0), 0) / typed.length
-                    : null;
-                })(),
-                dict_ok: JSON.parse(p?.dictations_json || "[]")
-                  .filter((d) => d.self === "ok").length,
-                dict_partly: JSON.parse(p?.dictations_json || "[]")
-                  .filter((d) => d.self === "partly").length,
-                dict_miss: JSON.parse(p?.dictations_json || "[]")
-                  .filter((d) => d.self === "miss").length };
-            }) };
-        }
-        if (s.includes("GROUP BY u.heard_text")) {
-          const [email, from, to] = args;
-          const byWord = new Map();
-          for (const u of uncertain.filter((u) => u.user_email === email)) {
-            const ep = episodes.find((e) => e.id === u.episode_id);
-            if (!ep || ep.date < from || ep.date > to) continue;
-            const row = byWord.get(u.heard_text) ||
-              { word: u.heard_text, n: 0, last_date: ep.date };
-            row.n += 1;
-            if (ep.date > row.last_date) row.last_date = ep.date;
-            byWord.set(u.heard_text, row);
-          }
-          return { results: [...byWord.values()].sort((a, b) =>
-            b.n - a.n || b.last_date.localeCompare(a.last_date) ||
-            a.word.localeCompare(b.word)) };
-        }
-        if (s.includes("error_type AS error_type") &&
-            s.includes("GROUP BY error_type")) {
-          const [email, from, to] = args;
-          const byType = new Map();
-          for (const c of corrections.filter((c) => c.user_email === email)) {
-            const ep = episodes.find((e) => e.id === c.episode_id);
-            if (!ep || ep.date < from || ep.date > to) continue;
-            byType.set(c.error_type, (byType.get(c.error_type) || 0) + 1);
-          }
-          return { results: [...byType].map(([error_type, n]) =>
-            ({ error_type, n })) };
-        }
-        if (s.includes("original_text AS original_text")) {
-          const [email, from, to] = args;
-          return { results: corrections
-            .filter((c) => c.user_email === email)
-            .map((c) => ({ c, ep: episodes.find((e) => e.id === c.episode_id) }))
-            .filter(({ ep }) => ep && ep.date >= from && ep.date <= to)
-            .sort((a, b) => b.c.id - a.c.id).slice(0, 5)
-            .map(({ c, ep }) => ({ date: ep.date, issue_no: ep.issue_no,
-              kind: c.kind, error_type: c.error_type,
-              original_text: c.original_text,
-              corrected_text: c.corrected_text })) };
-        }
-        if (s.includes("FROM free_sessions")) {
-          const mine = freeSessions.filter((f) => f.user_email === args[0]);
-          if (s.includes("AS d FROM free_sessions")) { // weekly buckets: JST dates from a bound
-            return { results: mine
-              .map((f) => ({ d: jstDate(f.created_at) }))
-              .filter((r) => r.d && r.d >= args[1]) };
-          }
-          let i = 1;
-          const from = s.includes(">= ?") ? args[i++] : null;
-          const to = s.includes("<= ?") ? args[i++] : null;
-          return { results: mine
-            .filter((f) => (!from || jstDate(f.created_at) >= from) &&
-              (!to || jstDate(f.created_at) <= to))
-            .sort((a, b) => b.id - a.id).slice(0, 200).map(freeView) };
-        }
-        if (s.includes("FROM reviews WHERE user_email")) {
-          return { results: [...reviews.values()].filter((r) => r.user_email === args[0]) };
-        }
-        if (s.includes("missed_words_text AS missed_words_text")) {
-          return { results: [...episodes].sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({
-            ...withStatus(r, args[0]),
-            missed_words_text: progress.get(`${r.id}:${args[0]}`)?.missed_words_text || "",
-          })) };
-        }
-        if (s.includes("FROM episodes e") && s.includes("ORDER BY e.date DESC")) {
-          return { results: [...episodes].sort((a, b) => b.date.localeCompare(a.date)).map((r) => withStatus(r, args[0])) };
-        }
-        if (s.includes("substr(e.date, 1, 7) = ?")) {
-          return { results: episodes.filter((e) => e.date.startsWith(args[1]))
-            .map((r) => withStatus(r, args[0])) };
-        }
-        if (s.includes("FROM uncertain_words u") && s.includes("WHERE u.episode_id = ?")) {
-          return { results: uncertain.filter((u) => u.episode_id === args[0] && u.user_email === args[1])
-            .map((u) => ({ ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
-        }
-        if (s.includes("FROM uncertain_words u") && s.includes("待讲解")) {
-          return { results: uncertain.filter((u) => u.status === "待讲解")
-            .map((u) => ({ ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
-        }
-        if (s.includes("FROM uncertain_words u")) {
-          return { results: uncertain.filter((u) => u.user_email === args[0]).map((u) => ({
-            ...u, date: episodes.find((e) => e.id === u.episode_id).date })) };
-        }
-        if (s.includes("date(datetime(p.updated_at")) {
-          const jst = (ts) => {
-            const d = new Date(String(ts).replace(" ", "T") + "Z");
-            return Number.isNaN(d.getTime()) ? null
-              : new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10);
-          };
-          const days = new Set([...progress.values()]
-            .filter((p) => p.user_email === args[0] &&
-              (p.status !== "not_started" || p.blind_done > 0 ||
-               p.score !== null && p.score !== undefined ||
-               p.first_listen_pct !== null && p.first_listen_pct !== undefined ||
-               (p.extra_progress_json && p.extra_progress_json !== "[]")))
-            .map((p) => jst(p.updated_at)).filter(Boolean));
-          return { results: [...days].map((d) => ({ d })) };
-        }
-        if (s.includes("questions_json AS questions_json")) {
-          return { results: [...progress.values()]
-            .filter((p) => p.user_email === args[0])
-            .map((p) => { const ep = episodes.find((e) => e.id === p.episode_id);
-              return { date: ep.date, issue_no: ep.issue_no,
-                questions_json: ep.questions_json,
-                retell_checkpoints_json: ep.retell_checkpoints_json,
-                score: p.score ?? null,
-                first_listen_pct: p.first_listen_pct ?? null,
-                retell_score: p.retell_score ?? null,
-                chunk_retells_json: p.chunk_retells_json || "[]",
-                shadowing_json: p.shadowing_json || "[]",
-                retell_done: p.retell_done || 0,
-                has_retell_text: p.retell_transcript ? 1 : 0,
-                retell_mode: p.retell_mode || "voice",
-                dictations_json: p.dictations_json || "[]" }; })
-            .sort((a, b) => a.date.localeCompare(b.date)) };
-        }
-        if (s.includes("p.retell_score IS NOT NULL")) {
-          return { results: [...progress.values()]
-            .filter((p) => p.user_email === args[0] &&
-              (p.retell_score !== null && p.retell_score !== undefined || p.retell_skipped))
-            .map((p) => { const ep = episodes.find((e) => e.id === p.episode_id);
-              return { date: ep.date, issue_no: ep.issue_no,
-                retell_score: p.retell_score ?? null,
-                retell_skipped: p.retell_skipped || 0 }; })
-            .sort((a, b) => a.date.localeCompare(b.date)) };
-        }
-        if (s.includes("p.first_listen_pct IS NOT NULL")) {
-          return { results: [...progress.values()]
-            .filter((p) => p.user_email === args[0] &&
-              p.first_listen_pct !== null && p.first_listen_pct !== undefined)
-            .map((p) => { const ep = episodes.find((e) => e.id === p.episode_id);
-              return { date: ep.date, issue_no: ep.issue_no,
-                first_listen_pct: p.first_listen_pct }; })
-            .sort((a, b) => a.date.localeCompare(b.date)) };
-        }
-        if (s.startsWith("SELECT date, issue_no, title FROM episodes")) {
-          return { results: [...episodes].sort((a, b) => a.date.localeCompare(b.date))
-            .map((e) => ({ date: e.date, issue_no: e.issue_no, title: e.title })) };
-        }
-        if (s.includes("GROUP BY c.episode_id")) {
-          const byEpKind = new Map();
-          for (const c of corrections.filter((c) => c.user_email === args[0])) {
-            const ep = episodes.find((e) => e.id === c.episode_id);
-            // Learner summary binds [email, from, to]; stats binds [email].
-            if (args.length > 1 && (ep.date < args[1] || ep.date > args[2]))
-              continue;
-            const key = `${ep.date}:${c.kind}`;
-            const row = byEpKind.get(key) || { date: ep.date,
-              issue_no: ep.issue_no, kind: c.kind, n: 0 };
-            row.n += 1;
-            byEpKind.set(key, row);
-          }
-          return { results: [...byEpKind.values()] };
-        }
-        if (s.includes("FROM ai_corrections c")) {
-          return { results: corrections.filter((c) => c.user_email === args[0])
-            .sort((a, b) => b.id - a.id).slice(0, args[1])
-            .map((c) => { const ep = episodes.find((e) => e.id === c.episode_id);
-              return { ...c, date: ep.date, issue_no: ep.issue_no }; }) };
-        }
-        if (s.includes("GROUP BY error_type")) {
-          const byType = new Map();
-          for (const c of corrections.filter((c) => c.user_email === args[0])) {
-            // Learner summary binds [email, from, to]; summary binds [email].
-            if (args.length > 1) {
-              const ep = episodes.find((e) => e.id === c.episode_id);
-              if (!ep || ep.date < args[1] || ep.date > args[2]) continue;
-            }
-            byType.set(c.error_type, (byType.get(c.error_type) || 0) + 1);
-          }
-          return { results: [...byType].map(([error_type, n]) => ({ error_type, n })) };
-        }
-        if (s.includes("missed_words_text <> ''")) {
-          return { results: [...progress.values()].filter((p) => p.user_email === args[0] && p.missed_words_text)
-            .map((p) => ({
-              date: episodes.find((e) => e.id === p.episode_id).date,
-              missed_words_text: p.missed_words_text,
-            })) };
-        }
-        throw new Error(`mock all() unhandled: ${s}`);
-      },
-      async run() {
-        if (s.startsWith("INSERT INTO episodes")) {
-          const [date, issue_no, channel, title, youtube_url, video_id,
-            segment_start_sec, segment_end_sec, segment_label, transcript_url,
-            transcript_locator, transcript_text, questions_json, expressions_json,
-            retell_text, apply_text, why_text, study_notes_json, focus_cards_json,
-            step_prompts_json, retell_checkpoints_json, extra_segments_json,
-            has_transcript, has_study, has_focus, has_step_prompts,
-            has_checkpoints, has_extra_segments] = args;
-          const existing = episodes.find((e) => e.date === date);
-          const row = { date, issue_no, channel, title, youtube_url, video_id,
-            segment_start_sec, segment_end_sec, segment_label, transcript_url,
-            transcript_locator, transcript_text, questions_json, expressions_json,
-            retell_text, apply_text, why_text, study_notes_json, focus_cards_json,
-            step_prompts_json, retell_checkpoints_json, extra_segments_json };
-          if (existing) {
-            const keep = existing.transcript_text;
-            const keepStudy = existing.study_notes_json;
-            const keepFocus = existing.focus_cards_json;
-            const keepStepPrompts = existing.step_prompts_json;
-            const keepCheckpoints = existing.retell_checkpoints_json;
-            const keepExtraSegments = existing.extra_segments_json;
-            Object.assign(existing, row);
-            if (!has_transcript) existing.transcript_text = keep;
-            if (!has_study) existing.study_notes_json = keepStudy;
-            if (!has_focus) existing.focus_cards_json = keepFocus;
-            if (!has_step_prompts) existing.step_prompts_json = keepStepPrompts;
-            if (!has_checkpoints) existing.retell_checkpoints_json = keepCheckpoints;
-            if (!has_extra_segments) existing.extra_segments_json = keepExtraSegments;
-          }
-          else episodes.push({ id: nextEpisodeId++, ...row });
-          return { meta: {} };
-        }
-        if (s.startsWith("INSERT INTO progress")) {
-          const [episode_id, user_email, answers_json, score, blind_done, shadowing_json,
-            missed_words_text, status, notes, first_listen_pct,
-            retell_score, retell_transcript, retell_done, retell_skipped,
-            chunk_retells_json, extra_progress_json,
-            retell_mode, dictations_json] = args;
-          progress.set(`${episode_id}:${user_email}`, { episode_id, user_email,
-            answers_json, score, blind_done, shadowing_json, missed_words_text,
-            status, notes, first_listen_pct: first_listen_pct ?? null,
-            retell_score: retell_score ?? null,
-            retell_transcript: retell_transcript || "",
-            retell_done: retell_done || 0, retell_skipped: retell_skipped || 0,
-            chunk_retells_json: chunk_retells_json || "[]",
-            extra_progress_json: extra_progress_json || "[]",
-            retell_mode: retell_mode || "voice",
-            dictations_json: dictations_json || "[]",
-            updated_at: "now" });
-          return { meta: {} };
-        }
-        if (s.startsWith("INSERT INTO reviews")) {
-          const [episode_id, user_email, offset_days, due_date, sentences_json] = args;
-          const key = `${episode_id}:${user_email}:${offset_days}`;
-          const prev = reviews.get(key);
-          const complete = s.includes("COALESCE(reviews.done_at");
-          reviews.set(key, { episode_id, user_email, offset_days, due_date, sentences_json,
-            done_at: complete ? (prev?.done_at || "now") : (prev?.done_at || null) });
-          return { meta: {} };
-        }
-        if (s.startsWith("INSERT INTO uncertain_words")) {
-          const [episode_id, user_email, heard_text, context, at_sec] = args;
-          const row = { id: nextUncertainId++, episode_id, user_email, heard_text, context,
-            at_sec: at_sec ?? null,
-            status: "待讲解", reading: "", meaning: "", difference: "", example: "",
-            created_at: "now" };
-          uncertain.push(row);
-          return { meta: { last_row_id: row.id } };
-        }
-        if (s.startsWith("DELETE FROM uncertain_words")) {
-          const i = uncertain.findIndex((u) => u.id === args[0] && u.user_email === args[1]);
-          if (i >= 0) uncertain.splice(i, 1);
-          return { meta: {} };
-        }
-        if (s.startsWith("UPDATE uncertain_words") && s.includes("COALESCE(at_sec")) {
-          const [at_sec, context, id, user_email] = args;
-          const row = uncertain.find((u) => u.id === id && u.user_email === user_email);
-          if (row) {
-            if (row.at_sec === null || row.at_sec === undefined) row.at_sec = at_sec;
-            if (!row.context) row.context = context;
-          }
-          return { meta: {} };
-        }
-        if (s.startsWith("UPDATE uncertain_words") && s.includes("heard_text = ?")) {
-          const [heard_text, context, at_sec, id, user_email] = args;
-          const row = uncertain.find((u) => u.id === id && u.user_email === user_email);
-          if (row) {
-            Object.assign(row, { heard_text, context, at_sec });
-            if (s.includes("status = '待讲解'"))
-              Object.assign(row, { status: "待讲解", reading: "", meaning: "",
-                difference: "", example: "" });
-          }
-          return { meta: {} };
-        }
-        if (s.startsWith("UPDATE uncertain_words SET status = ?")) {
-          const [status, id, user_email] = args;
-          const row = uncertain.find((u) => u.id === id && u.user_email === user_email);
-          if (row) row.status = status;
-          return { meta: {} };
-        }
-        if (s.startsWith("UPDATE uncertain_words")) {
-          const [reading, meaning, difference, example, id] = args;
-          const row = uncertain.find((u) => u.id === id);
-          if (row) Object.assign(row, { reading, meaning, difference, example, status: "已讲解" });
-          return { meta: {} };
-        }
-        if (s.startsWith("DELETE FROM ai_corrections")) {
-          for (let i = corrections.length - 1; i >= 0; i--) {
-            const c = corrections[i];
-            if (c.user_email === args[0] && c.episode_id === args[1] &&
-                c.kind === args[2] && c.original_text === args[3])
-              corrections.splice(i, 1);
-          }
-          return { meta: {} };
-        }
-        if (s.startsWith("INSERT INTO ai_corrections")) {
-          const [episode_id, user_email, kind, original_text, error_type,
-            error_original, corrected_text, explanation, input_mode] = args;
-          corrections.push({ id: nextCorrectionId++, episode_id, user_email, kind,
-            original_text, error_type, error_original, corrected_text,
-            explanation, input_mode: input_mode || "voice", created_at: "now" });
-          return { meta: {} };
-        }
-        if (s.startsWith("INSERT INTO free_sessions")) {
-          const [episode_id, user_email, mode, duration_sec, input_mode] = args;
-          const row = { id: nextFreeId++, episode_id, user_email, mode,
-            duration_sec, input_mode: input_mode || "voice",
-            created_at: new Date().toISOString().slice(0, 19).replace("T", " ") };
-          freeSessions.push(row);
-          return { meta: { last_row_id: row.id } };
-        }
-        throw new Error(`mock run() unhandled: ${s}`);
-      },
-    };
-    return stmt;
-  }
-
-  return { prepare, _state: { episodes, progress, uncertain, reviews, corrections, freeSessions } };
-}
-
-function makeR2() {
-  const store = new Map();
-  return {
-    async put(key, buf, opts = {}) {
-      store.set(key, { body: buf, size: buf.byteLength ?? buf.length,
-        httpMetadata: opts.httpMetadata || {}, customMetadata: opts.customMetadata || {} });
-    },
-    async get(key) { return store.get(key) || null; },
-    async head(key) { return store.get(key) || null; },
-    async delete(key) { store.delete(key); },
-    async list({ prefix = "" } = {}) {
-      return { objects: [...store.entries()]
-        .filter(([k]) => k.startsWith(prefix))
-        .map(([key, v]) => ({ key, size: v.size, customMetadata: v.customMetadata })),
-        truncated: false };
-    },
-    _store: store,
-  };
-}
-
-const env = () => ({
-  DB: makeDb(),
-  RECORDINGS: makeR2(),
-  APP_PASSWORD: "test-password",
-  SESSION_SECRET: "test-secret",
-  ADMIN_TOKEN: "test-admin",
-  ASSETS: { fetch: async () => new Response("<html>app</html>") },
-});
-
-const req = (path, options = {}) =>
-  new Request(`https://listening.example${path}`, options);
-const jsonReq = (path, method, body, headers = {}) => req(path, {
-  method,
-  headers: { "content-type": "application/json", ...headers },
-  body: JSON.stringify(body),
-});
+const setUpdated = (e, utc, email = null, epDate = null) => e.DB._db.prepare(
+  `UPDATE progress SET updated_at = ? WHERE (? IS NULL OR user_email = ?) AND (? IS NULL OR episode_id = (SELECT id FROM episodes WHERE date = ?))`,
+).run(utc, email, email, epDate, epDate);
+const addCorrections = (e, ...rows) => { for (const r of rows) e.DB._db.prepare(
+  `INSERT INTO ai_corrections (episode_id, user_email, kind, original_text, error_type, error_original, corrected_text, explanation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+).run(r.episode_id, r.user_email, r.kind, r.original_text, r.error_type, r.error_original, r.corrected_text, r.explanation); };
+const countCorrections = (e) => e.DB._db.prepare("SELECT COUNT(*) AS n FROM ai_corrections").get().n;
 
 const episodeBody = {
   date: "2026-12-17", issueNo: 1, channel: "Learn Japanese with Noriko",
@@ -749,6 +281,15 @@ test("review queue: due at +3/+7 days, overdue stays, per-user completion", asyn
     { ...episodeBody, date: "2026-12-20", issueNo: 4 },
     { authorization: "Bearer test-admin" }), e);
 
+  // B has practised nothing, so nothing is due for B. A practises both.
+  const practise = (date, email) => worker.fetch(jsonReq(`/api/progress/${date}`, "PUT",
+    { blindDone: 1, retellDone: true }, { "cf-access-authenticated-user-email": email }), e);
+  for (const d of ["2026-12-17", "2026-12-20"]) await practise(d, "a@example.com");
+  const none = await (await worker.fetch(req("/api/reviews?today=2026-12-24",
+    { headers: { "cf-access-authenticated-user-email": "b@example.com" } }), e)).json();
+  assert.equal(none.due.length, 0);
+  await practise("2026-12-17", "b@example.com");
+
   // Day +2: nothing due, next due is 12-20 (12-17 + 3).
   let res = await worker.fetch(req("/api/reviews?today=2026-12-19"), e);
   let data = await res.json();
@@ -836,7 +377,8 @@ test("recording: per-user R2 storage, latest only, meta in detail and reviews", 
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type"), "audio/webm");
 
-  // Review queue carries the recording meta for A.
+  // Review queue carries the recording meta for A, once the episode is practised.
+  await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT", { blindDone: 1, retellDone: true }, { cookie: cookieA }), e);
   res = await worker.fetch(req("/api/reviews?today=2026-12-20", { headers: { cookie: cookieA } }), e);
   assert.equal((await res.json()).due[0].recording.durationSec, 42);
 
@@ -984,61 +526,6 @@ test("ai models: upstream /models when AI_MODELS unset, cached, failure allows m
   }
 });
 
-// ---- 2026-12-20 回归/不变量测试：修过的 bug 钉住，别再犯 ----
-
-// 前端纯逻辑从 app.js 标记区抽出验证（无 DOM）。
-function pureLogic() {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  return new Function(`${block}; return { onboardShouldShow, pickFocusCards, abSetA, abSetB, ctxShouldOpen, pbAutoAction, scoreRetell, frameKeywords, retellGateOk, roundEnterBlock, checkpointMarkersVisible };`)();
-}
-
-test("regression: AB loop rejects B before A, moving A past B clears B", () => {
-  const { abSetA, abSetB } = pureLogic();
-  assert.deepEqual(abSetB(null, 100, 0, 200), { ok: false, reason: "no-a" });
-  assert.equal(abSetB(100, 100, 0, 200).ok, false);       // B == A
-  assert.equal(abSetB(100, 90, 0, 200).ok, false);        // B < A
-  assert.equal(abSetB(100, 100.3, 0, 200).ok, false);     // too close
-  assert.deepEqual(abSetB(100, 110, 0, 200), { ok: true, b: 110 });
-  assert.equal(abSetB(100, 999, 0, 200).b, 200);          // clamped to segment
-  // Invariant sweep: accepted B always > A + 0.3.
-  for (let a = 0; a <= 200; a += 7) for (let t = 0; t <= 220; t += 11) {
-    const r = abSetB(a, t, 0, 200);
-    if (r.ok) assert.ok(r.b > a + 0.3, `a=${a} t=${t}`);
-  }
-  assert.deepEqual(abSetA(50, 80, 90, 0, 200), { a: 90, b: null }); // A past B clears B
-  assert.deepEqual(abSetA(50, 80, 60, 0, 200), { a: 60, b: 80 });
-  assert.equal(abSetA(50, 80, -5, 10, 200).a, 10);        // clamped to segment start
-});
-
-test("regression: focusCards fall back to generic unless exactly 3 complete", () => {
-  const { pickFocusCards } = pureLogic();
-  const generic = [{ title: "g", hint: "g" }];
-  const card = (n) => ({ title: `t${n}`, hint: `h${n}` });
-  assert.equal(pickFocusCards([card(1), card(2), card(3)], generic).length, 3);
-  assert.equal(pickFocusCards([card(1), card(2)], generic), generic);
-  assert.equal(pickFocusCards([], generic), generic);
-  assert.equal(pickFocusCards(undefined, generic), generic);
-  assert.equal(pickFocusCards("nope", generic), generic);
-  assert.equal(pickFocusCards([card(1), card(2), { title: "x" }], generic), generic);
-  assert.equal(pickFocusCards([card(1), card(2), card(3), card(4)], generic).length, 3);
-});
-
-test("regression: context menu only on selection inside content, never touch/input", () => {
-  const { ctxShouldOpen } = pureLogic();
-  const base = { inMenu: false, pointerType: "mouse", lastPointer: "mouse",
-    inInput: false, inApp: true, selectionText: "言葉", anchorInApp: true };
-  assert.equal(ctxShouldOpen(base), true);
-  assert.equal(ctxShouldOpen({ ...base, pointerType: "touch" }), false);
-  assert.equal(ctxShouldOpen({ ...base, lastPointer: "touch" }), false);
-  assert.equal(ctxShouldOpen({ ...base, inInput: true }), false);
-  assert.equal(ctxShouldOpen({ ...base, inApp: false }), false);
-  assert.equal(ctxShouldOpen({ ...base, selectionText: "" }), false);
-  assert.equal(ctxShouldOpen({ ...base, anchorInApp: false }), false);
-  assert.equal(ctxShouldOpen({ ...base, inMenu: true }), false);
-});
-
 test("regression: blindDone clamped to 0..3, score to 0..100", async () => {
   const e = env();
   await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
@@ -1098,157 +585,6 @@ test("latest episode in one request; transcript still owner-only there", async (
   assert.equal(res.status, 404);
 });
 
-test("static: versioned assets immutable, icons embedded fallback, no AI key in public", async () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  assert.match(html, /\/app\.js\?v=\d+/);
-  assert.match(html, /\/styles\.css\?v=\d+/);
-  const headers = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
-  assert.match(headers, /\/app\.js\n\s+Cache-Control: public, max-age=31536000, immutable/);
-  assert.match(headers, /\/styles\.css\n\s+Cache-Control: public, max-age=31536000, immutable/);
-  for (const f of ["app.js", "index.html", "styles.css"]) {
-    const src = readFileSync(new URL(`../public/${f}`, import.meta.url), "utf8");
-    assert.ok(!/AI_API_KEY\s*[:=]\s*["']/.test(src), f);
-    assert.ok(!/sk-[A-Za-z0-9]{16,}/.test(src), f);
-  }
-  // PNG icons fall back to the embedded copy when Static Assets 404s
-  // (CI snapshot has no PNG files), with a day-long cache.
-  const e = env();
-  e.ASSETS = { fetch: async () => new Response("no", { status: 404 }) };
-  const res = await worker.fetch(req("/icon-192.png"), e);
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("content-type"), "image/png");
-  assert.match(res.headers.get("cache-control"), /max-age=86400/);
-  assert.ok((await res.arrayBuffer()).byteLength > 1000);
-});
-
-test("design tokens + jl- components (issue #11): colors only from tokens.css", () => {
-  const read = (f) => readFileSync(new URL(`../public/${f}`, import.meta.url), "utf8");
-  const tokens = read("tokens.css");
-  const components = read("components.css");
-  const styles = read("styles.css");
-  const html = read("index.html");
-  const ui = read("ui.html");
-  const js = read("app.js");
-  const headers = read("_headers");
-  // Both themes define every color token from the issue table.
-  const colorTokens = ["--bg", "--bg-2", "--surface", "--surface-inverse", "--ink",
-    "--ink-muted", "--ink-inverse", "--line", "--line-strong", "--accent",
-    "--accent-ink", "--accent-soft", "--on-accent", "--listen", "--output",
-    "--kicker", "--good", "--good-soft", "--good-ink", "--record",
-    "--record-soft", "--nav-glass", "--scrim", "--shadow-float", "--shadow-knob"];
-  const light = tokens.match(/:root, \[data-theme="light"\] \{([\s\S]*?)\n\}/)[1];
-  const dark = tokens.match(/\[data-theme="dark"\] \{([\s\S]*?)\n\}/)[1];
-  for (const t of colorTokens) {
-    assert.ok(light.includes(`${t}:`), `light missing ${t}`);
-    assert.ok(dark.includes(`${t}:`), `dark missing ${t}`);
-  }
-  // Contrast fixes: --good light is #007a29; #8e8e93 text is gone everywhere.
-  assert.match(light, /--good: #007a29;/);
-  for (const src of [tokens, components, styles, html, ui, js])
-    assert.ok(!src.includes("#8e8e93"), "no #8e8e93 text");
-  // Load order tokens -> components -> styles, all versioned the same (?v=).
-  const order = ["/tokens.css?v=", "/components.css?v=", "/styles.css?v="]
-    .map((x) => html.indexOf(x));
-  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2],
-    "tokens.css before components.css before styles.css");
-  const versions = [...html.matchAll(/\/(?:tokens|components|styles)\.css\?v=(\d+)/g)]
-    .map((m) => m[1]);
-  assert.equal(new Set(versions).size, 1, "one ?v= for all stylesheets");
-  assert.ok(html.includes(`/app.js?v=${versions[0]}`), "app.js same ?v=");
-  for (const f of ["tokens.css", "components.css"])
-    assert.match(headers,
-      new RegExp(`/${f.replace(".", "\\.")}\\n\\s+Cache-Control: public, max-age=31536000, immutable`));
-  // No bare colors outside tokens.css (whitelist: #fff switch/slider knobs).
-  for (const [name, css] of [["components.css", components], ["styles.css", styles]]) {
-    const bare = css.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g) || [];
-    assert.deepEqual([...new Set(bare)], name === "components.css" ? ["#fff"] : [],
-      `${name} bare colors`);
-    assert.ok(!/var\(--(bg2|card|muted|blue|btn|bad|nav|dock|shadow|r-(sm|md|lg))[,)]/.test(css),
-      `${name} old variable aliases deleted`);
-  }
-  // Input borders use --line-strong (contrast fix 2).
-  assert.match(components, /\.jl-input,\.jl-textarea\{[^}]*border:1px solid var\(--line-strong\)/);
-  // All 16 controls exist in components.css and on the control page.
-  const controls = ["jl-btn", "jl-icon-btn", "jl-rec", "jl-field", "jl-switch",
-    "jl-seg", "jl-chip", "jl-tag", "jl-card", "jl-rounds", "jl-bars",
-    "jl-score", "jl-chart", "jl-player", "jl-track", "jl-lines", "jl-topnav",
-    "jl-tabbar", "jl-toast", "jl-dialog", "jl-sheet", "jl-state", "jl-skel"];
-  for (const c of controls) {
-    assert.ok(components.includes(`.${c}`), `components.css .${c}`);
-    assert.ok(ui.includes(c), `ui.html ${c}`);
-  }
-  assert.match(ui, /name="robots" content="noindex/);
-  assert.ok(ui.includes("data-theme-choice"), "ui.html theme toggle");
-  for (const state of ["is-hover", "is-active", "is-focus", "aria-busy", "aria-invalid"])
-    assert.ok(ui.includes(state), `ui.html state ${state}`);
-  // Existing pages use jl- classes; old button/segmented classes are gone.
-  assert.ok(!/class="btn[ "]/.test(js) && !js.includes("segmented"),
-    "app.js templates use jl-btn/jl-seg");
-  for (const c of ["jl-topnav", "jl-tabbar", "jl-player", "jl-track", "jl-toast", "jl-seg"])
-    assert.ok(html.includes(c), `index.html ${c}`);
-  // RecordButton touch rules.
-  assert.match(components, /\.jl-rec\{[^}]*touch-action:none/);
-  assert.match(components, /\.jl-rec\{[^}]*-webkit-touch-callout:none/);
-  assert.match(components, /prefers-reduced-motion:reduce/);
-});
-
-test("regression: segment end cannot seek-loop (qoe flood freeze, 2026-12-20)", () => {
-  const { pbAutoAction } = pureLogic();
-  const base = { state: 0, t: 200, segStart: 100, segEnd: 200, abA: null, abB: null,
-    loopAll: false, freeUntil: null, ended: false, fromTimer: true, cooldownOk: true };
-  // First timer tick at end: handle once.
-  assert.equal(pbAutoAction(base), "end");
-  // Latch set: never again, however many ticks/state changes follow.
-  assert.equal(pbAutoAction({ ...base, ended: true }), null);
-  // onStateChange path (fromTimer=false) must never auto-seek: that was the
-  // feedback loop seek -> statechange -> seek flooding youtube qoe stats.
-  assert.equal(pbAutoAction({ ...base, fromTimer: false }), null);
-  assert.equal(pbAutoAction({ ...base, state: 1, fromTimer: false }), null);
-  // Cooldown blocks repeat seeks while currentTime has not moved yet.
-  assert.equal(pbAutoAction({ ...base, cooldownOk: false }), null);
-  // Buffering/paused: hands off.
-  assert.equal(pbAutoAction({ ...base, state: 3 }), null);
-  assert.equal(pbAutoAction({ ...base, state: 2 }), null);
-  // AB loop and whole-segment loop still work from the timer, once per cooldown.
-  const ab = { ...base, state: 1, t: 150, abA: 110, abB: 150 };
-  assert.equal(pbAutoAction(ab), "ab");
-  assert.equal(pbAutoAction({ ...ab, cooldownOk: false }), null);
-  assert.equal(pbAutoAction({ ...ab, fromTimer: false }), null);
-  assert.equal(pbAutoAction({ ...base, state: 1, loopAll: true }), "loop");
-  // Shadow compare switch tick (B = segEnd, loopAll on): no replay from start.
-  assert.equal(pbAutoAction({ ...base, state: 1, loopAll: true,
-    suppressAuto: true }), null);
-  // Mid-segment: nothing.
-  assert.equal(pbAutoAction({ ...base, state: 1, t: 150 }), null);
-  // Transcript sentence playback (freeUntil) suppresses end handling.
-  assert.equal(pbAutoAction({ ...base, state: 1, freeUntil: 210 }), null);
-});
-
-test("player: iframe lives in the bar, hidden by clipping, expand is CSS-only", () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  // The one and only #player holder is static, inside the player bar, so
-  // re-rendering a view can never destroy/rebuild the iframe mid-playback.
-  assert.equal((html.match(/id="player"/g) || []).length, 1);
-  assert.match(html, /class="yt-stage" id="yt-stage"><div id="player">/);
-  assert.ok(!js.includes('id="player"'), "app.js templates must not recreate #player");
-  assert.match(html, /id="pb-video-toggle"[^>]*aria-expanded="false"/);
-  // No audio-mode veil anymore; video is hidden by default instead.
-  assert.ok(!js.includes("音声モード") && !css.includes("audio-veil"));
-  // Hidden state must not use display:none / visibility:hidden (some
-  // browsers pause the video); it keeps a real 200x113 box, clipped away.
-  const stage = css.match(/\.yt-stage\{([^}]*)\}/)[1];
-  assert.ok(!/display\s*:\s*none/.test(stage));
-  assert.ok(!/visibility\s*:\s*hidden/.test(stage));
-  assert.match(stage, /width:200px;height:113px/);
-  assert.match(stage, /clip-path:inset\(50%\)/);
-  assert.match(css, /\.yt-stage\.on\{[^}]*aspect-ratio:16\/9/);
-  // Expanding only toggles a class; it never touches the player object.
-  const toggle = js.match(/function setVideoShown\(on\) \{([\s\S]*?)\n\}/)[1];
-  assert.ok(!/ytPlayer|seekTo|playVideo|pauseVideo/.test(toggle));
-});
-
 test("stats: streak, first-listen rating, recordings; per-email isolated", async () => {
   const e = env();
   const admin = { authorization: "Bearer test-admin" };
@@ -1279,11 +615,7 @@ test("stats: streak, first-listen rating, recordings; per-email isolated", async
   // B only touches 12-19, no rating.
   await put("2026-12-19", { status: "done", blindDone: 3 }, cookieB);
   // Backdate updated_at (UTC) so JST activity days are 17/18/19 for A, 19 for B.
-  const rows = [...e.DB._state.progress.values()];
-  const setDay = (email, epDate, utc) => {
-    const ep = e.DB._state.episodes.find((x) => x.date === epDate);
-    rows.find((r) => r.user_email === email && r.episode_id === ep.id).updated_at = utc;
-  };
+  const setDay = (email, epDate, utc) => setUpdated(e, utc, email, epDate);
   setDay("a@example.com", "2026-12-17", "2026-12-17 01:00:00");
   setDay("a@example.com", "2026-12-18", "2026-12-17 16:00:00"); // JST 12-18 01:00
   setDay("a@example.com", "2026-12-19", "2026-12-19 01:00:00");
@@ -1330,49 +662,6 @@ test("stats: streak, first-listen rating, recordings; per-email isolated", async
   assert.equal((await res.json()).progress.firstListenPct, null);
 });
 
-test("retell scoring: coverage, duration, length, fallback, clamping", () => {
-  const { scoreRetell, frameKeywords, retellGateOk } = pureLogic();
-  const frames = [
-    { text: "○○のためだけじゃなく、○○も欲しいです。" },
-    { text: "せっかく○○するんだから、○○したいです。" },
-    { text: "自分にとって○○がよく分かりませんでした。" },
-  ];
-  assert.ok(frameKeywords(frames[0].text).includes("ためだけじゃなく"));
-  // Both first frames used, 45s, long transcript: near full marks.
-  const good = scoreRetell({ frames, durationSec: 45,
-    transcript: "仕事はお金のためだけじゃなく、自分の成長も欲しいです。" +
-      "せっかく日本に住んでいるんだから、日本語で話したいです。" +
-      "毎日少しずつ練習して、面接でも自分の言葉で話せるようになりたいです。" +
-      "コンビニのアルバイトでも、お客さんと話すことが増えました。" });
-  assert.equal(good.mode, "asr");
-  assert.deepEqual(good.missing, [2]);
-  assert.ok(good.score >= 75 && good.score <= 100, String(good.score));
-  // Nothing recognisable, short: low but not negative.
-  const bad = scoreRetell({ frames, durationSec: 3, transcript: "あのう、えっと" });
-  assert.deepEqual(bad.missing, [0, 1, 2]);
-  assert.ok(bad.score >= 0 && bad.score < 20, String(bad.score));
-  // Duration clamps at 45s for points and 180s overall; score clamps 0-100.
-  const long = scoreRetell({ frames, durationSec: 9999,
-    transcript: "ためだけじゃなく欲しいせっかくするんだからしたい自分にとってよく分かりません" .repeat(4) });
-  assert.equal(long.durationSec, 180);
-  assert.ok(long.score <= 100);
-  assert.equal(scoreRetell({ frames, durationSec: -5, transcript: "" }).durationSec, 0);
-  // Fallback: no transcript -> duration + self-rating; no self-rating -> null.
-  const fb = scoreRetell({ frames, durationSec: 45, transcript: "", selfRate: 60 });
-  assert.equal(fb.mode, "fallback");
-  assert.equal(fb.score, 60 + 24);
-  assert.equal(scoreRetell({ frames, durationSec: 45, transcript: "" }).score, null);
-  assert.equal(scoreRetell({ frames, durationSec: 45, transcript: "",
-    selfRate: 500 }).score, 100); // self-rate clamped
-  // Gate: spoken or skipped or legacy >=15s recording only.
-  assert.equal(retellGateOk({}, 0), false);
-  assert.equal(retellGateOk({ retellDone: true }, 0), true);
-  assert.equal(retellGateOk({ retellSkipped: true }, 0), true);
-  assert.equal(retellGateOk({}, 15), true);
-  assert.equal(retellGateOk({}, 14), false);
-  assert.equal(retellGateOk(null, 99), false);
-});
-
 test("speaking gate: done needs retell or skip; transcript stays private", async () => {
   const e = env();
   await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
@@ -1412,7 +701,7 @@ test("speaking gate: done needs retell or skip; transcript stays private", async
   assert.ok(!JSON.stringify(detailA).includes("自分の言葉で話しました"));
   const anon = await statusOf(null);
   assert.ok(!JSON.stringify(anon).includes("自分の言葉で話しました"));
-  for (const r of e.DB._state.progress.values()) r.updated_at = "2026-12-19 01:00:00";
+  setUpdated(e, "2026-12-19 01:00:00");
   // Stats: scores + skip count, per-email, no transcript anywhere.
   let res = await worker.fetch(req("/api/stats?today=2026-12-20",
     { headers: { cookie: cookieA } }), e);
@@ -1455,8 +744,6 @@ test("stepPrompts round-trip, shadow timestamp derived, survive rewrite", async 
   assert.equal(data.episode.stepPrompts.apply.zh, "套到自己的工作");
   assert.equal(data.episode.stepPrompts.shadow[0].t, 300);
 });
-
-// ---- AIチェック（自由産出の添削）と間違い記録（2026-12-20）----
 
 test("ai check: structured feedback saved per email, counts, re-check replaces", async () => {
   const e = env();
@@ -1552,61 +839,13 @@ test("ai check: structured feedback saved per email, counts, re-check replaces",
       date: "2026-12-17", kind: "retell", model: "m1", text: "カフェで働きました",
     }, authA), e);
     assert.equal(res.status, 502);
-    assert.equal(e.DB._state.corrections.length, 0);
+    assert.equal(countCorrections(e), 0);
     // Retell prompt tells the model ASR homophones are not errors.
     assert.match(sentBody.messages.map((m) => m.content).join("\n"),
       /音声認識の文字起こし/);
   } finally {
     globalThis.fetch = realFetch;
   }
-});
-
-test("pure: buildCheckRequest trims, caps, rejects empty/bad kind", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { buildCheckRequest, AI_ERROR_LABELS, pickFrameQuestion,
-    frameAnswerMode, frameUsedLabel } = new Function(
-    `${block}; return { buildCheckRequest, AI_ERROR_LABELS,
-      pickFrameQuestion, frameAnswerMode, frameUsedLabel };`)();
-  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "frame", text: " " }), null);
-  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "nope", text: "文" }), null);
-  assert.equal(buildCheckRequest({ kind: "frame", text: "文" }), null);
-  const req = buildCheckRequest({ date: "2026-12-17", kind: "review",
-    text: "  文です  ", task: "t", frameText: "f", model: "m" });
-  assert.deepEqual(req, { date: "2026-12-17", kind: "review", text: "文です",
-    task: "t", frameText: "f", model: "m", inputMode: "voice" });
-  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "retell",
-    text: "書きました。", inputMode: "type" }).inputMode, "type");
-  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "retell",
-    text: "書きました。", inputMode: "bogus" }).inputMode, "voice");
-  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "apply",
-    text: "あ".repeat(3000) }).text.length, 2000);
-  for (const t of ["particle", "tense", "conjugation", "collocation",
-                   "word_order", "meaning", "other"])
-    assert.ok(AI_ERROR_LABELS[t], t);
-  // Issue #4: spoken answers go through the same empty-text gate.
-  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "answer",
-    text: " " }), null);
-  assert.equal(buildCheckRequest({ date: "2026-12-17", kind: "answer",
-    text: "仕事のために勉強しました。", task: "なぜ勉強していますか。",
-    frameText: "○○のために" }).kind, "answer");
-  // Frame question: matching length wins; mismatch falls back to the
-  // frameTasks text; no task either -> generic spoken prompt.
-  const sp = { frameQuestions: [{ jp: "質問1です。", zh: "问题1" },
-                                 { jp: "質問2です。", zh: "问题2" }],
-               frameTasks: ["課題1です。", "課題2です。"] };
-  assert.deepEqual(pickFrameQuestion(sp, 1, 2), { jp: "質問2です。", zh: "问题2" });
-  assert.deepEqual(pickFrameQuestion(sp, 1, 3), { jp: "課題2です。", zh: "" });
-  assert.deepEqual(pickFrameQuestion({ frameQuestions: sp.frameQuestions }, 0, 1),
-    { jp: "このフレームを使って、自分のことを言ってください。", zh: "" });
-  assert.equal(pickFrameQuestion(null, 0, 0).jp,
-    "このフレームを使って、自分のことを言ってください。");
-  // No speech recognition -> type the answer instead.
-  assert.equal(frameAnswerMode(true), "voice");
-  assert.equal(frameAnswerMode(false), "type");
-  assert.equal(frameUsedLabel(true), "フレームを使いました。");
-  assert.equal(frameUsedLabel(false), "フレームを使っていません。");
 });
 
 test("frameQuestions: length gate, dropped whole, survive rewrite omission", async () => {
@@ -1745,7 +984,7 @@ test("ai check answer: usedFrame parsed/defaulted, per-email, re-check replaces,
     reply = "すみません、よく分かりません。";
     res = await answer(authA);
     assert.equal(res.status, 502);
-    assert.equal(e.DB._state.corrections.length, 1);
+    assert.equal(countCorrections(e), 1);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1829,114 +1068,6 @@ test("quick capture: atSec saved, duplicates merge, edit resets explanation", as
   assert.equal(res.status, 401);
 });
 
-test("pure: captureAtSec clamps, dedupeMissedWords merges, memoPauseTransition", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { captureAtSec, dedupeMissedWords, memoPauseTransition,
-    memoDefaultCollapsed } = new Function(
-    `${block}; return { captureAtSec, dedupeMissedWords, memoPauseTransition,
-      memoDefaultCollapsed };`)();
-  // 冻结时回退 6 秒（反应+打字延迟），钳制不早于片段起点
-  assert.equal(captureAtSec(321.6, 295, 410), 316);
-  assert.equal(captureAtSec(298, 295, 410), 295);  // 回退撞到起点
-  assert.equal(captureAtSec(100, 295, 410), 295);  // before segment
-  assert.equal(captureAtSec(999, 295, 410), 404);  // after segment, clamped then rewound
-  assert.equal(captureAtSec(NaN, 295, 410), null); // player not ready
-  assert.equal(captureAtSec(320, 410, 295), null);
-  assert.deepEqual(
-    dedupeMissedWords("割り切って\n推薦\n割り切って\n\n 別の言葉 ",
-      [{ heardText: "推薦" }]),
-    ["割り切って", "別の言葉"]);
-  assert.deepEqual(dedupeMissedWords("", [{ heardText: "x" }]), []);
-  assert.deepEqual(dedupeMissedWords("a\nb", []), ["a", "b"]);
-  // 记词自动暂停：播放中开始打字→暂停并预约恢复；保存/Esc→恢复
-  assert.deepEqual(memoPauseTransition(false, { type: "start", playing: true }),
-    { pendingResume: true, pause: true, resume: false });
-  assert.deepEqual(memoPauseTransition(true, { type: "done" }),
-    { pendingResume: false, pause: false, resume: true });
-  assert.deepEqual(memoPauseTransition(true, { type: "cancel" }),
-    { pendingResume: false, pause: false, resume: true });
-  // 暂停前没在播→不暂停、保存后也不恢复
-  assert.deepEqual(memoPauseTransition(false, { type: "start", playing: false }),
-    { pendingResume: false, pause: false, resume: false });
-  assert.deepEqual(memoPauseTransition(false, { type: "done" }),
-    { pendingResume: false, pause: false, resume: false });
-  // 保存失败保持暂停与预约；手动播放取消预约；重复 start 不丢预约
-  assert.deepEqual(memoPauseTransition(true, { type: "fail" }),
-    { pendingResume: true, pause: false, resume: false });
-  assert.deepEqual(memoPauseTransition(true, { type: "manual" }),
-    { pendingResume: false, pause: false, resume: false });
-  assert.deepEqual(memoPauseTransition(true, { type: "start", playing: false }),
-    { pendingResume: true, pause: false, resume: false });
-  // issue #23: 拖动/位置记忆已废止
-  // 默认开闭：保存选择优先；无保存时手机收起、桌面展开
-  assert.equal(memoDefaultCollapsed(null, true), true);
-  assert.equal(memoDefaultCollapsed(null, false), false);
-  assert.equal(memoDefaultCollapsed("0", true), false);
-  assert.equal(memoDefaultCollapsed("1", false), true);
-});
-
-test("memo dock/drawer: single entry, below AI panel and context menu (issue #23)", () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  // 旧两入口已撤，只剩悬浮窗一个输入
-  assert.ok(!html.includes("pb-quick") && !js.includes("quick-word-form"));
-  assert.equal((html.match(/id="memo-input"/g) || []).length, 1);
-  assert.ok(html.includes('id="memo-float"') && html.includes('id="memo-scrim"'));
-  assert.ok(!html.includes('id="memo-pill"'));
-  // 层级：memo z40 < AI scrim/panel z59/60 < 右键菜单 z80
-  assert.match(css, /\.memo-float\{[^}]*z-index:40/);
-  assert.match(css, /\.ai-panel\{[^}]*z-index:60/);
-  assert.match(css, /\.ctx-menu\{[^}]*z-index:80/);
-  // 停靠/抽屉：无拖动与位置记忆；抽屉开闭记忆、遮罩/Esc 关闭都在
-  assert.ok(!js.includes("jld-memo-pos") && js.includes("jld-memo-collapsed"));
-  assert.ok(!js.includes("bindMemoDrag") && js.includes("syncMemoDock"));
-  assert.ok(js.includes("memo-scrim") && js.includes("setMemoCollapsed(true"));
-  // 便签内CRUD：AI/直す/消す＋内联编辑，与第5步共用 saveWordEdit/deleteWordWithUndo
-  assert.ok(js.includes("memo-item") && js.includes("memo-ai") &&
-    js.includes("memo-edit-form") && js.includes("memo-del"));
-  assert.ok(js.includes("async function saveWordEdit"));
-  assert.ok((js.match(/deleteWordWithUndo\(btn/g) || []).length >= 3);
-  assert.match(css, /\.memo-item-main\{/);
-  assert.match(css, /\.memo-empty\{/);
-  // 第5步カードキュー：槽位廃止・1つずつ・テキスト/AI/次へ
-  assert.ok(!js.includes("missed-slot") && !js.includes("uncertain-form"));
-  assert.ok(js.includes("queue-card") && js.includes("queue-done") &&
-    js.includes("テキストを見る") && js.includes("/context"));
-  assert.match(css, /\.queue-card\{/);
-  // 编辑表单默认收起：[hidden] 不被 display 覆盖；便签无黄底
-  assert.match(css, /\.memo-edit-form\[hidden\]/);
-  assert.ok(!css.includes("#fff3a6") && !css.includes("#d8b93a"));
-});
-
-test("pure: onboardShouldShow only before seen; onboarding + progressive disclosure present", () => {
-  const { onboardShouldShow } = pureLogic();
-  assert.equal(onboardShouldShow(null), true);
-  assert.equal(onboardShouldShow(""), true);
-  assert.equal(onboardShouldShow("1"), false);
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  assert.match(html, /id="onboard"/);
-  assert.match(html, /id="howto-btn"/);
-  assert.match(html, /id="streak-chip"/);
-  assert.doesNotMatch(html, /memo-submit/); // 回车即存、无大按钮
-  assert.match(html, /app.js\?v=65/);
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  assert.match(js, /jld-onboarded-v1/);
-  assert.match(js, /function howHtml/);
-  assert.ok((js.match(/howHtml\(/g) || []).length >= 3, "instructions fold away");
-  // issue #10: onboarding is 4 cards for the new 4-round flow
-  const onboard = js.split("const ONBOARD_STEPS = [")[1].split("];")[0];
-  assert.equal((onboard.match(/title:/g) || []).length, 4);
-  assert.match(js, /streak-chip/);
-  assert.match(js, /round-progress/); assert.doesNotMatch(js, /hero-play|step-dots/);
-  assert.match(js, /celebrate/);
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(css, /\.streak-chip\{/);
-  assert.match(css, /\.round-menu-item\.done/);
-});
-
 test("step5 queue: context lines owner-only, status mark per-user", async () => {
   const e = env();
   const body = { ...episodeBody, transcriptLines: [
@@ -1984,89 +1115,6 @@ test("step5 queue: context lines owner-only, status mark per-user", async () => 
   assert.equal((await res.json()).uncertainWords[0].status, "已讲解");
 });
 
-test("structure: nav today/practice/records, transcript only on result (issue #10)", () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  // Nav is today/practice/records in both bars; no bottom step dock.
-  assert.equal((html.match(/data-view=/g) || []).length, 6);
-  assert.match(html, /data-view="practice"/);
-  assert.doesNotMatch(html, /data-view="(review|calendar|history|words)"/);
-  assert.doesNotMatch(html, /id="bottombar"|id="prev-btn"|id="next-btn"/);
-  assert.match(js, /recordsNavHtml/);
-  assert.match(js, /async function renderPractice\(\)/);
-  // Transcript/study material is injected only when entering result:
-  // the episode template itself carries empty slots, never the text.
-  const template = js.split('data-round="result"')[1].split('data-round="start"')[0];
-  assert.doesNotMatch(template, /transcriptBlockHtml|studyHtml\(ep\)/);
-  assert.match(template, /id="result-transcript"/);
-  const inject = js.split("function injectResultMaterial()")[1].split("\nasync function loadResultExtras")[0];
-  assert.match(inject, /transcriptBlockHtml\(current\.episode\)/);
-  assert.match(inject, /studyHtml\(current\.episode\)/);
-  const checkPanel = js.split('data-round="check"')[1].split('data-round="result"')[0];
-  assert.doesNotMatch(checkPanel, /transcript|詳しい解説/);
-  // Stats card hidden until done; no manual status buttons.
-  assert.match(js, /slot\.hidden = !done/);
-  assert.doesNotMatch(js, /data-status/);
-  // Mobile: practice hides the tab bar; memo opens as a bottom sheet.
-  assert.match(css, /body\.practicing \.jl-tabbar\{display:none\}/);
-  assert.match(css, /@media \(max-width:719px\)/);
-  assert.match(html, /id="pb-memo-btn"/);
-  assert.match(html, /id="pb-checkpoints"/);
-  // No duplicate literal ids in the episode page markup (renderEpisode +
-  // shadowBoxHtml): getElementById would bind only the first one, leaving
-  // the later button dead (③「確かめるへ」regression, PR #22 review).
-  const episodeMarkup =
-    js.split("function shadowBoxHtml(ep)")[1]
-      .split("\nfunction renderShadowLoopCount")[0] +
-    js.split("async function renderEpisode(date)")[1]
-      .split("\nfunction ratingChartHtml")[0];
-  const ids = [...episodeMarkup.matchAll(/id="([^"$]+)"/g)].map((m) => m[1]);
-  const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
-  assert.deepEqual([...new Set(dupes)], [], `duplicate ids: ${dupes}`);
-  assert.match(episodeMarkup, /id="shadow-to-check-btn">確かめるへ/);
-  assert.match(js, /getElementById\("shadow-to-check-btn"\)\.onclick/);
-});
-
-test("deriveStatus + computeDayScore pure logic", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { deriveStatus, computeDayScore } = new Function(
-    `${block}; return { deriveStatus, computeDayScore };`)();
-  assert.equal(deriveStatus(null), "not_started");
-  assert.equal(deriveStatus({}), "not_started");
-  assert.equal(deriveStatus({ blindDone: 1 }), "in_progress");
-  const full = { blindDone: 3, retellDone: true, score: 3,
-    shadowing: [true, false, false] };
-  assert.equal(deriveStatus(full), "done");
-  assert.equal(deriveStatus({ ...full, retellDone: false,
-    retellSkipped: true }), "done");
-  // Issue #7 minimum completion: questions/shadowing are bonus only.
-  assert.equal(deriveStatus({ ...full, shadowing: [false] }), "done");
-  assert.equal(deriveStatus({ ...full, score: null }), "done");
-  assert.equal(deriveStatus({ blindDone: 1,
-    chunkRetells: [{ i: 0, durationSec: 8, transcript: "言いました" }] }),
-    "done");
-  assert.equal(deriveStatus({ blindDone: 1, retellSkipped: true }), "done");
-  assert.equal(deriveStatus({ blindDone: 1,
-    chunkRetells: [{ i: 0, durationSec: 0, transcript: "", skipped: true }] }),
-    "in_progress");
-  assert.equal(deriveStatus({ retellDone: true }), "in_progress");
-  // Legacy done with gate passed stays done even if criteria incomplete.
-  assert.equal(deriveStatus({ status: "done", retellSkipped: true }), "done");
-  assert.equal(deriveStatus({ status: "done" }), "not_started");
-  // Day score: 50/30/20, AI error -20 each, missing parts renormalized.
-  assert.equal(computeDayScore({}), null);
-  assert.equal(computeDayScore({ retellScore: 80 }), 80);
-  assert.equal(computeDayScore({ retellScore: 80, questionScore: 3,
-    questionTotal: 4 }), Math.round((50 * 80 + 30 * 75) / 80));
-  assert.equal(computeDayScore({ retellScore: 80, questionScore: 4,
-    questionTotal: 4, aiErrorCount: 2 }),
-    Math.round((50 * 80 + 30 * 100 + 20 * 60) / 100));
-  assert.equal(computeDayScore({ aiErrorCount: 9 }), 0);
-});
-
 test("stats dayScores: weighted, AI errors counted, per-email", async () => {
   const e = env();
   const body = { ...episodeBody,
@@ -2084,10 +1132,9 @@ test("stats dayScores: weighted, AI errors counted, per-email", async () => {
   await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
     { blindDone: 3, score: 3, shadowing: [true], retellDone: true,
       retellScore: 80 }, { cookie: cookieA }), e);
-  for (const r of e.DB._state.progress.values())
-    r.updated_at = "2026-12-19 01:00:00";
+  setUpdated(e, "2026-12-19 01:00:00");
   // Two AI errors for A via direct correction rows in mock state.
-  e.DB._state.corrections.push(
+  addCorrections(e,
     { id: 1, episode_id: 1, user_email: "a@example.com", kind: "frame",
       original_text: "x", error_type: "particle", error_original: "x",
       corrected_text: "y", explanation: "", created_at: "now" },
@@ -2106,7 +1153,6 @@ test("stats dayScores: weighted, AI errors counted, per-email", async () => {
   assert.deepEqual(data.dayScores, []);
 });
 
-// ---- issue #2: 第2遍听时分段复述 ----
 test("retellCheckpoints round-trip and survive rewrite without them", async () => {
   const e = env();
   const retellCheckpoints = [
@@ -2203,31 +1249,6 @@ test("chunkRetells only in own progress, never public/other/stats", async () => 
   assert.equal(res.status, 401);
 });
 
-test("pure: defaultCheckpoints and nextCheckpoint rules", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { defaultCheckpoints, nextCheckpoint } =
-    new Function(`${block}; return { defaultCheckpoints, nextCheckpoint };`)();
-  const cps = defaultCheckpoints(305, 414); // 109s segment
-  assert.equal(cps.length, 3);
-  assert.ok(cps[0].t < cps[1].t && cps[1].t < cps[2].t);
-  assert.equal(cps[2].t, 413); // segEnd-1, never segEnd itself
-  assert.ok(cps.every((c) => c.jp));
-  const base = { checkpoints: cps, done: [], abActive: false, memoTyping: false };
-  assert.equal(nextCheckpoint({ ...base, t: cps[0].t - 1 }), null);
-  assert.equal(nextCheckpoint({ ...base, t: cps[0].t }).i, 0);
-  // AB loop active or memo typing: never pause
-  assert.equal(nextCheckpoint({ ...base, t: cps[0].t, abActive: true }), null);
-  assert.equal(nextCheckpoint({ ...base, t: cps[0].t, memoTyping: true }), null);
-  // done point never re-triggers, even after seeking back before it
-  assert.equal(nextCheckpoint({ ...base, t: cps[0].t + 5, done: [0] }), null);
-  assert.equal(nextCheckpoint({ ...base, t: cps[1].t, done: [0] }).i, 1);
-  assert.equal(nextCheckpoint({ ...base, t: 414, done: [0, 1, 2] }), null);
-  // tick landing in the end zone [segEnd-0.08, segEnd) still opens last card
-  assert.equal(nextCheckpoint({ ...base, t: 414 - 0.05, done: [0, 1] }).i, 2);
-});
-
 test("shadow recordings: per-email isolation, 5 cap replaces oldest, limits", async () => {
   const e = env();
   await worker.fetch(jsonReq("/api/admin/episodes", "POST", episodeBody,
@@ -2286,66 +1307,6 @@ test("shadow recordings: per-email isolation, 5 cap replaces oldest, limits", as
   assert.equal(res.status, 404);
 });
 
-test("pure: shadowRangeState, shadowAutoChecks ±1s, merge = manual deriveStatus", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus,
-    shadowScore } = new Function(
-    `${block}; return { shadowRangeState, shadowAutoChecks, mergeShadowChecks, deriveStatus, shadowScore };`)();
-  assert.equal(shadowRangeState(null, null).ok, false);
-  assert.equal(shadowRangeState(300, null).reason, "no-ab");
-  assert.equal(shadowRangeState(300, 331).reason, "too-long");
-  assert.deepEqual(shadowRangeState(300.4, 312), { ok: true, a: 300, b: 312 });
-  const lines = [{ text: "文1", t: 305 }, { text: "文2", t: 340 }, { text: "文3" }];
-  assert.deepEqual(shadowAutoChecks(lines, [{ a: 304 }]), [true, false, false]);
-  assert.deepEqual(shadowAutoChecks(lines, [{ a: 306 }]), [true, false, false]);
-  assert.deepEqual(shadowAutoChecks(lines, [{ a: 303 }]), [false, false, false]);
-  assert.deepEqual(shadowAutoChecks(lines, [{ a: 341 }]), [false, true, false]);
-  // auto check feeds deriveStatus exactly like a manual check
-  const base = { blindDone: 1, retellDone: true, score: 3 };
-  const auto = mergeShadowChecks([false, false, false], lines, [{ a: 305 }]);
-  assert.equal(deriveStatus({ ...base, shadowing: auto }), "done");
-  assert.equal(deriveStatus({ ...base, shadowing: [true, false, false] }), "done");
-  const none = mergeShadowChecks([false, false, false], lines, [{ a: 320 }]);
-  // Shadowing is bonus since issue #7: blind + gate already completes.
-  assert.equal(deriveStatus({ ...base, shadowing: none }), "done");
-  assert.equal(shadowScore(none), null);
-  // manual checks survive merging
-  assert.deepEqual(mergeShadowChecks([false, true, false], lines, []),
-    [false, true, false]);
-});
-
-test("frame answer UI: voice entry per frame, typing fallback, migration 012", () => {
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  // Every frame card carries the spoken-answer block; recording reuses
-  // the shared capture from issue #2, transcript stays editable.
-  assert.ok(js.includes("frameAnswerHtml(ep, i)"));
-  assert.ok(js.includes("声で答える") && js.includes("frame-answer-text-"));
-  assert.ok(js.includes("bindFrameAnswers()"));
-  assert.match(js, /frameAnswerCapture[\s\S]*?startVoiceCapture\(\{ maxSec: 60/);
-  // No speech recognition -> button hidden, type-the-answer message.
-  assert.ok(js.includes("このブラウザでは音声認識が使えません。答えを書いてください。"));
-  assert.ok(js.includes('kind: "answer"'));
-  assert.match(css, /\.frame-answer\{/);
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /styles\.css\?v=65/);
-  // Migration rebuilds the table with the answer kind and copies rows.
-  const migration = readFileSync(
-    new URL("../migrations/012-ai-answer-kind.sql", import.meta.url), "utf8");
-  assert.match(migration, /CREATE TABLE ai_corrections_new/);
-  assert.match(migration, /'answer'/);
-  assert.match(migration, /INSERT INTO ai_corrections_new[\s\S]*SELECT[\s\S]*FROM ai_corrections;/);
-  assert.match(migration, /DROP TABLE ai_corrections;/);
-  assert.match(migration, /ALTER TABLE ai_corrections_new RENAME TO ai_corrections;/);
-  assert.match(migration, /CREATE INDEX idx_corrections_user/);
-  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
-  assert.match(schema, /kind IN \('retell', 'frame', 'apply', 'review', 'answer'\)/);
-});
-
-// ---- issue #5: もう一段（同一视频加练片段）----
 test("extraSegments: validation, dropped invalid, survive rewrite omission", async () => {
   const admin = { authorization: "Bearer test-admin",
     "cf-connecting-ip": "203.0.113.5" };
@@ -2454,17 +1415,13 @@ test("extraProgress: per-email, never changes main status or day score", async (
   let res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
     mainDone, authA), e);
   assert.equal(res.status, 200);
-  [...e.DB._state.progress.values()]
-    .find((r) => r.user_email === "a@example.com").updated_at =
-    "2026-12-21 01:00:00";
+  setUpdated(e, "2026-12-21 01:00:00", "a@example.com");
   const statsBefore = await (await worker.fetch(
     req("/api/stats?today=2026-12-21", { headers: authA }), e)).json();
   res = await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
     { ...mainDone, extraProgress: extraDone }, authA), e);
   assert.equal(res.status, 200);
-  [...e.DB._state.progress.values()]
-    .find((r) => r.user_email === "a@example.com").updated_at =
-    "2026-12-21 01:00:00";
+  setUpdated(e, "2026-12-21 01:00:00", "a@example.com");
   const statsAfter = await (await worker.fetch(
     req("/api/stats?today=2026-12-21", { headers: authA }), e)).json();
   assert.deepEqual(statsAfter.dayScores, statsBefore.dayScores,
@@ -2515,9 +1472,7 @@ test("extraProgress activity counts for the streak, rule otherwise unchanged", a
   await worker.fetch(jsonReq("/api/progress/2026-12-17", "PUT",
     { extraProgress: [{ i: 0, blindDone: 2, chunkRetells: [],
       doneAt: "2026-12-20T01:00:00Z" }] }, authA), e);
-  const row = [...e.DB._state.progress.values()]
-    .find((r) => r.user_email === "a@example.com");
-  row.updated_at = "2026-12-20 01:00:00"; // JST 2026-12-20 10:00
+  setUpdated(e, "2026-12-20 01:00:00", "a@example.com"); // JST 2026-12-20 10:00
   let data = await (await worker.fetch(
     req("/api/stats?today=2026-12-20", { headers: authA }), e)).json();
   assert.equal(data.streak.current, 1);
@@ -2528,86 +1483,6 @@ test("extraProgress activity counts for the streak, rule otherwise unchanged", a
     req("/api/stats?today=2026-12-20", { headers: authB }), e)).json();
   assert.equal(data.streak.current, 0);
   assert.equal(data.streak.totalDays, 0);
-});
-
-test("pure: extra segment bounds drive captureAtSec, pbAutoAction, AB clamp", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { pickExtraSegments, segmentBounds, extraEntryVisible,
-    extraProgressEntry, captureAtSec, pbAutoAction, abSetA, abSetB,
-    deriveStatus } = new Function(`${block}; return { pickExtraSegments,
-      segmentBounds, extraEntryVisible, extraProgressEntry, captureAtSec,
-      pbAutoAction, abSetA, abSetB, deriveStatus };`)();
-  const ep = { segmentStartSec: 295, segmentEndSec: 410,
-    extraSegments: [{ startSec: 410, endSec: 520, label: "続き" },
-      { startSec: 520, endSec: 640, label: "" },
-      { startSec: 640, endSec: 760, label: "3つ目" }] };
-  assert.equal(pickExtraSegments(ep).length, 2);
-  assert.deepEqual(segmentBounds(ep, null),
-    { start: 295, end: 410, label: "", extraIndex: null });
-  assert.deepEqual(segmentBounds(ep, 0),
-    { start: 410, end: 520, label: "続き", extraIndex: 0 });
-  assert.equal(segmentBounds(ep, 9).extraIndex, null); // out of range -> main
-  assert.deepEqual(pickExtraSegments({}), []);
-  // entry only after main done and only when extra segments exist
-  const done = { blindDone: 1, retellDone: true, score: 2,
-    shadowing: [true, false, false] };
-  assert.equal(deriveStatus(done), "done");
-  assert.equal(extraEntryVisible(done, ep), true);
-  // Minimum completion (issue #7) already opens the extra entry.
-  assert.equal(extraEntryVisible({ ...done, score: null }, ep), true);
-  assert.equal(extraEntryVisible({ ...done, blindDone: 0 }, ep), false);
-  assert.equal(extraEntryVisible(done, { ...ep, extraSegments: [] }), false);
-  assert.deepEqual(extraProgressEntry([], 1),
-    { i: 1, blindDone: 0, chunkRetells: [], doneAt: null });
-  // memo capture clamps at the extra segment start (original video seconds)
-  const b = segmentBounds(ep, 0);
-  assert.equal(captureAtSec(413, b.start, b.end), 410);
-  assert.equal(captureAtSec(460, b.start, b.end), 454);
-  assert.equal(captureAtSec(999, b.start, b.end), 514);
-  // end-of-segment is judged at the extra end, not the main end
-  const auto = { suppressAuto: false, fromTimer: true, cooldownOk: true,
-    state: 1, segStart: b.start, segEnd: b.end, abA: null, abB: null,
-    loopAll: false, freeUntil: null, ended: false };
-  assert.equal(pbAutoAction({ ...auto, t: 410 }), null);
-  assert.equal(pbAutoAction({ ...auto, t: 519 }), null);
-  assert.equal(pbAutoAction({ ...auto, t: 520 }), "end");
-  // AB points clamp inside the extra segment
-  assert.equal(abSetA(null, null, 300, b.start, b.end).a, 410);
-  assert.equal(abSetB(500, 999, b.start, b.end).b, 520);
-});
-
-test("extra segment UI: entry after done, back button, migration 013", () => {
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  assert.ok(js.includes("もう一段") && js.includes("今日の区間に戻る"));
-  assert.ok(js.includes("extra-entry-slot") && js.includes("renderExtraEntry()"));
-  assert.ok(js.includes("enterExtra(") && js.includes("exitExtra()"));
-  assert.ok(js.includes("extra-blind-1") && js.includes("extra-blind-2"));
-  // switching segments never rebuilds the iframe (INVARIANTS 14)
-  const switchBody = js.split("function switchSegment")[1]
-    .split("\nfunction ")[0];
-  assert.ok(!switchBody.includes("YT.Player"));
-  assert.ok(!switchBody.includes("cueVideoById"));
-  assert.ok(switchBody.includes("segStart = bounds.start"));
-  // chunk card and shadow box are moved, not recreated
-  assert.ok(js.includes('getElementById("extra-chunk-slot")'));
-  assert.ok(js.includes('getElementById("extra-shadow-slot")'));
-  assert.match(css, /\.extra-entry\{/);
-  assert.match(css, /\.extra-view\[hidden\]/);
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /styles\.css\?v=65/);
-  const migration = readFileSync(
-    new URL("../migrations/013-extra-segments.sql", import.meta.url), "utf8");
-  assert.match(migration,
-    /ALTER TABLE episodes ADD COLUMN extra_segments_json TEXT NOT NULL DEFAULT '\[\]';/);
-  assert.match(migration,
-    /ALTER TABLE progress ADD COLUMN extra_progress_json TEXT NOT NULL DEFAULT '\[\]';/);
-  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
-  assert.match(schema, /extra_segments_json TEXT NOT NULL DEFAULT '\[\]'/);
-  assert.match(schema, /extra_progress_json TEXT NOT NULL DEFAULT '\[\]'/);
 });
 
 test("free sessions: per-email, progress/reviews/streak untouched (issue #6)", async () => {
@@ -2627,9 +1502,7 @@ test("free sessions: per-email, progress/reviews/streak untouched (issue #6)", a
     { answers: [0, 0, 1, 1], score: 2, blindDone: 3,
       shadowing: [true, false, false], retellDone: true, retellScore: 80,
       notes: "A" }, authA), e);
-  [...e.DB._state.progress.values()]
-    .find((r) => r.user_email === "a@example.com").updated_at =
-    "2026-12-20 01:00:00"; // JST 2026-12-20
+  setUpdated(e, "2026-12-20 01:00:00", "a@example.com"); // JST 2026-12-20
   const progressBefore = (await (await worker.fetch(
     req("/api/episodes/2026-12-17", { headers: authA }), e)).json()).progress;
   const statsBefore = await (await worker.fetch(
@@ -2706,9 +1579,9 @@ test("free sessions: per-email, progress/reviews/streak untouched (issue #6)", a
 
   // Weekly buckets: last 4x7 days ending today (JST), oldest first.
   // created_at is UTC; +9h decides the JST date.
-  const rows = e.DB._state.freeSessions;
-  rows[0].created_at = "2026-12-20 16:30:00"; // JST 2026-12-21 01:30
-  rows[1].created_at = "2026-12-13 15:00:00"; // JST 2026-12-14 00:00
+  const setMade = e.DB._db.prepare("UPDATE free_sessions SET created_at = ? WHERE id = (SELECT id FROM free_sessions ORDER BY id LIMIT 1 OFFSET ?)");
+  setMade.run("2026-12-20 16:30:00", 0); // JST 2026-12-21 01:30
+  setMade.run("2026-12-13 15:00:00", 1); // JST 2026-12-14 00:00
   const stats = await (await worker.fetch(
     req("/api/stats?today=2026-12-21", { headers: authA }), e)).json();
   assert.deepEqual(stats.freeWeekly, [
@@ -2738,101 +1611,7 @@ test("free sessions: per-email, progress/reviews/streak untouched (issue #6)", a
   assert.ok(statsC.freeThisWeek >= 1);
 });
 
-test("pure: free mode labels, weekly buckets, entry only for past episodes", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { freeModeLabel, freeEntryVisible, freeWeeklyCounts } =
-    new Function(`${block}; return { freeModeLabel, freeEntryVisible,
-      freeWeeklyCounts };`)();
-  assert.equal(freeModeLabel("listen"), "聞く");
-  assert.equal(freeModeLabel("retell"), "言う");
-  assert.equal(freeModeLabel("shadow"), "真似する");
-  assert.equal(freeModeLabel("nope"), "聞く");
-  assert.equal(freeEntryVisible("2026-12-20", "2026-12-21"), true);
-  assert.equal(freeEntryVisible("2026-12-21", "2026-12-21"), false);
-  assert.equal(freeEntryVisible("2026-12-22", "2026-12-21"), false);
-  assert.deepEqual(
-    freeWeeklyCounts(["2026-12-21", "2026-12-15", "2026-12-14",
-      "2026-11-24", "2026-11-23", "2026-12-22"], "2026-12-21"),
-    [
-      { from: "2026-11-24", to: "2026-11-30", count: 1 },
-      { from: "2026-12-01", to: "2026-12-07", count: 0 },
-      { from: "2026-12-08", to: "2026-12-14", count: 1 },
-      { from: "2026-12-15", to: "2026-12-21", count: 2 },
-    ]);
-  assert.deepEqual(freeWeeklyCounts([], "2026-12-21").map((b) => b.count),
-    [0, 0, 0, 0]);
-});
-
-test("free practice UI: entry, guards, no progress writes, migration 014", () => {
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  assert.ok(js.includes("もう一度練習") && js.includes("これまでの回に戻る"));
-  assert.ok(js.includes("終わって記録する") && js.includes("今週の自由練習"));
-  assert.ok(js.includes('showView("free"') && js.includes("renderFree("));
-  assert.ok(js.includes("/api/free-sessions/"));
-  // freeMode closes every progress-writing path
-  const saveBody = js.split("function scheduleSave()")[1].split("\nfunction ")[0];
-  assert.ok(saveBody.includes("if (freeMode) return;"));
-  const collectBody = js.split("function collectProgress()")[1]
-    .split("\nfunction ")[0];
-  assert.ok(collectBody.includes("if (freeMode)"));
-  const autoBody = js.split("function applyShadowAutoChecks()")[1]
-    .split("\nfunction ")[0];
-  assert.ok(autoBody.includes("freeMode"));
-  const shadowBody = js.split("function bindShadowBox()")[1]
-    .split("\n// ---- 録音（ステップ2）")[0];
-  assert.ok(shadowBody.includes("loggedIn && !freeMode"),
-    "free practice does not fetch saved shadow recordings");
-  assert.ok(shadowBody.includes("if (freeMode)"),
-    "free shadow recordings stay local, never PUT to R2");
-  // chunk retells in free practice use the local list, blind count is local
-  assert.ok(js.includes("freeChunkList") && js.includes("freeBlind === 1"));
-  // shared step-1 components, no questions on the free page
-  assert.ok(js.includes("function chunkCardHtml()") &&
-    js.includes("function shadowBoxHtml(ep)"));
-  const freeBody = js.split("async function renderFree(arg)")[1]
-    .split("\nconst FREE_MODE_HINTS")[0];
-  assert.ok(freeBody.includes("chunkCardHtml()") &&
-    freeBody.includes("shadowBoxHtml(ep)") &&
-    freeBody.includes("focusCardsHtml(ep)") &&
-    freeBody.includes("setupPlayer(ep)"));
-  assert.ok(!freeBody.includes("questions") &&
-    !freeBody.includes("transcript"));
-  assert.match(css, /\.free-controls\{/);
-  assert.match(css, /\.free-entry-btn\{/);
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /styles\.css\?v=65/);
-  const migration = readFileSync(
-    new URL("../migrations/014-free-sessions.sql", import.meta.url), "utf8");
-  assert.match(migration, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
-  assert.match(migration, /mode TEXT NOT NULL CHECK \(mode IN \('listen', 'retell', 'shadow'\)\)/);
-  assert.match(migration, /idx_free_sessions_user/);
-  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
-  assert.match(schema, /CREATE TABLE IF NOT EXISTS free_sessions \(/);
-  assert.match(schema, /idx_free_sessions_user/);
-});
-
-// ---- issue #7: 聞き取り／アウトプット split + minimum completion ----
-function pureBlock() {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  return src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-}
-function serverScoringBlock() {
-  const src = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
-  return src.split("/* scoring-logic:start")[1]
-    .split("/* scoring-logic:end */")[0].split("*/").slice(1).join("*/");
-}
-const SCORING_FNS = "deriveStatus, computeListenScore, computeOutputScore, " +
-  "computeDayScore, chunkGateDone, chunkRetellScore, shadowScore";
-
 test("split scores: missing parts renormalize, all missing null, clamped", () => {
-  const { computeListenScore, computeOutputScore, chunkRetellScore,
-    shadowScore } = new Function(
-    `${pureBlock()}; return { ${SCORING_FNS} };`)();
   // 聞き取り = self-rating 50 + questions 50.
   assert.equal(computeListenScore({}), null);
   assert.equal(computeListenScore({ firstListenPct: 60 }), 60);
@@ -2862,70 +1641,7 @@ test("split scores: missing parts renormalize, all missing null, clamped", () =>
   assert.equal(shadowScore([true, true]), 100);
 });
 
-test("consistency: frontend and server scoring agree on >=10 inputs", () => {
-  const front = new Function(`${pureBlock()}; return { ${SCORING_FNS} };`)();
-  const server = new Function(
-    `${serverScoringBlock()}; return { ${SCORING_FNS} };`)();
-  // The two copies are kept character-identical (modulo surrounding text).
-  const core = (block) => block.slice(
-    block.indexOf("// ---- 完了の自動判定と点数"),
-    block.indexOf("// ---- 2回目の区切り復述") > 0
-      ? block.indexOf("// ---- 2回目の区切り復述") : undefined).trim();
-  assert.equal(core(serverScoringBlock()), core(pureBlock()));
-  const progressInputs = [
-    null, {}, { blindDone: 1 }, { blindDone: 1, retellSkipped: true },
-    { blindDone: 1, chunkRetells: [{ i: 0, durationSec: 8 }] },
-    { blindDone: 1, chunkRetells: [{ i: 0, skipped: true }] },
-    { blindDone: 3, retellDone: true, score: 3, shadowing: [true] },
-    { blindDone: 2, retellDone: true },
-    { status: "done", retellSkipped: true },
-    { status: "done" }, { score: 2 }, { firstListenPct: 40 },
-    { blindDone: 1, answers: [0, null] },
-  ];
-  for (const input of progressInputs)
-    assert.equal(server.deriveStatus(input), front.deriveStatus(input),
-      JSON.stringify(input));
-  const listenInputs = [
-    {}, { firstListenPct: 0 }, { firstListenPct: 100 },
-    { firstListenPct: 55 }, { questionScore: 0, questionTotal: 4 },
-    { questionScore: 4, questionTotal: 4 },
-    { firstListenPct: 60, questionScore: 3, questionTotal: 4 },
-    { firstListenPct: 250, questionScore: 9, questionTotal: 4 },
-    { firstListenPct: -1 }, { questionScore: 2, questionTotal: 0 },
-    { firstListenPct: 33, questionScore: 1, questionTotal: 3 },
-  ];
-  for (const input of listenInputs)
-    assert.equal(server.computeListenScore(input),
-      front.computeListenScore(input), JSON.stringify(input));
-  const outputInputs = [
-    {}, { retellScore: 80 }, { chunkScore: 67 }, { shadowScore: 33 },
-    { answerErrorCount: 0 }, { answerErrorCount: 3 }, { aiErrorCount: 2 },
-    { retellScore: 80, chunkScore: 67, shadowScore: 33,
-      answerErrorCount: 1, aiErrorCount: 2 },
-    { retellScore: 300, shadowScore: -10 },
-    { chunkScore: 100, aiErrorCount: 0 },
-    { retellScore: 45, answerErrorCount: 5 },
-  ];
-  for (const input of outputInputs) {
-    assert.equal(server.computeOutputScore(input),
-      front.computeOutputScore(input), JSON.stringify(input));
-    assert.equal(server.computeDayScore({ retellScore: input.retellScore,
-      aiErrorCount: input.aiErrorCount }),
-      front.computeDayScore({ retellScore: input.retellScore,
-        aiErrorCount: input.aiErrorCount }));
-  }
-  for (const [list, total] of [[[], 3], [[{ i: 0 }], 3],
-      [[{ i: 0, skipped: true }], 3], [[{ i: 0 }, { i: 1 }], 2],
-      [[{ i: 0 }], 0]])
-    assert.equal(server.chunkRetellScore(list, total),
-      front.chunkRetellScore(list, total));
-  for (const list of [[], [false], [true, false], [true, true, false]])
-    assert.equal(server.shadowScore(list), front.shadowScore(list));
-});
-
 test("minimum completion; old done episodes stay done (5 profiles)", () => {
-  const { deriveStatus } = new Function(
-    `${pureBlock()}; return { ${SCORING_FNS} };`)();
   // Pre-#7 rule, copied here only to prove old done never regresses.
   const oldDerive = (p) => {
     if (!p) return "not_started";
@@ -3003,9 +1719,8 @@ test("stats split scores: listen/output series, dayScores kept, isolated", async
         { i: 1, durationSec: 9, transcript: "b" },
         { i: 2, durationSec: 0, transcript: "", skipped: true }] },
     { cookie: cookieA }), e);
-  for (const r of e.DB._state.progress.values())
-    r.updated_at = "2026-12-19 01:00:00";
-  e.DB._state.corrections.push(
+  setUpdated(e, "2026-12-19 01:00:00");
+  addCorrections(e,
     { id: 1, episode_id: 1, user_email: "a@example.com", kind: "answer",
       original_text: "x", error_type: "particle", error_original: "x",
       corrected_text: "y", explanation: "", created_at: "now" },
@@ -3034,12 +1749,6 @@ test("stats split scores: listen/output series, dayScores kept, isolated", async
   assert.deepEqual(data.outputScores, [{ date: "2026-12-17", issueNo: 1,
     score: 33, mode: "voice", answerErrors: 0, aiErrors: 0 }]);
   assert.deepEqual(data.dayScores, []);
-  // Record card shows the two curves with their labels.
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  assert.match(js, /data\.listenScores/);
-  assert.match(js, /data\.outputScores/);
-  assert.match(js, /"聞き取り"/);
-  assert.match(js, /"アウトプット"/);
 });
 
 test("learner summary: admin-only, owner-only, windowed, no transcripts (issue #8)", async () => {
@@ -3099,7 +1808,7 @@ test("learner summary: admin-only, owner-only, windowed, no transcripts (issue #
     id: cid++, episode_id, user_email, kind, error_type,
     original_text: `orig-${tag}`, corrected_text: `corr-${tag}`,
     error_original: "", explanation: "", created_at: "now" });
-  e.DB._state.corrections.push(
+  addCorrections(e,
     correction(4, "iamchinnsenn@gmail.com", "answer", "particle", "A1"),
     correction(4, "iamchinnsenn@gmail.com", "frame", "tense", "F1"),
     correction(4, "iamchinnsenn@gmail.com", "frame", "particle", "F2"),
@@ -3190,278 +1899,6 @@ test("learner summary: admin-only, owner-only, windowed, no transcripts (issue #
     "?days=7&email=friend@example.com")).json();
   assert.equal(spoofed.episodes.at(-1).firstListenPct, 80);
   assert.ok(!spoofed.missedWords.some((w) => w.word === "フレンドの言葉"));
-});
-
-// ---- issue #10: UI/UX redesign (4 rounds, practice page, hold-to-talk) ----
-test("pure: roundState maps old progress to rounds (>=10 combos)", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { roundState, canEnter, pickShadowTargets } = new Function(
-    `${block}; return { roundState, canEnter, pickShadowTargets };`)();
-  const ep = { retellCheckpoints: [{ t: 10 }, { t: 40 }, { t: 70 }],
-    questions: [1, 2, 3, 4] };
-  const cases = [
-    [{}, "start", false],
-    [{ blindDone: 0, firstListenPct: 50 }, "listen", false],
-    [{ blindDone: 1 }, "speak", false],
-    [{ blindDone: 1, firstListenPct: 50 }, "speak", false],
-    // one chunk = gate passed = minimum done, but speak round not finished
-    [{ blindDone: 1, chunkRetells: [{ i: 0, durationSec: 5 }] }, "speak", true],
-    [{ blindDone: 2, chunkRetells: [{ i: 0 }, { i: 1 }, { i: 2 }] }, "shadow", true],
-    [{ blindDone: 1, retellDone: true }, "shadow", true],
-    [{ blindDone: 1, retellSkipped: true }, "shadow", true],
-    [{ blindDone: 2, chunkRetells: [{ i: 0, skipped: true }, { i: 1, skipped: true }, { i: 2, skipped: true }] }, "shadow", false],
-    [{ blindDone: 3, retellDone: true }, "check", true],
-    [{ blindDone: 2, retellDone: true, shadowing: [true] }, "check", true],
-    [{ blindDone: 3, retellDone: true, score: 3 }, "result", true],
-    [{ blindDone: 3, retellDone: true, answers: [0, 1, 2, 3] }, "result", true],
-    // old fully-done episode lands on result, segments stay done
-    [{ blindDone: 3, retellDone: true, shadowing: [true, true], score: 4,
-       firstListenPct: 70 }, "result", true],
-  ];
-  for (const [progress, round, minimumDone] of cases) {
-    const st = roundState(progress, ep);
-    assert.equal(st.round, round, JSON.stringify(progress));
-    assert.equal(st.minimumDone, minimumDone, JSON.stringify(progress));
-  }
-  const old = roundState(cases.at(-1)[0], ep);
-  assert.deepEqual(old.done, { listen: true, speak: true, shadow: true, check: true });
-  // canEnter: no jumping ahead to an undone round
-  assert.equal(canEnter("speak", {}, ep), false);
-  assert.equal(canEnter("speak", { blindDone: 1 }, ep), true);
-  assert.equal(canEnter("shadow", { blindDone: 1 }, ep), false);
-  assert.equal(canEnter("shadow", { blindDone: 1, chunkRetells: [{ i: 0 }] }, ep), true);
-  assert.equal(canEnter("check", { blindDone: 1, retellDone: true }, ep), false);
-  assert.equal(canEnter("check", { blindDone: 3, retellDone: true }, ep), true);
-  assert.equal(canEnter("result", { blindDone: 1, retellDone: true }, ep), true);
-  assert.equal(canEnter("result", {}, ep), false);
-  assert.equal(canEnter("listen", {}, ep), true);
-});
-
-test("pure: pickShadowTargets prefers short/skipped chunks, then memo, max 2", () => {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  const { pickShadowTargets } = new Function(
-    `${block}; return { pickShadowTargets };`)();
-  const lines = [{ t: 100, text: "a" }, { t: 130, text: "b" }, { t: 160, text: "c" }];
-  const checkpoints = [{ t: 128 }, { t: 158 }, { t: 102 }];
-  // short chunk near 128 -> line b first; skipped near 102 -> line a
-  let got = pickShadowTargets({ shadowLines: lines, checkpoints,
-    chunkRetells: [{ i: 0, durationSec: 2 }, { i: 2, skipped: true }],
-    uncertainWords: [] });
-  assert.deepEqual(got.map((x) => x.text), ["b", "a"]);
-  assert.ok(got.every((x) => x.reason === "chunk"));
-  // long chunks do not count; memo word near 160 picks c, then default fills
-  got = pickShadowTargets({ shadowLines: lines, checkpoints,
-    chunkRetells: [{ i: 0, durationSec: 9 }],
-    uncertainWords: [{ heardText: "x", atSec: 161 }] });
-  assert.deepEqual(got.map((x) => x.text), ["c", "a"]);
-  assert.equal(got[0].reason, "memo");
-  // nothing: first two lines, never more than 2
-  got = pickShadowTargets({ shadowLines: lines, checkpoints,
-    chunkRetells: [], uncertainWords: [] });
-  assert.deepEqual(got.map((x) => x.text), ["a", "b"]);
-  assert.deepEqual(pickShadowTargets({ shadowLines: [] }), []);
-  assert.deepEqual(pickShadowTargets(null), []);
-  // duplicates never repeat a line
-  got = pickShadowTargets({ shadowLines: lines, checkpoints,
-    chunkRetells: [{ i: 0, skipped: true }, { i: 0, durationSec: 1 }],
-    uncertainWords: [{ atSec: 129 }] });
-  assert.equal(new Set(got.map((x) => x.t)).size, got.length);
-});
-
-test("static: issue #10 UI wiring (hold-to-talk, beep, markers, practice modes)", () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=65/);
-  // hold-to-talk: pointer hold, <0.5s discarded, aria-pressed, live region
-  assert.match(js, /function bindHoldToTalk/);
-  assert.match(js, /heldMs < 500/);
-  assert.match(js, /aria-pressed/);
-  assert.match(js, /aria-live="polite"/);
-  assert.match(js, /止まりました・合図/);
-  assert.match(js, /今回は言わない/);
-  assert.match(js, /今日はスキップ/);
-  // checkpoint markers + beep before the point, setting persisted
-  assert.match(js, /renderCheckpointMarkers/);
-  assert.match(js, /jl-cp--current/);
-  assert.match(js, /playCheckpointBeep/);
-  assert.match(js, /jld-beep/);
-  // shadow: folded text, waveform compare, AB count, rate, R key
-  assert.match(js, /文を見る/);
-  assert.match(js, /renderShadowWave/);
-  assert.match(js, /wave-orig/);
-  assert.match(js, /shadowLoopCount/);
-  assert.match(js, /bindShadowKeysOnce/);
-  // practice page: reviews + extra + old episodes with two modes
-  assert.match(js, /data-practice-free/);
-  assert.match(js, /聞いて言う/);
-  assert.match(js, /data-practice-extra/);
-  // result: two score cards + last-5 two-series chart, extra is primary
-  assert.match(js, /function twoSeriesChartHtml/);
-  assert.match(js, /jl-chart-\$\{kind\}/); assert.match(css, /--listen/);
-  assert.match(js, /もう一段 聞く/);
-  // layouts: desktop 3 columns, tablet sticky player, mobile thumb zone
-  assert.match(css, /@media \(min-width:1100px\)/);
-  assert.match(css, /grid-template-columns:minmax\(0,720px\) 300px/);
-  assert.match(css, /@media \(min-width:720px\) and \(max-width:1099px\)/);
-  assert.match(css, /env\(safe-area-inset-bottom\)/);
-  assert.match(css, /prefers-reduced-motion:reduce/);
-  // exactly one YT.Player construction stays (INVARIANTS 14)
-  assert.equal((js.match(/new YT\.Player/g) || []).length, 1);
-});
-
-test("static: querySelector classes exist in index.html or JS templates", () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const defined = new Set();
-  for (const src of [html, js])
-    for (const m of src.matchAll(/class="([^"]+)"/g))
-      for (const c of m[1].split(/[^\w-]+/)) if (/^[a-z][\w-]*$/.test(c)) defined.add(c);
-  for (const m of js.matchAll(/classList\.(?:add|toggle|contains)\("([\w-]+)"/g)) defined.add(m[1]);
-  const missing = [];
-  for (const m of js.matchAll(/querySelector(?:All)?\("\.([\w-]+)"\)/g))
-    if (!defined.has(m[1])) missing.push(m[1]);
-  assert.deepEqual(missing, [], `querySelector classes not found: ${missing.join(", ")}`);
-});
-
-test("pure: roundEnterBlock reasons + checkpoint markers visibility (issue #23)", () => {
-  const { roundEnterBlock, checkpointMarkersVisible } = pureLogic();
-  const ep = { questions: [1, 2, 3, 4], retellCheckpoints: [{ t: 1 }, { t: 2 }, { t: 3 }] };
-  const fresh = { blindDone: 0, firstListenPct: null, chunkRetells: [] };
-  assert.equal(roundEnterBlock("listen", fresh, ep), null);
-  assert.equal(roundEnterBlock("speak", fresh, ep),
-    "先に①を最後まで聞いてください。");
-  assert.equal(roundEnterBlock("speak", { ...fresh, blindDone: 1 }, ep),
-    "「どのくらい分かりましたか」を選んでから進んでください。");
-  assert.equal(roundEnterBlock("speak",
-    { ...fresh, blindDone: 1, firstListenPct: 50 }, ep), null);
-  assert.equal(roundEnterBlock("shadow", { ...fresh, blindDone: 1, firstListenPct: 50 }, ep),
-    "②が終わってから進んでください。");
-  assert.equal(roundEnterBlock("check", { ...fresh, blindDone: 1, firstListenPct: 50 }, ep),
-    "②が終わってから進んでください。");
-  const gated = { blindDone: 2, firstListenPct: 50,
-    chunkRetells: [{ i: 0, skipped: false, durationSec: 5 }] };
-  assert.equal(roundEnterBlock("shadow", gated, ep), null);
-  assert.equal(roundEnterBlock("check", gated, ep),
-    "③が終わってから進んでください。");
-  assert.equal(roundEnterBlock("result", fresh, ep),
-    "①と②が終わると結果が見られます。");
-  assert.equal(roundEnterBlock("result", gated, ep), null);
-  // 合図标记只在合図で止まる场面
-  const base = { chunkModeOn: true, freeMode: false, freeModeKind: null,
-    curExtra: null, extraBlind: null, curRound: "listen" };
-  assert.equal(checkpointMarkersVisible(base), false); // ①
-  assert.equal(checkpointMarkersVisible({ ...base, curRound: "speak" }), true);
-  assert.equal(checkpointMarkersVisible({ ...base, curRound: "shadow" }), false);
-  assert.equal(checkpointMarkersVisible({ ...base, curRound: "check" }), false);
-  assert.equal(checkpointMarkersVisible({ ...base, curRound: "speak", chunkModeOn: false }), false);
-  assert.equal(checkpointMarkersVisible({ ...base, curExtra: 0, extraBlind: 1 }), true);
-  assert.equal(checkpointMarkersVisible({ ...base, curExtra: 0, extraBlind: 0 }), false);
-  assert.equal(checkpointMarkersVisible({ ...base, curExtra: 0, extraBlind: 2 }), false);
-  assert.equal(checkpointMarkersVisible({ ...base, freeMode: true, freeModeKind: "retell" }), true);
-  assert.equal(checkpointMarkersVisible({ ...base, freeMode: true, freeModeKind: "listen" }), false);
-  assert.equal(checkpointMarkersVisible({ ...base, freeMode: true, freeModeKind: "shadow" }), false);
-});
-
-test("static: issue #23 layout (docked memo, no rail in practice, labelled progress)", () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  const comp = readFileSync(new URL("../public/components.css", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /id="memo-scrim"/);
-  assert.match(html, /メモを書いている間、止まっています。Enterで続きます。/);
-  // 进度条 5 段带文字 + aria-disabled toast
-  assert.match(js, /PROGRESS_ROUNDS/);
-  assert.match(js, /round-step-label/);
-  assert.match(js, /aria-disabled/);
-  assert.match(js, /aria-current", "step"/);
-  assert.ok(!js.includes("round-bars") && !js.includes("jl-bar round-bar"));
-  // 主栏内容：合図卡在①、言ったこと在②、侧栏无 side-* 卡
-  assert.ok(!js.includes("side-focus") && !js.includes("side-said") &&
-    !js.includes("side-shadow") && !js.includes("side-memo"));
-  assert.match(js, /id="said-block"/);
-  assert.match(js, /下の3つの合図を聞いてください/);
-  assert.match(js, /rail-start/) && assert.match(js, /rail-result/);
-  // 布局：练习两栏 360+1fr、開始/結果 1fr+340、侧栏无横向滚动
-  assert.match(css, /grid-template-columns:360px minmax\(0,1fr\)/);
-  assert.match(css, /grid-template-columns:minmax\(0,1fr\) 340px/);
-  assert.match(css, /\.rail\{position:static;max-height:none;overflow:visible/);
-  assert.match(css, /overflow-wrap:anywhere/);
-  // 合図刻度+下方编号
-  assert.match(comp, /\.jl-cp i\{[^}]*width:2px;height:12px/);
-  assert.match(comp, /\.jl-cp b\{[^}]*font-size:10\.5px/);
-  assert.match(comp, /\.jl-cp--done b\{color:var\(--good-ink\)\}/);
-});
-
-// ---- issue #25: quiet mode (typing instead of speaking) ----
-
-function pureFns() {
-  const src = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const block = src.split("/* pure-logic:start")[1]
-    .split("/* pure-logic:end */")[0].split("*/").slice(1).join("*/");
-  return new Function(`${block}; return { outputModeOf, typedChunkVerdict,
-    imeEnterShouldSubmit, scoreRetellTyped, dictationDiff, dayOutputMode,
-    freeModeLabelFor, deriveStatus, computeOutputScore };`)();
-}
-
-test("pure: quiet mode helpers (issue #25)", () => {
-  const f = pureFns();
-  assert.equal(f.outputModeOf("type", true), "type");
-  assert.equal(f.outputModeOf("voice", true), "voice");
-  assert.equal(f.outputModeOf(null, true), "voice");
-  assert.equal(f.outputModeOf(null, false), "type");
-  assert.equal(f.outputModeOf("bogus", false), "type");
-  assert.equal(f.typedChunkVerdict(""), "skip");
-  assert.equal(f.typedChunkVerdict("　"), "skip");
-  assert.equal(f.typedChunkVerdict("あい"), "short");
-  assert.equal(f.typedChunkVerdict("あいう。"), "short");
-  assert.equal(f.typedChunkVerdict("watashi wa gakusei desu"), "romaji");
-  assert.equal(f.typedChunkVerdict("わたしは学生です"), "ok");
-  assert.equal(f.imeEnterShouldSubmit({ key: "Enter" }), true);
-  assert.equal(f.imeEnterShouldSubmit({ key: "Enter", isComposing: true }), false);
-  assert.equal(f.imeEnterShouldSubmit({ key: "Enter", keyCode: 229 }), false);
-  assert.equal(f.imeEnterShouldSubmit({ key: "Enter", composing: true }), false);
-  assert.equal(f.imeEnterShouldSubmit({ key: "a" }), false);
-  // scoreRetellTyped: frames 50 + chars 50, no frames -> 25 cover part.
-  const frames = [{ text: "○○のために" }, { text: "〜てしまう" }];
-  assert.equal(f.scoreRetellTyped({ text: "", frames }).score, 0);
-  assert.equal(f.scoreRetellTyped({ text: "あ".repeat(150), frames }).score, 50);
-  assert.equal(f.scoreRetellTyped({
-    text: "仕事のために勉強しました。" + "あ".repeat(140), frames }).score, 75);
-  assert.equal(f.scoreRetellTyped({ text: "あ".repeat(150), frames: [] }).score, 75);
-  assert.equal(f.scoreRetellTyped({ text: "あ".repeat(39), frames }).chars, 39);
-  // dictationDiff ignores spaces and 、。
-  const d = f.dictationDiff("今日は、いい天気です。", "きょうはいい天気です");
-  assert.equal(d.total, 9);
-  assert.ok(d.matched >= 7 && d.pct >= 70);
-  assert.equal(f.dictationDiff("あいう", "あいう").pct, 100);
-  assert.equal(f.dictationDiff("あいう", "").pct, 0);
-  // dayOutputMode
-  assert.equal(f.dayOutputMode(null), null);
-  assert.equal(f.dayOutputMode({}), null);
-  assert.equal(f.dayOutputMode({ chunkRetells: [{ i: 0, skipped: true }] }), null);
-  assert.equal(f.dayOutputMode({ chunkRetells: [{ i: 0, durationSec: 5 }] }), "voice");
-  assert.equal(f.dayOutputMode({ chunkRetells: [
-    { i: 0, mode: "type", transcript: "書きました" }] }), "type");
-  assert.equal(f.dayOutputMode({ chunkRetells: [
-    { i: 0, durationSec: 5 }, { i: 1, mode: "type", transcript: "書きました" }] }),
-    "mixed");
-  assert.equal(f.dayOutputMode({ retellDone: true, retellMode: "type",
-    retellTranscript: "書きました" }), "type");
-  assert.equal(f.dayOutputMode({ dictations: [{ i: 0, self: "ok" }] }), "type");
-  assert.equal(f.freeModeLabelFor("retell", "type"), "聞いて書く");
-  assert.equal(f.freeModeLabelFor("shadow", "type"), "書き取る");
-  assert.equal(f.freeModeLabelFor("retell", "voice"), "言う");
-  // Typed output passes the same completion gate; weights unchanged.
-  assert.equal(f.deriveStatus({ blindDone: 1, chunkRetells: [
-    { i: 0, mode: "type", transcript: "書きました", typingSec: 20 }] }), "done");
-  assert.equal(f.computeOutputScore({ retellScore: 80, chunkScore: 67,
-    shadowScore: 33, aiErrorCount: 2, answerErrorCount: 1 }), 66);
 });
 
 test("quiet mode: typed progress round-trip, isolation, omit keeps (issue #25)", async () => {
@@ -3624,37 +2061,4 @@ test("quiet mode: learner summary fields, no typed text (issue #25)", async () =
   assert.deepEqual(ep.dictationSelf, { ok: 0, partly: 0, miss: 1 });
   assert.equal(data.typedDays, 1);
   assert.equal(data.voiceDays, 0);
-});
-
-test("static: quiet mode UI wiring + migration 015 (issue #25)", () => {
-  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
-  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
-  const migration = readFileSync(
-    new URL("../migrations/015-quiet-mode.sql", import.meta.url), "utf8");
-  assert.match(html, /app\.js\?v=65/);
-  assert.match(html, /quiet-chip/);
-  assert.match(html, /aria-pressed="false"/);
-  for (const s of ["今日は、どうやって言いますか。", "書いて言う（静かモード）",
-    "書いたこと", "書けた・続きを聞く", "答え合わせ",
-    "押すまで、元の文は出ません。", "白い点は書いた日です。",
-    "声でもう一度", "jld-output-mode", "isComposing", "visualViewport",
-    "聞いて書く", "書き取る", "この合図だけ声で言う"])
-    assert.ok(js.includes(s), s);
-  // (The pre-existing AI prompt in app.js names those words to forbid them.)
-  for (const s of ["retell_mode", "dictations_json", "input_mode"])
-    assert.ok(schema.includes(s) && migration.includes(s), s);
-  assert.match(migration, /ALTER TABLE progress ADD COLUMN retell_mode/);
-  assert.match(migration, /ALTER TABLE free_sessions ADD COLUMN input_mode/);
-  assert.match(migration, /ALTER TABLE ai_corrections ADD COLUMN input_mode/);
-  // 「声でもう一度」buttons keep voice labels in quiet mode, and entering
-  // voice-again free practice must not rewrite the saved device mode.
-  assert.ok(js.includes("[data-free-mode]:not([data-voice-again])"));
-  assert.ok(js.includes('setOutputMode("voice", { temporary: true })'));
-  assert.ok(js.includes("outputModeTemp"));
-  assert.ok(!/bindVoiceAgain[\s\S]{0,300}setOutputMode\("voice"\);/.test(js));
-  // No raw colours in the quiet-mode CSS block.
-  const quietCss = css.split("静かモード（issue #25）")[1] || "";
-  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(quietCss));
 });
