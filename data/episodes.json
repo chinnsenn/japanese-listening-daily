@@ -194,5 +194,47 @@
     },
     "title": "#965 冬に咲く桜！？ / EASY JAPANESE PODCAST",
     "url": "https://www.youtube.com/watch?v=oFal8oLnmw4"
+  },
+  {
+    "channel": "日本語の聴解のためのPodcast",
+    "date": "2026-12-31",
+    "episode": 15,
+    "file": "episodes/2026-12-31-akane-reading-merits.md",
+    "note": "兴趣爱好/阅读话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "2:30",
+      "start": "1:00"
+    },
+    "title": "読書のメリット #275ー日本語の聴解のためのPodcast",
+    "url": "https://www.youtube.com/watch?v=2mTr6epFbSE"
+  },
+  {
+    "channel": "YUYUの日本語Podcast",
+    "date": "2027-01-01",
+    "episode": 16,
+    "file": "episodes/2027-01-01-yuyu-money.md",
+    "note": "お金/生活话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "4:53",
+      "start": "3:03"
+    },
+    "title": "【リクエスト】👛💸お金は使った方が方がいい？貯金した方がいい？😎🤓",
+    "url": "https://www.youtube.com/watch?v=Nudl7SOEvNo"
+  },
+  {
+    "channel": "Speak Japanese Naturally PODCAST",
+    "date": "2027-01-02",
+    "episode": 17,
+    "file": "episodes/2027-01-02-speak-japanese-naturally-new-year.md",
+    "note": "文化/お正月话题。逐字稿只在 Cloudflare 私有字段。",
+    "platform": "youtube",
+    "segment": {
+      "end": "24:37",
+      "start": "22:51"
+    },
+    "title": "日本のお正月｜日本語ポッドキャスト【中・上級】",
+    "url": "https://www.youtube.com/watch?v=iTrhdH758Do"
   }
 ]
