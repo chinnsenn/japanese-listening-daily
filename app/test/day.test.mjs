@@ -65,7 +65,9 @@ test("今までの progress にも写す：完了・点数・一覧が同じ形�
   assert.equal(d.progress.chunkRetells[0].mode, "type");
   assert.equal(d.progress.firstListenPct, 50);
   assert.equal((await call(e, "/api/episodes", { email: A })).data.episodes[0].status, "done");
-  const s = (await call(e, `/api/stats?today=${D}`, { email: A })).data;
+  // 活動日は保存した実日（JST）で残る。回の日付（D）で聞くと、実行日が D でない日に連続が切れて見える。
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+  const s = (await call(e, `/api/stats?today=${today}`, { email: A })).data;
   assert.equal(s.listenScores[0].score, 50); assert.equal(s.outputScores[0].score, 33); assert.equal(s.streak.current, 1);
 });
 
