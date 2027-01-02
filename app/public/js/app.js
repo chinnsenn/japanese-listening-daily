@@ -2,11 +2,12 @@
 import { html, render, useRef, effect } from "./lib.js";
 import { ep, ui, go, cur, latest, arrived, state, prefs, online, toast, voiceMode, boot, loadLatest, loadError, wire, me, login, today, saveJson, loadJson, player, engine, day, fields, sync } from "./store.js";
 import { weekday } from "./core/text.js";
-import { Icon, bindKeys, center, Wait, Sorry, Link } from "./views/parts.js";
+import { Icon, bindKeys, center, Wait, Sorry, Link, SaveStatus } from "./views/parts.js";
 import { Home } from "./views/home.js";
 import { Listen } from "./views/listen.js";
 import { Write } from "./views/write.js";
 import { Check } from "./views/check.js";
+import { Parse } from "./views/parse.js";
 import { Use } from "./views/use.js";
 import { End, Extra, Free } from "./views/end.js";
 import { Warm, Review } from "./views/cards.js";
@@ -15,15 +16,15 @@ import { Records } from "./views/records.js";
 import { Menu, AiSet, Help, First, AiPanel, Picker, openAI } from "./views/panel.js";
 import { Dock } from "./views/dock.js";
 const TABS = [["today", "今日"], ["practice", "練習"], ["records", "記録"]], STEP = [["listen", "聞く"], ["write", "書く"], ["check", "答え合わせ"], ["use", "使う"]];
-const PAGES = { warm: Warm, listen: Listen, write: Write, check: Check, use: Use, end: End, extra: Extra, free: Free, review: Review }, SHEETS = { menu: Menu, ai: AiSet, help: Help, first: First }, DOCKED = ["listen", "write", "check", "use", "extra", "free"];
+const PAGES = { warm: Warm, listen: Listen, write: Write, check: Check, parse: Parse, use: Use, end: End, extra: Extra, free: Free, review: Review }, SHEETS = { menu: Menu, ai: AiSet, help: Help, first: First }, DOCKED = ["listen", "write", "check", "parse", "use", "extra", "free"];
 const Tabs = ({ cls }) => html`<nav class=${cls} aria-label="場所">${TABS.map(([k, l]) => html`<button type="button" aria-current=${ui.value.tab === k ? "page" : null} onClick=${() => go({ tab: k, stage: "home" })}>${l}</button>`)}</nav>`;
 function Top() {
-  const u = ui.value, s = state.value, inDay = STEP.some(([k]) => k === u.stage), title = { warm: "昨日の続き", review: "復習", extra: "もう一段", free: "自由練習", end: "まとめ" }[u.stage], past = cur.value && latest.value && cur.value.date !== latest.value.date;
+  const u = ui.value, s = state.value, inDay = STEP.some(([k]) => k === u.stage), title = { warm: "昨日の続き", review: "復習", extra: "もう一段", free: "自由練習", end: "まとめ", parse: "原文の構造" }[u.stage], past = cur.value && latest.value && cur.value.date !== latest.value.date;
   const back = () => u.stage === "review" || u.stage === "free" ? go({ tab: "practice", stage: "home" }) : past ? go({ tab: "records", stage: "home", dayPage: cur.value.date }) : go({ tab: "today", stage: "home" });
   return html`<header class="top">${u.stage === "home" ? html`<b class="brand">精聴ノート</b><${Tabs} cls="tabs" />`
     : html`<button type="button" class="key back" aria-label="前の画面に戻る" onClick=${back}><${Icon} n="left" s="24" /></button>
       ${inDay ? html`<nav class="steps" aria-label="この回の流れ">${STEP.map(([k, l], i) => html`<button type="button" aria-current=${u.stage === k ? "step" : null} class=${s.done[k] ? "done" : ""} onClick=${() => go({ stage: k })}><b>${s.done[k] ? html`<${Icon} n="check" s="14" />` : i + 1}</b><span>${k === "write" && voiceMode.value ? "話す" : l}</span></button>`)}</nav>` : html`<b class="brand">${title}</b><i class="sp" />`}`}
-    <div class="top-r"><button type="button" class="top-ai" id="ai-open" onClick=${() => { if (u.ai) ui.value = { ...u, ai: false, quote: "" }; else openAI(); }}>AI<span>に聞く</span></button><button type="button" class="key" id="menu" aria-label="設定" onClick=${() => { ui.value = { ...ui.value, sheet: "menu" }; }}><${Icon} n="menu" s="22" /></button></div></header>`;
+    <div class="top-r"><${SaveStatus} cls="top-save" /><button type="button" class="top-ai" id="ai-open" onClick=${() => { if (u.ai) ui.value = { ...u, ai: false, quote: "" }; else openAI(); }}>AI<span>に聞く</span></button><button type="button" class="key" id="menu" aria-label="設定" onClick=${() => { ui.value = { ...ui.value, sheet: "menu" }; }}><${Icon} n="menu" s="22" /></button></div></header>`;
 }
 function Page() {
   const u = ui.value;

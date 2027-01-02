@@ -3,17 +3,25 @@ import { player, ep, day, state, fields, setF, editCell, go, scores, tomorrow, u
 import { splitParts } from "../core/play.js";
 import { rowDone, wholeDone, textOf } from "../core/day.js";
 import { addDays, fmtDay, shortTitle, clock } from "../core/text.js";
-import { Icon, Btn, Link, Zh, Field, SaveNote, Hold, ModeSeg, Mine, Seg, spoken } from "./parts.js";
+import { Icon, Btn, Link, Zh, Field, SaveNote, Hold, ModeSeg, Mine, Seg, spoken, saveText } from "./parts.js";
 import { PartRow, Angles, Helps, blobs } from "./write.js";
 import { LineCard } from "./use.js";
 const cell = (v) => ({ text: "", mode: "type", sec: 0, ...(v && typeof v === "object" ? v : {}) });
-const Score = ({ name, v, prev, why }) => html`<div class="score"><p>${name}</p><b>${v ?? "—"}<small>${v === null ? "" : "点"}</small></b><span>${v === null ? why : prev === null || prev === undefined ? "" : v === prev ? "前回と同じ" : `前回は${prev}点`}</span></div>`;
+const Score = ({ name, v, prev, why }) => { const C = 2 * Math.PI * 34; return html`<div class="score">
+  <svg class="ring" viewBox="0 0 84 84" role="img" aria-label=${`${name} ${v ?? "まだ"}点`}><circle cx="42" cy="42" r="34" class="ring-bg" /><circle cx="42" cy="42" r="34" class="ring-fg" stroke-dasharray=${C} stroke-dashoffset=${C * (1 - (v || 0) / 100)} /></svg>
+  <div><p>${name}</p><b>${v ?? "—"}<small>${v === null ? "" : "点"}</small></b><span>${v === null ? why : prev === null || prev === undefined ? "" : v === prev ? "前回と同じ" : `前回は${prev}点`}</span></div></div>`; };
 export function End() {
   const e = ep.value, d = day.value, s = state.value, sc = scores.value, t = tomorrow.value, st = records.value?.stats, prev = (l) => (l || []).filter((x) => x.date < e.date).at(-1)?.score ?? null;
   useEffect(() => { if (loggedIn.value && !records.value) loadRecords(); }, []);
   const past = e.date !== latest.value?.date, usen = d.use.filter((u) => !u.done).length;
   return html`<div class="page end"><header class="head">${s.finished ? html`<span class="stamp big">済</span>` : ""}<div><h1>${s.finished ? (past ? "この回は終わりです。" : "今日の分は終わりです。") : "ここまで残しました。"}</h1><p class="sub">第${e.issueNo}回　${shortTitle(e.title, e.channel)}</p></div></header>
     <div class="scores"><${Score} name="聞き取り" v=${sc.listen} prev=${prev(st?.listenScores)} why="①の答えで出ます" /><${Score} name="アウトプット" v=${sc.output} prev=${prev(st?.outputScores)} why="書くか話すと出ます" /></div>
+    <section class="closure"><h2>閉じているか、確かめます</h2><ul>
+      <li class=${s.finished ? "done" : ""}><i>${s.finished ? html`<${Icon} n="check" s="13" />` : ""}</i><span>完了の条件（1回聞く＋1つ出す）${s.finished ? "を満たしました" : "は、まだです"}</span></li>
+      <li class=${t.length ? "done" : ""}><i>${t.length ? html`<${Icon} n="check" s="13" />` : ""}</i><span>${t.length ? `直した所${t.length}枚は、明日の最初に出ます（2回できたら卒業）` : "明日もう一度やる言葉は、まだありません"}</span></li>
+      <li class="done"><i><${Icon} n="check" s="13" /></i><span>復習は${fmtDay(addDays(e.date, 3))}と${fmtDay(addDays(e.date, 7))}に置いてあります。過ぎても消えません</span></li>
+      <li class=${saveText().ok ? "done" : ""}><i>${saveText().ok ? html`<${Icon} n="check" s="13" />` : ""}</i><span>${saveText().t}</span></li>
+    </ul></section>
     <details class="how-s"><summary>点の付け方</summary><p class="sub">聞き取りは、1回目の分かり方と問題が半分ずつ。聞き違い1つで5点引きます。アウトプットは、全体の文30、部分の文20、真似・書き取り15、質問の答え15、AIの直し20です。やっていない所は数えません。</p></details>
     <section class="after"><h2>これから</h2><ol>
       <li><b>明日</b><div>${!loggedIn.value ? html`<p>ログインすると、今日の間違いを明日の朝に出します。<${Link} onClick=${login}>ログイン<//></p>` : t.length ? html`<p>始める前に、${t.length}枚だけもう一度。</p><ul>${t.map((c) => html`<li>${[...c.answer].length > 16 ? `${[...c.answer].slice(0, 15).join("")}…` : c.answer}</li>`)}</ul>` : html`<p>もう一度やる言葉はありません。${!d.opened ? html`<${Link} onClick=${() => go({ stage: "check" })}>答え合わせをすると、ここに入ります。<//>` : ""}</p>`}</div></li>

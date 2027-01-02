@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   step_prompts_json TEXT NOT NULL DEFAULT '{}',
   retell_checkpoints_json TEXT NOT NULL DEFAULT '[]',
   extra_segments_json TEXT NOT NULL DEFAULT '[]',
+  sentence_parse_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

@@ -3,7 +3,7 @@ import { html, useState, useRef, useLayoutEffect } from "../lib.js";
 import { player, engine, prefs, setPref, ep, parts, day, state, say, ui } from "../store.js";
 import { clock } from "../core/text.js";
 import { setA, setB } from "../core/play.js";
-import { Icon, Link } from "./parts.js";
+import { Icon, Link, SaveStatus } from "./parts.js";
 const RATES = [0.5, 0.75, 1, 1.25];
 function Track({ stops }) {
   const { start, end } = player.ctx.value, dur = Math.max(1, end - start), pct = (t) => `${Math.max(0, Math.min(100, (t - start) / dur * 100))}%`, ab = player.ab.value, ps = parts.value;
@@ -43,5 +43,5 @@ export function Dock({ stops }) {
         <button type="button" class="chip" aria-pressed=${String(player.loop.value)} onClick=${() => { player.loop.value = !player.loop.value; }}>全体を繰り返す</button>
         <button type="button" class="chip" aria-pressed=${String(prefs.value.video)} onClick=${() => setPref("video", !prefs.value.video)}>動画</button>
       </div>
-    </div></footer>`;
+    </div><p class="dock-status"><${SaveStatus} /><span>分からない所は「？」だけ、音は止まりません</span></p></footer>`;
 }

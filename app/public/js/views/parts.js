@@ -1,6 +1,6 @@
 // 部品。見た目は css/app.css、文字と間隔の決まりは ui.html で見られる。
 import { html, useRef, useEffect, useState, useLayoutEffect } from "../lib.js";
-import { player, prefs, setPref, fields, online, loggedIn, me, voiceMode, setMode, say, ui, login, sheet, clip, clipOn } from "../store.js";
+import { player, prefs, setPref, fields, online, loggedIn, me, save, voiceMode, setMode, say, ui, login, sheet, clip, clipOn } from "../store.js";
 import { record, playAudio, stopAudio } from "../recorder.js";
 import { hhmm, clock } from "../core/text.js";
 const P = {
@@ -50,6 +50,15 @@ export function SaveNote({ f }) {
   if (x.dirty) return online.value ? html`<span class="save">保存しています…</span>` : html`<span class="save warn">この端末に残しました</span>`;
   return html`<span class="save">保存しました ${hhmm(x.at)}</span>`;
 }
+// 頂欄とプレーヤーの下に常駐する保存の状態。残せていない時に「保存済み」とは言わない。
+export function saveText() {
+  const xs = Object.values(fields.value), at = Math.max(0, ...xs.map((x) => x.at || 0)), dirty = xs.some((x) => x.dirty);
+  if (!loggedIn.value) return { t: "この端末にだけ残ります", ok: false };
+  if (me.value.expired) return { t: "この端末に残しました（ログインが切れています）", ok: false };
+  if (dirty || save.value === "saving") return online.value ? { t: "保存しています…", ok: false } : { t: "この端末に残しました（ネットがありません）", ok: false };
+  return at ? { t: `保存済み ${hhmm(at)} ・ この端末とサーバー`, ok: true } : { t: "書くと、打つたびに保存します", ok: true };
+}
+export const SaveStatus = ({ cls = "" }) => { const s = saveText(); return html`<span class=${`save-status${s.ok ? " ok" : " warn"} ${cls}`} role="status"><i />${s.t}</span>`; };
 // ほかの端末で書いた、もう1つの文
 export const Other = ({ o, onUse }) => o ? html`<p class="other">${o.dev || "別の端末"}で ${hhmm(o.at)} に書いた文もあります：<q class="mine">${o.v?.text ?? o.v}</q><${Link} onClick=${onUse}>こちらを使う<//></p>` : null;
 

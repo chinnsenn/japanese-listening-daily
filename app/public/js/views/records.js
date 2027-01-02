@@ -1,6 +1,6 @@
 import { html, useState, useEffect } from "../lib.js";
 import { go, ui, ep, day, state, scores, cur, latest, today, records, loadRecords, openDate, loggedIn, next, lines, login, rel, posOf } from "../store.js";
-import { fmtDay, shortTitle, weekday, clock, markup } from "../core/text.js";
+import { fmtDay, shortTitle, weekday, clock, markup, addDays } from "../core/text.js";
 import { Icon, Btn, Link, Zh, Seg, Mine, Clip, Wait, Sorry } from "./parts.js";
 import { Cover, About } from "./home.js";
 import { KIND } from "./check.js";
@@ -41,6 +41,9 @@ export function Records() {
   const list = eps(), st = rc.stats, any = list.some((e) => e.status !== "not_started"), n = list.filter((e) => e.status === "done").length, rec = st?.recordings || [], sk = st?.streak;
   return html`<div class="page wide records">
     ${!any ? html`<header class="head"><h1>まだ何もありません。</h1><p class="sub">1回終わるごとに、ノートが1冊ずつ並びます。</p><div class="foot"><${Btn} kind="go" onClick=${() => go({ tab: "today", stage: "home" })}>今日の回へ<//></div></header>` : ""}
+    <section class="activity"><div class="past-h"><h2>この2週間</h2><span class="sub">濃い＝終わり ・ 枠＝明日の復習</span></div>
+      <div class="grid14">${Array.from({ length: 14 }, (_, i) => { const d = addDays(today.value, i - 12), x = list.find((e) => e.date === d);
+        return html`<i class=${x?.status === "done" ? "done" : x?.status === "in_progress" ? "half" : i === 13 ? "next" : ""} title=${`${fmtDay(d)}${x ? ` 第${x.issueNo}回` : ""}`} />`; })}</div></section>
     <section>${sk && any ? html`<div class="nums"><p><b>${sk.current}</b>日続いています</p><p><b>${sk.longest}</b>日がいちばん長い</p><p><b>${sk.totalDays}</b>日練習しました</p><p><b>${n}</b>冊</p>${st.skipCount ? html`<p><b>${st.skipCount}</b>回、出さずに進みました</p>` : ""}</div>` : ""}<${Shelf} list=${list} /></section>
     ${!loggedIn.value ? html`<section><p class="sub">ログインすると、点の動きと、言葉の一覧が見られます。<${Link} onClick=${login}>ログイン<//></p></section>` : html`
     <section><${Curves} st=${st} /></section>

@@ -11,7 +11,7 @@
 | 昨日の続き | 最多 3 张 | 前一天听错、没听出来、写错的地方，连续两次答对就毕业。可以跳过 |
 | ① 聞く | 不停，听一遍 | 没听清按「？」，声音不停。听完选一个大概听懂多少 |
 | ② 書く／話す | 分成 2〜4 段，用自己的话 | 三段一直都能写，听到哪段的结尾自动停。写完 1 段当天就算完成 |
-| ③ 答え合わせ | 4 道题 → 自己的文和原文并排 | AI 对照原文，分成听错、打错、文法、没写到。选最多 3 处留到明天 |
+| ③ 答え合わせ | 4 道题 → 自己的文和原文并排 | AI 对照原文，分成听错、打错、文法、没写到。选最多 3 处留到明天。最後に「原文の構造を見る」で逐句结构解析（成分着色、骨組み、文型、聞く合図、中文；含原文整句，只给站长，③ 打开前不出现） |
 | ④ 使う | 听写或跟读 2 句，用句型说自己的事 | 加分项 |
 | まとめ | 两个分数，接下来几天要做的 | もう一段、写一句感想 |
 
@@ -72,7 +72,7 @@ secret（`SESSION_SECRET`、`ADMIN_TOKEN`）已在 Cloudflare 侧设置，不要
 
 - `GET /api/episodes` — 全部期数摘要（含状态），按日期倒序。
 - `GET /api/episodes/latest` — 今日一期（今天或最近一期）详情，首屏一发请求；响应同 `:date`。
-- `GET /api/episodes/:date?today=YYYY-MM-DD` — 单期详情；登录时附带本人的 `fields`（按栏的记录）、`cards`（今天要做的昨日の続き）、`words`（没听懂的词）和以前格式的 `progress`。只有登录邮箱是站长本人（`OWNER_EMAIL`）时才带 `transcriptText`、`transcriptLines`；未登录、朋友账号、列表和日历接口一律不返回。
+- `GET /api/episodes/:date?today=YYYY-MM-DD` — 单期详情；登录时附带本人的 `fields`（按栏的记录）、`cards`（今天要做的昨日の続き）、`words`（没听懂的词）和以前格式的 `progress`。只有登录邮箱是站长本人（`OWNER_EMAIL`）时才带 `transcriptText`、`transcriptLines`、`sentenceParse`（逐句结构解析，issue #31）；未登录、朋友账号、列表和日历接口一律不返回。
 - `GET /api/calendar?month=YYYY-MM` — 某月任务。
 - `GET /api/reviews?today=YYYY-MM-DD` — 复习队列：练过的期在第 3 天和第 7 天到期（按 episode date 算，过期保留并标逾期天数），含框架、问题、原句时间戳（只给时间不给逐字稿）、本人写过的文和生词；`doneToday` 是今天已做的。无到期时给 `nextDueDate`。`today` 缺省为东京日期。登录的人只列练过的期。
 
@@ -170,6 +170,11 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
       "frameQuestions": [{ "jp": "能用该框架自然回答的日语问题（与 expressions 等长）", "zh": "中文小字" }],
       "shadow": [{ "text": "跟读关键原句（短引）", "note": "中文说明为什么跟这句" }]
     },
+    "sentenceParse": [
+      { "chunks": [{ "text": "家族が", "role": "subj" }, { "text": "料理を", "role": "obj" }, { "text": "囲みます", "role": "pred" }],
+        "skeleton": "家族が → 囲みます", "mods": ["お正月には：いつの話か"],
+        "pattern": "○○が△△を囲みます", "cue": "「を」のあとに述語が来ます", "zh": "家人围着菜肴" }
+    ],
     "retellText": "日语复述参考",
     "applyText": "套用到自己身上的日语句子",
     "whyText": "为什么选这一期"
@@ -186,6 +191,7 @@ curl -X POST https://listening.chinnsenn.com/api/admin/episodes \
 - `stepPrompts.shadow` — ④ 听写或跟读的句子（最多用 2 句，要能在逐字稿里找到）。`expressions` 和 `stepPrompts.frameQuestions`／`frameTasks` — ④ 的句型和问题，也用于复习。`frameQuestions` 与 `expressions` 等长才用。
 - `stepPrompts.retell` — ② 全体の文 和自由练习「思い出して出す」的角度。`retellText` — 参考の文，自己打开才看得到。
 - `studyNotes` — ③ 最后的「文型と言葉」。`whyText` — 「この回について」。
+- `sentenceParse` — ③ 最后的逐句结构解析（issue #31）：每句 `{chunks:[{text,role}], skeleton, mods, pattern, cue, zh}`，role 只认 `subj`（主語）/`obj`（対象）/`pred`（述語）/`mod`（修飾）/`conn`（つなぎ），其余落到修飾，坏条目丢弃，最多 60 句。含原文整句，与逐字稿同级：只进私有字段、只给站长邮箱，GitHub 存档和通知不放。省略保留旧值，传 `[]` 清空；没有解析的期界面显示「この期はまだありません」。
 - `extraSegments` — もう一段，最多 2 段 `[{startSec,endSec,label,retellCheckpoints?,focusCards?}]`，每段 60–150 秒，与主片段及彼此不重叠；省略保留旧值，传 `[]` 清空。
 
 每日任务按表现调整选材的规则见仓库根 `PROMPT.md` 第 12 条。

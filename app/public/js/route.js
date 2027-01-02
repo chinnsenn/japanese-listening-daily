@@ -1,5 +1,5 @@
 // アドレスの # の後ろ。開き直しても、ブラウザの「戻る」でも、同じ場所に着く。
-const DAY = /^\d{4}-\d{2}-\d{2}$/, STAGES = ["listen", "write", "check", "use", "end"];
+const DAY = /^\d{4}-\d{2}-\d{2}$/, STAGES = ["listen", "write", "check", "parse", "use", "end"];
 const base = { tab: "today", stage: "home", dayPage: null, seg: 0, free: null, review: null };
 export function parseRoute(hash) {
   const [a, b, c] = String(hash || "").replace(/^#\/?/, "").split("/");

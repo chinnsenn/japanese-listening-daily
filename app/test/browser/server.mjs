@@ -21,6 +21,13 @@ export const makeEpisode = (date, no, over = {}) => ({ date, issueNo: no, channe
   focusCards: [{ title: "「というところ」", hint: "場所の名前を聞いてください。", zh: "他到了什么地方" }, { title: "「ために」", hint: "何のために早く起きましたか。", zh: "为了什么早起" }, { title: "「あんまり」", hint: "朝の町は、どうですか。", zh: "早上的小镇怎么样" }],
   retellCheckpoints: [{ t: 44, jp: "どこに来ているか、一文で言ってください。", zh: "用一句话说他来到哪里" }, { t: 76, jp: "何のために早く起きたか、一文で言ってください。", zh: "用一句话说为什么早起" }, { t: 108, jp: "町の名物を、一文で言ってください。", zh: "用一句话说当地特产" }],
   stepPrompts: { retell: [{ jp: "どこに来ていますか。何で有名ですか。", zh: "来到哪里，因什么出名" }, { jp: "なぜ早く起きましたか。", zh: "为什么早起" }], apply: { jp: "あなたの町について言ってください。", zh: "说说你住的地方" }, frameTasks: ["「○○というところ」で、行きたい場所を言ってください。", "「あんまり〜ないんですけど」で、今日のことを言ってください。", "「○○ってのは」で、言葉を説明してください。"], frameQuestions: [{ jp: "今、どこに住んでいますか。", zh: "你现在住在哪里" }, { jp: "忙しいですか。", zh: "你忙吗" }, { jp: "あなたの国の名物は何ですか。", zh: "你家乡的特产是什么" }], shadow: [{ text: LINES[5], note: "「あんまり〜ない」の言い方です。" }, { text: LINES[3], note: "目的を言う文です。" }] },
+  sentenceParse: [
+    { chunks: [{ text: "今、", role: "mod" }, { text: "山口県の岩国市というところに", role: "obj" }, { text: "来ています", role: "pred" }, { text: "。", role: "mod" }],
+      skeleton: "（私は）→ 来ています", mods: ["今：いつの話か"], pattern: "○○というところに来ています", cue: "「というところ」のあとに、場所の説明が来ます", zh: "现在来到山口县岩国市这个地方" },
+    { chunks: [{ text: "ここは", role: "subj" }, { text: "大きい橋で", role: "mod" }, { text: "有名なんです", role: "pred" }, { text: "。", role: "mod" }],
+      skeleton: "ここは → 有名なんです", mods: ["大きい橋で：有名な理由"], pattern: "○○は△△で有名なんです", cue: "「は」のあとが、その場所の説明です", zh: "这里以一座大桥出名" },
+    { chunks: [{ text: "でも、", role: "conn" }, { text: "朝は", role: "subj" }, { text: "人が", role: "subj" }, { text: "あんまりいないんですけど", role: "pred" }, { text: "。", role: "mod" }],
+      skeleton: "人が → いない", mods: ["でも：前の話と逆の向き"], pattern: "あんまり○○ないんですけど", cue: "「あんまり」が来たら、否定が来ます", zh: "不过早上人不太多" }],
   extraSegments: [{ startSec: 117, endSec: 180, label: "お店の話", retellCheckpoints: [{ t: 140, jp: "店の話を一文で言ってください。", zh: "用一句话说店的事" }, { t: 165, jp: "最後の話を一文で言ってください。", zh: "用一句话说最后的事" }], focusCards: [{ title: "「営業」", hint: "何時からですか。", zh: "几点开始" }, { title: "「おすすめ」", hint: "何ですか。", zh: "推荐什么" }, { title: "「予約」", hint: "必要ですか。", zh: "要不要预约" }] }], ...over });
 const post = (p, b) => worker.fetch(new Request(`http://x${p}`, { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" }, body: JSON.stringify(b) }), env);
 const N = Number(process.env.EPISODES || 9), first = Number(process.env.LATEST || 0); for (let i = N - 1; i >= 0; i--) { const r = await post("/api/admin/episodes", makeEpisode(jst(first - i), N - i)); if (r.status !== 201) throw new Error(await r.text()); }

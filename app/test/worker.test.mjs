@@ -247,6 +247,43 @@ test("studyNotes round-trip publicly and survive rewrite without them", async ()
   assert.deepEqual(data.episode.studyNotes, studyNotes);
 });
 
+test("sentenceParse is owner-only, round-trips, survives omission (issue #31)", async () => {
+  const e = env();
+  const sentenceParse = [{ chunks: [{ text: "家族が", role: "subj" }, { text: "料理を", role: "obj" }, { text: "囲みます", role: "pred" }, { text: "変な役", role: "evil" }],
+    skeleton: "家族が → 囲みます", mods: ["お正月には：いつの話か"], pattern: "○○が△△を囲みます", cue: "「を」のあとに述語が来ます", zh: "家人围着菜肴" },
+    { chunks: [], skeleton: "捨てる" }, "junk"];
+  let res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, sentenceParse }, { authorization: "Bearer test-admin", "cf-connecting-ip": "203.0.113.31" }), e);
+  assert.equal(res.status, 201);
+  // Anonymous and friend accounts never receive it.
+  for (const headers of [{ "cf-connecting-ip": "203.0.113.31" }, { "cf-access-authenticated-user-email": "friend@example.com", "cf-connecting-ip": "203.0.113.31" }]) {
+    res = await worker.fetch(req("/api/episodes/2026-12-17", { headers }), e);
+    assert.equal("sentenceParse" in (await res.json()).episode, false);
+  }
+  res = await worker.fetch(req("/api/episodes", { headers: { "cf-connecting-ip": "203.0.113.31" } }), e);
+  assert.equal(JSON.stringify(await res.json()).includes("sentenceParse"), false);
+  // Owner reads it back, sanitized: bad role -> mod, empty/junk dropped.
+  const owner = { headers: { "cf-access-authenticated-user-email": "iamchinnsenn@gmail.com", "cf-connecting-ip": "203.0.113.31" } };
+  res = await worker.fetch(req("/api/episodes/2026-12-17", owner), e);
+  let data = await res.json();
+  assert.equal(data.episode.sentenceParse.length, 1);
+  assert.equal(data.episode.sentenceParse[0].chunks[3].role, "mod");
+  assert.equal(data.episode.sentenceParse[0].skeleton, "家族が → 囲みます");
+  // Rewrite omitting sentenceParse keeps the stored parse.
+  res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, title: "Season 3-37 改" }, { authorization: "Bearer test-admin", "cf-connecting-ip": "203.0.113.31" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req("/api/episodes/2026-12-17", owner), e);
+  data = await res.json();
+  assert.equal(data.episode.sentenceParse.length, 1);
+  // Explicit empty array clears it (old episodes read back as []).
+  res = await worker.fetch(jsonReq("/api/admin/episodes", "POST",
+    { ...episodeBody, sentenceParse: [] }, { authorization: "Bearer test-admin", "cf-connecting-ip": "203.0.113.31" }), e);
+  assert.equal(res.status, 201);
+  res = await worker.fetch(req("/api/episodes/2026-12-17", owner), e);
+  assert.deepEqual((await res.json()).episode.sentenceParse, []);
+});
+
 test("focusCards round-trip and survive rewrite without them", async () => {
   const e = env();
   const focusCards = [
