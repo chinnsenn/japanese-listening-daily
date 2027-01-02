@@ -25,7 +25,7 @@ const RETELL = [{ jp: "誰が何をしましたか。なぜですか。結果は
 const three = (list) => { const ok = (list || []).filter((c) => c?.title && c?.hint); return ok.length === 3 ? ok : FOCUS; };
 function normEp(e) {
   const sp = e.stepPrompts || {}, sn = e.studyNotes || {};
-  return { ...e, focusCards: three(e.focusCards), questions: (e.questions || []).filter((q) => q?.question && Array.isArray(q.options)), expressions: e.expressions || [], extraSegments: e.extraSegments || [],
+  return { ...e, focusCards: three(e.focusCards), questions: (e.questions || []).filter((q) => q?.question && Array.isArray(q.options)), expressions: e.expressions || [], extraSegments: e.extraSegments || [], sentenceParse: Array.isArray(e.sentenceParse) ? e.sentenceParse : [],
     stepPrompts: { ...sp, retell: sp.retell?.some?.((x) => x?.jp) ? sp.retell.filter((x) => x?.jp) : RETELL, frameQuestions: sp.frameQuestions || [], frameTasks: sp.frameTasks || [], shadow: sp.shadow || [] },
     studyNotes: { patterns: sn.patterns || [], expressions: sn.expressions || [], vocab: (sn.vocab || []).map((v) => ({ ...v, word: v.word || v.text || "" })).filter((v) => v.word) } };
 }
@@ -132,7 +132,7 @@ function loadStage(u, x) {
   else if (u.stage === "write") player.load({ ...span, stops: parts.peek().slice(0, -1).map((p) => p.b), auto: prefs.peek().cue, onStop: (h) => { const last = parts.peek().length - 1; if (h.why === "cue" && prefs.peek().beep) beep(); if (h.why === "end") heard(day.peek().listened ? 2 : 1); cue.value = { i: h.why === "end" ? last : h.i, why: h.why, n: Date.now() }; } });
   else if (u.stage === "extra") { const s = e.extraSegments[u.seg] || e.extraSegments[0]; if (s) player.load({ videoId: e.videoId, start: s.startSec, end: s.endSec, onStop: ({ why }) => { if (why === "end") { const v = F.peek()[`ex-${u.seg}`]?.v || {}; setF(`ex-${u.seg}`, { ...v, heard: Math.min(2, (v.heard || 0) + 1) }); } } }); }
   else if (u.stage === "free") player.load({ ...span, onStop: ({ why }) => { if (why === "end") freeHeard.value++; } });
-  else if (["check", "use", "end", "home"].includes(u.stage)) player.load(span);
+  else if (["check", "parse", "use", "end", "home"].includes(u.stage)) player.load(span);
 }
 export const freeHeard = signal(0);
 let at = ""; effect(() => { const u = ui.value, x = cur.value; if (!x) return; const k = `${u.stage}|${x.date}|${u.seg}|${u.free?.kind || ""}`; if (k === at) return; at = k; loadStage(u, x); });

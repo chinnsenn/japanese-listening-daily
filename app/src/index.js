@@ -375,6 +375,29 @@ function dayOutputMode(progress) {
   return null;
 }
 
+// Sentence-by-sentence structure parse (issue #31). Contains whole
+// original sentences, so it is owner-only like the transcript. Only
+// whitelisted roles/fields survive; anything malformed is dropped.
+const PARSE_ROLES = new Set(["subj", "obj", "pred", "mod", "conn"]);
+function sanitizeSentenceParse(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 60).map((x) => {
+    if (!x || typeof x !== "object") return null;
+    const chunks = (Array.isArray(x.chunks) ? x.chunks : []).slice(0, 24)
+      .filter((c) => c && typeof c.text === "string" && c.text)
+      .map((c) => ({ text: String(c.text).slice(0, 200),
+                     role: PARSE_ROLES.has(c.role) ? c.role : "mod" }));
+    if (!chunks.length) return null;
+    return { chunks,
+      skeleton: String(x.skeleton || "").slice(0, 300),
+      mods: (Array.isArray(x.mods) ? x.mods : []).slice(0, 8)
+        .map((m) => String(m || "").slice(0, 200)).filter(Boolean),
+      pattern: String(x.pattern || "").slice(0, 300),
+      cue: String(x.cue || "").slice(0, 300),
+      zh: String(x.zh || "").slice(0, 300) };
+  }).filter(Boolean);
+}
+
 function episodeDetail(row, email = "", env = {}) {
   const detail = {
     ...episodeSummary(row),
@@ -411,6 +434,9 @@ function episodeDetail(row, email = "", env = {}) {
         detail.transcriptText = parsed.lines.map((l) => l.text).join("\n");
       }
     } catch { /* plain text legacy */ }
+    // Structure parse: same privacy tier as the transcript (issue #31).
+    detail.sentenceParse = sanitizeSentenceParse(
+      parseJsonField(row.sentence_parse_json, []));
   }
   return detail;
 }
@@ -1978,8 +2004,8 @@ async function handleApi(request, env, url) {
          segment_start_sec, segment_end_sec, segment_label, transcript_url,
          transcript_locator, transcript_text, questions_json, expressions_json,
          retell_text, apply_text, why_text, study_notes_json, focus_cards_json, step_prompts_json,
-         retell_checkpoints_json, extra_segments_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         retell_checkpoints_json, extra_segments_json, sentence_parse_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(date) DO UPDATE SET
          issue_no=excluded.issue_no, channel=excluded.channel, title=excluded.title,
          youtube_url=excluded.youtube_url, video_id=excluded.video_id,
@@ -2003,6 +2029,8 @@ async function handleApi(request, env, url) {
                                ELSE episodes.retell_checkpoints_json END,
          extra_segments_json=CASE WHEN ? THEN excluded.extra_segments_json
                                ELSE episodes.extra_segments_json END,
+         sentence_parse_json=CASE WHEN ? THEN excluded.sentence_parse_json
+                               ELSE episodes.sentence_parse_json END,
          updated_at=datetime('now')`,
     ).bind(
       body.date,
@@ -2042,6 +2070,7 @@ async function handleApi(request, env, url) {
         Number(body.segmentStartSec) || 0, Number(body.segmentEndSec) || 0)),
       JSON.stringify(sanitizeExtraSegments(body.extraSegments,
         Number(body.segmentStartSec) || 0, Number(body.segmentEndSec) || 0)),
+      JSON.stringify(sanitizeSentenceParse(body.sentenceParse)).slice(0, 60000),
       // Bound last: placeholders for the CASEs in ON CONFLICT above.
       (body.transcriptText === undefined && body.transcriptLines === undefined) ? 0 : 1,
       body.studyNotes === undefined ? 0 : 1,
@@ -2049,6 +2078,7 @@ async function handleApi(request, env, url) {
       body.stepPrompts === undefined ? 0 : 1,
       body.retellCheckpoints === undefined ? 0 : 1,
       body.extraSegments === undefined ? 0 : 1,
+      body.sentenceParse === undefined ? 0 : 1,
     ).run();
     const row = await getEpisodeRow(env, body.date, email);
     return json({ ok: true, episode: episodeSummary(row) }, 201);

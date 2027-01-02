@@ -71,6 +71,6 @@ export function Check() {
         ${d.whole.text && html`<li class="pair"><div class="side me"><h3>全<span>全体の文</span></h3><${Marked} text=${d.whole.text} fixes=${wf} />${wf.length ? html`<ul class="fixes">${wf.map((f) => html`<${Fix} key=${f.id} f=${f} />`)}</ul>` : ""}</div><div class="side org"><h3><span>参考の文</span></h3><p class="print" data-sel>${e.retellText}</p></div></li>`}</ol>
       ${outside.length ? html`<details class="outside"><summary>区間の外の原文も見る（${outside.length}文）</summary>${outside.map((l) => html`<${Line} key=${l.t} l=${l} out />`)}</details>` : ""}
       <${Tray} /><${Notes} />
-      <div class="foot"><${Btn} kind="go" id="to-use" onClick=${() => go({ stage: "use" })}>④ 使うへ<//><${Btn} onClick=${() => go({ stage: "end" })}>今日はここまで<//></div></section>`}
+      <div class="foot"><${Btn} id="to-parse" onClick=${() => go({ stage: "parse" })}>原文の構造を見る<//><${Btn} kind="go" id="to-use" onClick=${() => go({ stage: "use" })}>④ 使うへ<//><${Btn} onClick=${() => go({ stage: "end" })}>今日はここまで<//></div></section>`}
   </div>`;
 }

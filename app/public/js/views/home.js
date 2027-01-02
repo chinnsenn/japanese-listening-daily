@@ -1,5 +1,5 @@
-import { html } from "../lib.js";
-import { ep, day, state, next, go, latest, arrived, loggedIn, parts, voiceMode, cur, posOf, today, reviews, loadReviews, shadows, loadJson, openDate, fields } from "../store.js";
+import { html, useEffect } from "../lib.js";
+import { ep, day, state, next, go, latest, arrived, loggedIn, parts, voiceMode, cur, posOf, today, reviews, loadReviews, shadows, loadJson, openDate, fields, tomorrow, records, loadRecords } from "../store.js";
 import { shortTitle, fmtDay, weekday, clock, hhmm, addDays } from "../core/text.js";
 import { Icon, Btn, Zh, LoginLine } from "./parts.js";
 export const Cover = ({ date, no, title, channel, len, size = "", children }) => html`<div class=${`cover c${weekday(date)} ${size}`}>
@@ -19,14 +19,37 @@ export function Home() {
   const at = Math.max(0, ...Object.values(fields.value).map((f) => f.at || 0));
   const lede = fresh && away >= 3 ? `${away}日ぶりですね。今日の回から始めましょう。聞いていない回は「記録」の棚にあります。`
     : s.finished && n.stage === "end" ? "今日の分は、全部終わっています。" : s.finished ? "今日の分は完了です。続きもできます。" : !fresh ? (at ? `${hhmm(at)} までの続きがあります。` : "途中からの続きがあります。") : "";
+  useEffect(() => { if (loggedIn.value && !records.value) loadRecords(); }, []);
+  const steps = rows.filter((r) => !r.free), nowId = warm ? "warm" : n.stage;
+  const streak = records.value?.stats?.streak?.current;
+  const bars = [10, 18, 8, 20, 12, 16, 6, 14, 19, 9, 15, 11];
   return html`<div class="home">
     <${Cover} date=${e.date} no=${e.issueNo} title=${shortTitle(e.title, e.channel)} channel=${e.channel} len=${clock(e.segmentEndSec - e.segmentStartSec)} size="cover-l">${s.finished && html`<span class="stamp">済</span>`}<//>
     <div class="plan">
       ${lede && html`<p class="lede">${lede}</p>`}
-      <ol>${rows.map((r, i) => html`${r.extra && !rows[i - 1].extra ? html`<li class="line"><span>${s.finished ? "ここまで終わりました" : "ここまでで、今日は完了です"}</span></li>` : ""}
-        <li class=${`${r.done ? "done" : ""}${r.id === (warm ? "warm" : n.stage) ? " now" : ""}`}><button type="button" onClick=${() => go({ stage: r.id })}>
-          <b>${r.done ? html`<${Icon} n="check" s="16" />` : r.free ? "" : i + (rows[0].free ? 0 : 1)}</b><span>${r.name}<small>${r.what}</small></span><em>${r.done ? "" : `約${r.min}分`}</em></button></li>`)}</ol>
+      ${left && !d.warm ? html`<section class="warm-card"><div><h2>昨日の続き ${left}枚</h2>
+        <p class="sub">聞き取れなかった所だけ。連続2回できたら卒業します。</p>
+        <p class="trust-tags"><span>打つたびに自動で保存</span><span>消えるのは、自分で消した時だけ</span><span>2台で書いても、両方残ります</span></p></div>
+        <${Btn} onClick=${() => go({ stage: "warm" })}>先にやる<//></section>` : ""}
+      <div class="stems">${steps.map((r, i) => html`<button type="button" class=${`stem s${i + 1}${r.done ? " done" : r.id === nowId ? " now" : " todo"}`} onClick=${() => go({ stage: r.id })}>
+        <span class="stem-st">${r.done ? "完了" : r.id === nowId ? "いまここ" : r.extra ? "加分" : "未着手"}</span>
+        <span class="stem-n">STEP ${i + 1}</span><b>${r.name}</b>
+        <span class="stem-wave">${bars.map((h) => html`<i style=${`height:${h}px`} />`)}</span>
+        <span class="stem-meta"><span>${r.what}</span><span>約${r.min}分</span></span></button>`)}</div>
+      <section class="flow-card"><h2>今日の流れ</h2>
+        <ol class="flow">${[...steps.map((r) => [r.name, r.done, r.id === nowId]), ["明日", false, false]].map(([name, done, now], i) => html`${i ? html`<li class="flow-arrow" aria-hidden="true">→</li>` : ""}<li class=${`flow-node${done ? " done" : now ? " now" : ""}`}><i>${done ? html`<${Icon} n="check" s="13" />` : i + 1}</i>${name}</li>`)}</ol>
+        <ul class="conds">
+          <li class=${d.listened ? "done" : ""}><i>${d.listened ? html`<${Icon} n="check" s="13" />` : ""}</i>1回聞く</li>
+          <li class=${s.gate ? "done" : ""}><i>${s.gate ? html`<${Icon} n="check" s="13" />` : ""}</i>1つ書く（全体で40字、話すなら15秒でもいいです）</li>
+        </ul>
+        <p class="sub">完了の条件は、この2つだけです。残りは加分です。</p></section>
       <${Btn} kind="go" id="start" onClick=${start}>${warm ? "始める" : n.label}<//>
+      <section class="tomorrow-card"><div class="grow">
+        <p class="tomorrow-eyebrow">明日の回路</p>
+        <p class="tomorrow-big">明日 6:00 ・ 第${e.issueNo + 1}回</p>
+        <p class="tomorrow-sub">${tomorrow.value.length ? `今日直した所${tomorrow.value.length}枚は、明日の最初に出ます。` : "今日直した所は、明日の最初に出ます。"}3日後（${fmtDay(addDays(e.date, 3))}）と7日後（${fmtDay(addDays(e.date, 7))}）にも復習が置いてあります。</p>
+        <div class="ticks">${Array.from({ length: 14 }, (_, i) => html`<i class=${i < Math.min(14, streak || 0) ? "on" : ""} />`)}</div></div>
+        ${streak ? html`<div class="tomorrow-streak"><b>${streak}日</b><span>連続</span></div>` : ""}</section>
       ${!loggedIn.value && html`<${LoginLine}>ログインしなくても練習できます。ログインすると、書いたものが残って、ほかの端末でも続けられます。<//>`}
       <${About} />
     </div></div>`;
